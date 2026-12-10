@@ -91,13 +91,30 @@ type PetCommandPayload =
       petId?: string
     }
 
+type DesktopDisplaysChanged = {
+  type: "displays_changed"
+  virtualWorkArea?: DesktopWorkArea
+  workAreas?: DesktopWorkArea[]
+}
+
+type MaybePromise<T> = T | Promise<T>
+
 type BotdeckDesktopBridge = {
-  movePetBy?: (dx: number, dy: number) => void
-  setPetPosition?: (x: number, y: number) => void
-  getWorkArea?: () => DesktopWorkArea | Promise<DesktopWorkArea>
+  movePetBy?: (dx: number, dy: number) => unknown
+  setPetPosition?: (x: number, y: number) => unknown
+  movePetByFast?: (dx: number, dy: number) => void
+  setPetPositionFast?: (x: number, y: number) => void
+  getPetBounds?: () => MaybePromise<DesktopWorkArea | null>
+  getWorkArea?: () => MaybePromise<DesktopWorkArea>
+  getAllWorkAreas?: () => MaybePromise<DesktopWorkArea[]>
+  getVirtualWorkArea?: () => MaybePromise<DesktopWorkArea>
   onPetCommand?: (listener: (command: PetCommandPayload) => void) => (() => void) | void
+  onDisplaysChanged?: (
+    listener: (payload: DesktopDisplaysChanged) => void
+  ) => (() => void) | void
   openBotInMain?: (href: string) => void
-  hidePet?: () => void
+  togglePet?: (show?: boolean) => unknown
+  hidePet?: () => unknown
 }
 
 type PetApiSummary = {
@@ -115,6 +132,44 @@ type PetApiResponse = {
 function getDesktopBridge(): BotdeckDesktopBridge | undefined {
   if (typeof window === "undefined") return undefined
   return (window as unknown as { botdeckDesktop?: BotdeckDesktopBridge }).botdeckDesktop
+}
+
+function isUsableArea(area: DesktopWorkArea | null | undefined): area is DesktopWorkArea {
+  return (
+    !!area &&
+    Number.isFinite(area.x) &&
+    Number.isFinite(area.y) &&
+    Number.isFinite(area.width) &&
+    Number.isFinite(area.height) &&
+    area.width > 0 &&
+    area.height > 0
+  )
+}
+
+async function readDesktop<T>(read: (() => MaybePromise<T>) | undefined) {
+  try {
+    return read ? await read() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Horizontal roam range across the whole (multi-monitor) work area
+function roamBoundsFor(area: DesktopWorkArea, petWidth: number): RoamBounds {
+  return { minX: area.x, maxX: Math.max(area.x, area.x + area.width - petWidth) }
+}
+
+// Fire-and-forget IPC when available; the invoke variants are the fallback
+function sendDesktopPosition(x: number, y: number) {
+  const desktop = getDesktopBridge()
+  if (desktop?.setPetPositionFast) desktop.setPetPositionFast(x, y)
+  else void desktop?.setPetPosition?.(x, y)
+}
+
+function sendDesktopMoveBy(dx: number, dy: number) {
+  const desktop = getDesktopBridge()
+  if (desktop?.movePetByFast) desktop.movePetByFast(dx, dy)
+  else void desktop?.movePetBy?.(dx, dy)
 }
 
 export function clampFloatingPosition(
@@ -190,6 +245,7 @@ export function PetStage({
   const roamRef = React.useRef<PetRoamState>(createInitialRoamState({ minX: 0, maxX: 0 }))
   const boundsRef = React.useRef<RoamBounds>({ minX: 0, maxX: 0 })
   const posRef = React.useRef<FloatingPosition>({ x: 0, y: 0 })
+  const petWidthRef = React.useRef<number>(STAGE_WIDTH)
   const lastSentDesktopPosRef = React.useRef<FloatingPosition | null>(null)
   const draggingRef = React.useRef(false)
   const lookDirectionRef = React.useRef<number | null>(null)
@@ -317,41 +373,39 @@ export function PetStage({
     if (mode === "electron") {
       const desktop = getDesktopBridge()
       const initDesktopArea = async () => {
-        let area: DesktopWorkArea | undefined
-        try {
-          area = await Promise.resolve(desktop?.getWorkArea?.())
-        } catch {
-          area = undefined
-        }
+        const [bounds, virtualArea] = await Promise.all([
+          readDesktop(desktop?.getPetBounds),
+          readDesktop(desktop?.getVirtualWorkArea),
+        ])
+        const area = isUsableArea(virtualArea)
+          ? virtualArea
+          : await readDesktop(desktop?.getWorkArea)
         if (cancelled) return
-        const resolvedArea: DesktopWorkArea =
-          area &&
-          Number.isFinite(area.width) &&
-          Number.isFinite(area.height) &&
-          area.width > 0 &&
-          area.height > 0
-            ? area
-            : {
-                x: 0,
-                y: 0,
-                width: window.screen.availWidth || 1280,
-                height: window.screen.availHeight || 800,
-              }
-        const bounds: RoamBounds = {
-          minX: resolvedArea.x,
-          maxX: Math.max(
-            resolvedArea.x,
-            resolvedArea.x + resolvedArea.width - STAGE_WIDTH
-          ),
-        }
-        boundsRef.current = bounds
-        roamRef.current = createInitialRoamState(bounds)
-        posRef.current = {
-          x: roamRef.current.x,
-          y: Math.max(
-            resolvedArea.y,
-            resolvedArea.y + resolvedArea.height - STAGE_HEIGHT
-          ),
+        const resolvedArea: DesktopWorkArea = isUsableArea(area)
+          ? area
+          : {
+              x: 0,
+              y: 0,
+              width: window.screen.availWidth || 1280,
+              height: window.screen.availHeight || 800,
+            }
+        const hasBounds = isUsableArea(bounds)
+        const petWidth = hasBounds ? bounds.width : STAGE_WIDTH
+        const petHeight = hasBounds ? bounds.height : STAGE_HEIGHT
+        petWidthRef.current = petWidth
+        const roamBounds = roamBoundsFor(resolvedArea, petWidth)
+        boundsRef.current = roamBounds
+        // Start exactly where the OS window already is: no startup teleport
+        posRef.current = hasBounds
+          ? { x: bounds.x, y: bounds.y }
+          : {
+              x: createInitialRoamState(roamBounds).x,
+              y: Math.max(resolvedArea.y, resolvedArea.y + resolvedArea.height - petHeight),
+            }
+        roamRef.current = { ...createInitialRoamState(roamBounds), x: posRef.current.x }
+        lastSentDesktopPosRef.current = {
+          x: Math.round(posRef.current.x),
+          y: Math.round(posRef.current.y),
         }
       }
       void initDesktopArea()
@@ -399,6 +453,23 @@ export function PetStage({
       window.removeEventListener("resize", onResize)
     }
   }, [applyFloatingTransform, mode])
+
+  // Keep the roam range in sync when monitors are added, removed or resized.
+  React.useEffect(() => {
+    if (mode !== "electron") return
+    const desktop = getDesktopBridge()
+    if (!desktop?.onDisplaysChanged) return
+    const unsubscribe = desktop.onDisplaysChanged((payload) => {
+      if (!isUsableArea(payload?.virtualWorkArea)) return
+      const bounds = roamBoundsFor(payload.virtualWorkArea, petWidthRef.current)
+      boundsRef.current = bounds
+      const x = Math.min(bounds.maxX, Math.max(bounds.minX, roamRef.current.x))
+      roamRef.current = { ...roamRef.current, x }
+    })
+    return () => {
+      if (typeof unsubscribe === "function") unsubscribe()
+    }
+  }, [mode])
 
   // Listen to Electron tray / IPC pet commands.
   React.useEffect(() => {
@@ -551,7 +622,7 @@ export function PetStage({
             const prev = lastSentDesktopPosRef.current
             if (!prev || prev.x !== rx || prev.y !== ry) {
               lastSentDesktopPosRef.current = { x: rx, y: ry }
-              getDesktopBridge()?.setPetPosition?.(rx, ry)
+              sendDesktopPosition(rx, ry)
             }
           }
         }
@@ -637,7 +708,7 @@ export function PetStage({
           const dx = event.screenX - drag.lastScreenX
           const dy = event.screenY - drag.lastScreenY
           if (dx !== 0 || dy !== 0) {
-            getDesktopBridge()?.movePetBy?.(dx, dy)
+            sendDesktopMoveBy(dx, dy)
             posRef.current = {
               x: posRef.current.x + dx,
               y: posRef.current.y + dy,
@@ -691,7 +762,19 @@ export function PetStage({
     }
     if (!drag.didDrag) {
       triggerReaction("jumping", "❤️")
+      return
     }
+    if (mode === "electron") void resyncDesktopPosition()
+  }
+
+  // After a drag the OS window may have been clamped onto another monitor;
+  // resume roaming from where it actually is
+  const resyncDesktopPosition = async () => {
+    const bounds = await readDesktop(getDesktopBridge()?.getPetBounds)
+    if (!isUsableArea(bounds) || draggingRef.current) return
+    posRef.current = { x: bounds.x, y: bounds.y }
+    roamRef.current = { ...roamRef.current, x: bounds.x }
+    lastSentDesktopPosRef.current = { x: Math.round(bounds.x), y: Math.round(bounds.y) }
   }
 
   const handleOpenChat = async () => {
@@ -738,8 +821,8 @@ export function PetStage({
       return
     }
     const desktop = getDesktopBridge()
-    if (mode === "electron" && desktop?.hidePet) {
-      desktop.hidePet()
+    if (mode === "electron" && (desktop?.togglePet || desktop?.hidePet)) {
+      void (desktop.togglePet?.(false) ?? desktop.hidePet?.())
       return
     }
     setHidden(true)
@@ -769,7 +852,7 @@ export function PetStage({
       }
     >
       <div
-        className="relative flex items-center justify-center"
+        className="relative flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.03] hover:drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)]"
         style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}
         onContextMenu={(event) => {
           event.preventDefault()
@@ -780,7 +863,7 @@ export function PetStage({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/80 px-2.5 py-0.5 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md"
+            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/80 px-2.5 py-0.5 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] animate-in fade-in zoom-in-90"
           >
             {bubble}
           </div>
@@ -847,7 +930,7 @@ export function PetStage({
                   switchPet()
                   setMenuOpen(false)
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
               >
                 <RefreshCwIcon className="size-3.5 text-zinc-400" />
                 <span>Switch to {alternatePetName}</span>
@@ -860,7 +943,7 @@ export function PetStage({
                   setRoamPaused((paused) => !paused)
                   setMenuOpen(false)
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
               >
                 {roamPaused ? (
                   <PlayIcon className="size-3.5 text-zinc-400" />
@@ -884,7 +967,7 @@ export function PetStage({
                     aria-checked={stateOverride === option.value}
                     onClick={() => setStateOverride(option.value)}
                     className={cn(
-                      "rounded-md px-1 py-1 text-[11px] font-medium transition-colors",
+                      "rounded-md px-1 py-1 text-[11px] font-medium transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-105 active:scale-95",
                       stateOverride === option.value
                         ? "bg-white/20 text-white"
                         : "bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -902,7 +985,7 @@ export function PetStage({
                 role="menuitem"
                 disabled={openingChat}
                 onClick={() => void handleOpenChat()}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/10 disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97] disabled:opacity-50"
               >
                 <MessageSquareIcon className="size-3.5 text-zinc-400" />
                 <span>{openingChat ? "Opening Chat…" : "Open Chat"}</span>
@@ -912,7 +995,7 @@ export function PetStage({
                 type="button"
                 role="menuitem"
                 onClick={handleOpenIssues}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/10"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
               >
                 <ListTodoIcon className="size-3.5 text-zinc-400" />
                 <span>Open Issues</span>
@@ -922,7 +1005,7 @@ export function PetStage({
                 type="button"
                 role="menuitem"
                 onClick={handleHidePet}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-300 transition-colors hover:bg-rose-500/15"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-300 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-rose-500/15 active:scale-[0.97]"
               >
                 <EyeOffIcon className="size-3.5" />
                 <span>Hide Pet</span>

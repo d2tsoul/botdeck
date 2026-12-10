@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-// @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
-import { clampPetPosition, computeInitialPetBounds, PET_WINDOW_SIZE } from "../electron/pet-window.mjs"
+import {
+  clampPetPosition,
+  clampPetToDisplays,
+  computeInitialPetBounds,
+  computeVirtualWorkArea,
+  PET_WINDOW_SIZE,
+  // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
+} from "../electron/pet-window.mjs"
 // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
 import { parseUnlockUrl, redactUnlockKey } from "../electron/server.mjs"
 
@@ -79,6 +85,112 @@ describe("clampPetPosition", () => {
   it("pins to the origin when the work area is smaller than the window", () => {
     const small = { x: 50, y: 60, width: 100, height: 100 }
     expect(clampPetPosition(500, 500, PET_WINDOW_SIZE, small)).toEqual({ x: 50, y: 60 })
+  })
+})
+
+// Left monitor at negative x, taller than the primary; a shorter right monitor
+const left = { x: -1920, y: 0, width: 1920, height: 1080 }
+const main = { x: 0, y: 25, width: 1440, height: 875 }
+const right = { x: 1440, y: 200, width: 1280, height: 700 }
+const trio = [main, left, right]
+
+describe("computeVirtualWorkArea", () => {
+  it("matches a single display's work area", () => {
+    expect(computeVirtualWorkArea([main])).toEqual({
+      x: 0,
+      y: 25,
+      width: 1440,
+      height: 875,
+      minX: 0,
+      maxX: 1440,
+      minY: 25,
+      maxY: 900,
+    })
+  })
+
+  it("unions negative-x and mismatched-height displays", () => {
+    expect(computeVirtualWorkArea(trio)).toEqual({
+      x: -1920,
+      y: 0,
+      width: 1920 + 1440 + 1280,
+      height: 1080,
+      minX: -1920,
+      maxX: 2720,
+      minY: 0,
+      maxY: 1080,
+    })
+  })
+
+  it("handles vertically stacked displays", () => {
+    const above = { x: 200, y: -1080, width: 1920, height: 1055 }
+    const area = computeVirtualWorkArea([main, above])
+    expect(area).toMatchObject({ minX: 0, maxX: 2120, minY: -1080, maxY: 900 })
+    expect(area.width).toBe(2120)
+    expect(area.height).toBe(1980)
+  })
+
+  it("ignores invalid areas and returns an empty box without displays", () => {
+    const empty = { x: 0, y: 0, width: 0, height: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 }
+    expect(computeVirtualWorkArea([])).toEqual(empty)
+    expect(computeVirtualWorkArea(undefined)).toEqual(empty)
+    expect(computeVirtualWorkArea([{ x: NaN, y: 0, width: 10, height: 10 }])).toEqual(empty)
+    expect(computeVirtualWorkArea([main, { x: 5000, y: 0, width: 0, height: 10 }]).maxX).toBe(1440)
+  })
+})
+
+describe("clampPetToDisplays", () => {
+  it("leaves positions inside a display untouched", () => {
+    expect(clampPetToDisplays(300, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 300, y: 400 })
+  })
+
+  it("lets the pet walk onto a negative-x left monitor", () => {
+    expect(clampPetToDisplays(-900, 600, PET_WINDOW_SIZE, trio)).toEqual({ x: -900, y: 600 })
+  })
+
+  it("lets the pet cross onto the right monitor once her center is over it", () => {
+    // center x = 1340 + 110 = 1450, inside the right display
+    expect(clampPetToDisplays(1340, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1440, y: 400 })
+    // center still on the main display: no jump yet
+    expect(clampPetToDisplays(1200, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1200, y: 400 })
+  })
+
+  it("clamps the height to the shorter display she is on", () => {
+    // y = 800 is valid on the left monitor but too low on the right one
+    expect(clampPetToDisplays(-500, 800, PET_WINDOW_SIZE, trio)).toEqual({ x: -500, y: 800 })
+    expect(clampPetToDisplays(1800, 800, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 1800,
+      y: 200 + 700 - 260,
+    })
+  })
+
+  it("snaps from dead space between mismatched displays to the nearest one", () => {
+    // Below the short right monitor (center y = 1080 + 130), nothing there
+    expect(clampPetToDisplays(2000, 1080, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 2000,
+      y: 640,
+    })
+    // Far beyond every display on the left
+    expect(clampPetToDisplays(-9000, 300, PET_WINDOW_SIZE, trio)).toEqual({ x: -1920, y: 300 })
+    // Far beyond the right edge
+    expect(clampPetToDisplays(9000, 300, PET_WINDOW_SIZE, trio)).toEqual({ x: 2720 - 220, y: 300 })
+  })
+
+  it("matches clampPetPosition for a single display", () => {
+    for (const [x, y] of [
+      [-500, -500],
+      [5000, 5000],
+      [100.6, 200.4],
+    ]) {
+      expect(clampPetToDisplays(x, y, PET_WINDOW_SIZE, [main])).toEqual(
+        clampPetPosition(x, y, PET_WINDOW_SIZE, main)
+      )
+    }
+  })
+
+  it("falls back safely for non-numbers and missing displays", () => {
+    expect(clampPetToDisplays(NaN, Infinity, PET_WINDOW_SIZE, trio)).toEqual({ x: 0, y: 25 })
+    expect(clampPetToDisplays(12.4, 7.6, PET_WINDOW_SIZE, [])).toEqual({ x: 12, y: 8 })
+    expect(clampPetToDisplays(NaN, NaN, PET_WINDOW_SIZE, undefined)).toEqual({ x: 0, y: 0 })
   })
 })
 
