@@ -30,10 +30,10 @@ const mono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: { default: "Xiryn", template: "%s · Xiryn" },
+  title: { default: "BotDeck", template: "%s · BotDeck" },
   description:
     "Self-hosted AI agents on your own keys: a sandboxed Linux workstation, long-term memory and any model per agent, reachable from Telegram.",
-  applicationName: "Xiryn",
+  applicationName: "BotDeck",
 }
 
 export const viewport: Viewport = {

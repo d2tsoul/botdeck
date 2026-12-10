@@ -121,7 +121,7 @@ export function StatusBar() {
         sqlite
       </Cell>
       <Cell className="max-md:hidden">node {status.node.replace(/^v/, "")}</Cell>
-      <Cell>xiryn {status.version}</Cell>
+      <Cell>botdeck {status.version}</Cell>
     </footer>
   )
 }
