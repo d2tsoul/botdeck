@@ -148,7 +148,12 @@ export function BotInfoPanel({
         <p className="text-[12.5px] text-muted-foreground">
           Couldn&apos;t load this bot: {state.message}
         </p>
-        <Button size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+        <Button
+          size="xs"
+          variant="outline"
+          className="transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+          onClick={() => setAttempt((n) => n + 1)}
+        >
           <RotateCwIcon data-icon="inline-start" />
           Retry
         </Button>
@@ -165,14 +170,17 @@ export function BotInfoPanel({
   ]
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+    <div
+      key={info.id}
+      className="flex h-full min-h-0 animate-panel-enter flex-col overflow-y-auto"
+    >
       <header className="flex items-center gap-2.5 border-b p-3">
         <Glyph seed={info.glyph} className="size-9" title={info.name} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-[13.5px] font-medium">{info.name}</span>
           <span className="truncate text-[12px] text-muted-foreground">{info.role}</span>
         </div>
-        <span className="max-w-[45%] truncate rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+        <span className="max-w-[45%] truncate rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground transition-colors duration-150 hover:border-foreground/20 hover:text-foreground">
           {formatModel(info.model)}
         </span>
       </header>
@@ -192,7 +200,10 @@ export function BotInfoPanel({
 
       <section className="grid grid-cols-3 gap-2 border-b p-3">
         {stats.map((stat) => (
-          <div key={stat.label} className="flex flex-col rounded-md border px-2 py-1.5">
+          <div
+            key={stat.label}
+            className="interactive-card flex flex-col rounded-md border bg-card/50 px-2 py-1.5"
+          >
             <span className="text-[15px] font-medium tabular-nums">{stat.value}</span>
             <span className="text-[10.5px] text-muted-foreground">{stat.label}</span>
           </div>
@@ -201,11 +212,18 @@ export function BotInfoPanel({
 
       <section className="flex flex-col gap-1.5 border-b p-3">
         <h3 className="font-mono text-[10.5px] text-faint uppercase">Issues</h3>
-        <ul className="grid grid-cols-2 gap-x-3 gap-y-1">
+        <ul className="grid grid-cols-2 gap-1.5">
           {formatIssueBreakdown(info.stats.issueCounts).map((row) => (
-            <li key={row.status} className="flex justify-between text-[12px]">
-              <span className="text-muted-foreground">{row.label}</span>
-              <span className="tabular-nums">{row.count}</span>
+            <li
+              key={row.status}
+              className="group/pill interactive-row flex items-center justify-between rounded-md border border-border/70 bg-surface/60 px-2 py-1 text-[12px] hover:border-foreground/15"
+            >
+              <span className="text-muted-foreground transition-colors duration-150 group-hover/pill:text-foreground">
+                {row.label}
+              </span>
+              <span className="rounded-full bg-muted px-1.5 py-px font-mono text-[11px] tabular-nums transition-colors duration-150 group-hover/pill:bg-accent">
+                {row.count}
+              </span>
             </li>
           ))}
         </ul>
@@ -213,7 +231,7 @@ export function BotInfoPanel({
           <Button
             size="xs"
             variant="outline"
-            className="mt-1 self-start"
+            className="mt-1 self-start transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
             onClick={() => onOpenIssues(info.id)}
           >
             <ListTodoIcon data-icon="inline-start" />
@@ -227,9 +245,12 @@ export function BotInfoPanel({
         {info.recentMemories.length === 0 ? (
           <p className="text-[12.5px] text-muted-foreground">Nothing remembered yet.</p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-1">
             {info.recentMemories.map((memory) => (
-              <li key={memory.id} className="flex flex-col gap-0.5">
+              <li
+                key={memory.id}
+                className="interactive-row -mx-2 flex flex-col gap-0.5 rounded-md px-2 py-1.5"
+              >
                 <p className="text-[12.5px] leading-snug">
                   {formatMemorySnippet(memory.content)}
                 </p>
