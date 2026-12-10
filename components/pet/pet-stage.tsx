@@ -25,26 +25,28 @@ import {
   type PetRoamState,
   type RoamBounds,
 } from "@/lib/pet-engine"
+import {
+  DEFAULT_PET_ID,
+  resolvePetStageParams,
+  sanitizePetId,
+  type PetStageMode,
+} from "@/lib/pet-stage-params"
 import { cn } from "@/lib/utils"
 
-export const DEFAULT_PET_ID = "verdia"
+export {
+  DEFAULT_PET_ID,
+  resolvePetStageParams,
+  type PetStageMode,
+  type PetStageParams,
+  type PetStageRawParams,
+  type ResolvedPetStageParams,
+} from "@/lib/pet-stage-params"
+
 const ALTERNATE_PET_ID = "gpt-chan"
-const PET_ID_PATTERN = /^[a-z0-9-]+$/
-const PET_ID_MAX_LENGTH = 40
 const DRAG_THRESHOLD_PX = 4
 const ACTIVITY_POLL_MS = 8000
 const STAGE_WIDTH = PET_FRAME_WIDTH
 const STAGE_HEIGHT = PET_FRAME_HEIGHT
-
-export type PetStageMode = "electron" | "floating"
-
-export type PetStageRawParams =
-  Record<string, string | string[] | undefined> | URLSearchParams | null | undefined
-
-export type ResolvedPetStageParams = {
-  mode: PetStageMode
-  petId: string
-}
 
 export type FloatingPosition = {
   x: number
@@ -113,37 +115,6 @@ type PetApiResponse = {
 function getDesktopBridge(): BotdeckDesktopBridge | undefined {
   if (typeof window === "undefined") return undefined
   return (window as unknown as { botdeckDesktop?: BotdeckDesktopBridge }).botdeckDesktop
-}
-
-function readParam(params: PetStageRawParams, key: string): string | undefined {
-  if (!params) return undefined
-  if (params instanceof URLSearchParams) {
-    return params.get(key) ?? undefined
-  }
-  const value = params[key]
-  if (Array.isArray(value)) return value[0]
-  return typeof value === "string" ? value : undefined
-}
-
-function sanitizePetId(value: string | undefined): string {
-  const normalized = value?.trim().toLowerCase()
-  if (
-    normalized &&
-    normalized.length <= PET_ID_MAX_LENGTH &&
-    PET_ID_PATTERN.test(normalized)
-  ) {
-    return normalized
-  }
-  return DEFAULT_PET_ID
-}
-
-export function resolvePetStageParams(
-  params?: PetStageRawParams
-): ResolvedPetStageParams {
-  const rawMode = readParam(params, "mode")?.trim().toLowerCase()
-  const mode: PetStageMode = rawMode === "electron" ? "electron" : "floating"
-  const petId = sanitizePetId(readParam(params, "pet") ?? readParam(params, "petId"))
-  return { mode, petId }
 }
 
 export function clampFloatingPosition(

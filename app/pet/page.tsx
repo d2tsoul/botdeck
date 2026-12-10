@@ -1,4 +1,5 @@
-import { PetStage, resolvePetStageParams } from "@/components/pet/pet-stage"
+import { PetStage } from "@/components/pet/pet-stage"
+import { resolvePetStageParams } from "@/lib/pet-stage-params"
 
 export default async function PetPage({
   searchParams,
