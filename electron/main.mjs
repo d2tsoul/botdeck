@@ -1,0 +1,231 @@
+// BotDeck desktop: boots (or reuses) the local server, opens the main
+// workspace window and a detached floating pet over the desktop, and offers a
+// tray menu. BOTDECK_ELECTRON_SMOKE=1 boots everything once, prints a JSON
+// status line and exits.
+
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+import electron from "electron"
+
+import { clampPetPosition, createPetWindow, PET_WINDOW_SIZE } from "./pet-window.mjs"
+import { ensureBotDeckServer } from "./server.mjs"
+
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } = electron
+
+const DIR = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(DIR, "..")
+const PRELOAD = path.join(DIR, "preload.cjs")
+const SMOKE = process.env.BOTDECK_ELECTRON_SMOKE === "1"
+const PETS = [
+  { id: "verdia", label: "Verdia" },
+  { id: "gpt-chan", label: "GPT-chan" },
+]
+
+const state = {
+  server: null,
+  main: null,
+  pet: null,
+  tray: null,
+  petId: "verdia",
+  roaming: true,
+  quitting: false,
+}
+
+const alive = (win) => Boolean(win && !win.isDestroyed())
+
+function workArea() {
+  const pet = alive(state.pet) ? state.pet.getBounds() : null
+  return (pet ? screen.getDisplayMatching(pet) : screen.getPrimaryDisplay()).workArea
+}
+
+function movePetTo(x, y) {
+  if (!alive(state.pet)) return null
+  const next = clampPetPosition(x, y, PET_WINDOW_SIZE, workArea())
+  state.pet.setBounds({ ...next, ...PET_WINDOW_SIZE })
+  return state.pet.getBounds()
+}
+
+function sendPetCommand(payload) {
+  if (alive(state.pet)) state.pet.webContents.send("pet:command", payload)
+}
+
+async function openMain(href = "/") {
+  const { baseUrl, unlockUrl } = state.server
+  if (!alive(state.main)) {
+    state.main = new BrowserWindow({
+      width: 1440,
+      height: 920,
+      title: "BotDeck",
+      show: !SMOKE,
+      webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false },
+    })
+    state.main.on("closed", () => (state.main = null))
+    // Unlock sets the session cookie and redirects to "/"
+    await state.main.loadURL(unlockUrl ?? baseUrl)
+  }
+  // Only same-origin paths; never let a page steer the main window elsewhere
+  if (typeof href === "string" && href.startsWith("/") && !href.startsWith("//") && href !== "/") {
+    await state.main.loadURL(`${baseUrl}${href}`)
+  }
+  if (!SMOKE) focusMain()
+}
+
+function focusMain() {
+  if (!state.server) return
+  if (!alive(state.main)) return void openMain()
+  if (state.main.isMinimized()) state.main.restore()
+  state.main.show()
+  state.main.focus()
+}
+
+async function openPet() {
+  if (alive(state.pet)) return state.pet
+  const { baseUrl, unlockUrl } = state.server
+  state.pet = await createPetWindow({
+    baseUrl,
+    unlockUrl,
+    petId: state.petId,
+    preloadPath: PRELOAD,
+    workArea: screen.getPrimaryDisplay().workArea,
+  })
+  state.pet.on("closed", () => {
+    state.pet = null
+    refreshTray()
+  })
+  refreshTray()
+  return state.pet
+}
+
+function togglePet(show) {
+  const visible = alive(state.pet) && state.pet.isVisible()
+  const want = typeof show === "boolean" ? show : !visible
+  if (want && !alive(state.pet)) void openPet()
+  else if (want) state.pet.showInactive()
+  else if (alive(state.pet)) state.pet.hide()
+  refreshTray()
+  return want
+}
+
+function switchPet(petId) {
+  if (!PETS.some((pet) => pet.id === petId)) return state.petId
+  state.petId = petId
+  sendPetCommand({ type: "switch_pet", petId })
+  refreshTray()
+  return state.petId
+}
+
+function setRoaming(enabled) {
+  const want = Boolean(enabled)
+  // The pet page only knows "toggle", so send it only on a real change
+  if (want !== state.roaming) sendPetCommand({ type: "toggle_roam" })
+  state.roaming = want
+  refreshTray()
+  return state.roaming
+}
+
+function registerIpc() {
+  ipcMain.handle("pet:move-by", (_e, dx, dy) => {
+    if (!alive(state.pet)) return null
+    const { x, y } = state.pet.getBounds()
+    return movePetTo(x + (Number(dx) || 0), y + (Number(dy) || 0))
+  })
+  ipcMain.handle("pet:set-position", (_e, x, y) => movePetTo(Number(x), Number(y)))
+  ipcMain.handle("pet:get-bounds", () => (alive(state.pet) ? state.pet.getBounds() : null))
+  ipcMain.handle("pet:get-work-area", () => workArea())
+  ipcMain.handle("pet:toggle", (_e, show) => togglePet(show))
+  ipcMain.handle("pet:switch", (_e, petId) => switchPet(petId))
+  ipcMain.handle("pet:set-roaming", (_e, enabled) => setRoaming(enabled))
+  ipcMain.handle("pet:open-main", (_e, href) => openMain(href))
+  ipcMain.handle("pet:focus-main", () => focusMain())
+}
+
+function refreshTray() {
+  if (!state.tray) return
+  const petVisible = alive(state.pet) && state.pet.isVisible()
+  state.tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Show BotDeck", click: () => focusMain() },
+      {
+        label: petVisible ? "Hide Floating Pet" : "Show Floating Pet",
+        click: () => togglePet(),
+      },
+      { type: "separator" },
+      ...PETS.map((pet) => ({
+        label: `Character: ${pet.label}`,
+        type: "radio",
+        checked: state.petId === pet.id,
+        click: () => switchPet(pet.id),
+      })),
+      { type: "separator" },
+      {
+        label: "Toggle Roaming",
+        type: "checkbox",
+        checked: state.roaming,
+        click: () => setRoaming(!state.roaming),
+      },
+      { type: "separator" },
+      { label: "Quit BotDeck", click: () => app.quit() },
+    ])
+  )
+}
+
+function createTray() {
+  const icon = nativeImage
+    .createFromPath(path.join(ROOT, "public", "pets", "verdia", "avatar.png"))
+    .resize({ width: 18, height: 18 })
+  state.tray = new Tray(icon)
+  state.tray.setToolTip("BotDeck")
+  refreshTray()
+}
+
+async function shutdown(code) {
+  state.quitting = true
+  for (const win of [state.pet, state.main]) if (alive(win)) win.destroy()
+  state.tray?.destroy()
+  state.tray = null
+  await state.server?.stop()
+  app.exit(code)
+}
+
+async function boot() {
+  state.server = await ensureBotDeckServer({ port: 6796, host: "127.0.0.1", cwd: ROOT })
+  registerIpc()
+  if (!SMOKE) createTray()
+  await openMain("/")
+  await openPet()
+
+  if (SMOKE) {
+    console.log(
+      JSON.stringify({
+        ok: true,
+        mainLoaded: true,
+        petLoaded: true,
+        petBounds: state.pet.getBounds(),
+      })
+    )
+    await shutdown(0)
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on("second-instance", () => focusMain())
+  // The tray and pet keep BotDeck running when the main window is closed
+  app.on("window-all-closed", () => {})
+  app.on("activate", () => state.server && focusMain())
+  app.on("before-quit", (event) => {
+    if (state.quitting) return
+    event.preventDefault()
+    void shutdown(0)
+  })
+  app
+    .whenReady()
+    .then(boot)
+    .catch(async (error) => {
+      console.error(`[botdeck-desktop] ${error?.stack ?? error}`)
+      if (SMOKE) console.log(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
+      await shutdown(1)
+    })
+}
