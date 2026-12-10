@@ -9,6 +9,7 @@ import {
   BotIcon,
   ChevronDownIcon,
   FolderTreeIcon,
+  LayoutGridIcon,
   ListTodoIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
@@ -19,14 +20,10 @@ import {
 
 import { createThread } from "@/actions/threads"
 import { Glyph, SquadGlyph } from "@/components/glyph"
-import {
-  NewAgentCard,
-  NewSquadButton,
-  StarterTeamButton,
-  TemplateGrid,
-} from "@/components/home/actions"
+import { StarterTeamButton, TemplateGrid } from "@/components/home/actions"
 import { IssueView } from "@/components/issues/issue-view"
 import { FloatingPetHost } from "@/components/pet/desktop-pet-launcher"
+import { AnimatedTabs, type AnimatedTabItem } from "@/components/ui/animated-tabs"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -50,12 +47,17 @@ import { cn } from "@/lib/utils"
 
 type MiddleMode = "chat" | "issues"
 
-const RIGHT_TABS = [
-  { id: "info", label: "Bot Info", icon: BotIcon },
-  { id: "files", label: "Files", icon: FolderTreeIcon },
-] as const
+type RightTab = "info" | "files"
 
-type RightTab = (typeof RIGHT_TABS)[number]["id"]
+const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
+  { id: "chat", label: "Chat", icon: <MessageSquareIcon className="size-3.5" /> },
+  { id: "issues", label: "Issues", icon: <ListTodoIcon className="size-3.5" /> },
+]
+
+const RIGHT_TABS: ReadonlyArray<AnimatedTabItem<RightTab>> = [
+  { id: "info", label: "Bot Info", icon: <BotIcon className="size-3.5" /> },
+  { id: "files", label: "Files", icon: <FolderTreeIcon className="size-3.5" /> },
+]
 
 function Check({
   ok,
@@ -91,19 +93,82 @@ function Check({
   )
 }
 
-function SectionTitle({
-  children,
-  aside,
-}: {
-  children: React.ReactNode
-  aside?: React.ReactNode
-}) {
+// One-line status pill; expands into the full diagnostics list on click
+function SystemStatus() {
+  const { status } = useWorkspace()
+  const [open, setOpen] = React.useState(!status.ready)
+  const panelId = React.useId()
+
   return (
-    <div className="flex items-center gap-3">
-      <h2 className="label-mono">{children}</h2>
-      <span className="h-px flex-1 bg-hairline" />
-      {aside}
-    </div>
+    <section className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "interactive-row inline-flex h-7 items-center gap-1.5 self-start rounded-full border px-3 font-mono text-[11px]",
+          status.ready
+            ? "text-ok"
+            : "border-betelgeuse/40 bg-betelgeuse-soft text-betelgeuse"
+        )}
+      >
+        {status.ready ? "● Ready" : "● Setup needed"}
+        <ChevronDownIcon
+          className={cn(
+            "size-3 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            open && "rotate-180"
+          )}
+        />
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          className="flex animate-panel-enter flex-col rounded-xl border bg-surface/50 px-4 py-3 font-mono text-[12px]"
+        >
+          <Check ok name="database" detail={`sqlite · ${status.dbPath}`} />
+          <Check
+            ok={!!status.defaultModel}
+            name="model"
+            detail={
+              status.defaultModel
+                ? `${status.defaultModel} · ${status.providers.length} provider${status.providers.length === 1 ? "" : "s"} configured`
+                : "no provider key found — add one to .env or Settings"
+            }
+            href="/settings#providers"
+          />
+          <Check
+            ok={status.workstation}
+            optional
+            name="workstation"
+            detail={
+              status.docker === "ready"
+                ? "docker · one container per bot, on this computer"
+                : status.workstation
+                  ? "docker stopped · starts when a bot needs it"
+                  : "docker not found — bots can't run code or use a desktop"
+            }
+            href="/settings#integrations"
+          />
+          <Check
+            ok={status.web}
+            optional
+            name="web"
+            detail={
+              status.web
+                ? "firecrawl · search and page fetch"
+                : "firecrawl not configured — bots can't browse the web"
+            }
+            href="/settings#integrations"
+          />
+          <Check
+            ok
+            name="network"
+            detail="bound to loopback · no accounts, no telemetry"
+          />
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -118,32 +183,23 @@ function RightSidebar({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface/40">
-      <div className="hairline-b flex h-10 shrink-0 items-stretch gap-1 overflow-x-auto px-2">
-        {RIGHT_TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={cn(
-              "relative flex shrink-0 items-center gap-1.5 px-2 font-mono text-[11px] tracking-wide whitespace-nowrap uppercase transition-colors",
-              tab === id
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <Icon className="size-3.5" />
-            {label}
-            {tab === id && (
-              <span className="absolute inset-x-1 -bottom-px h-px bg-rigel" />
-            )}
-          </button>
-        ))}
+      <div className="hairline-b flex h-10 shrink-0 items-center overflow-x-auto px-2">
+        <AnimatedTabs
+          ariaLabel="Sidebar"
+          value={tab}
+          onChange={setTab}
+          items={RIGHT_TABS}
+        />
       </div>
       {/* Panels stay mounted so open files and state survive tab switches */}
-      <div className={cn("min-h-0 flex-1", tab !== "info" && "hidden")}>
+      <div
+        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "info" && "hidden")}
+      >
         <BotInfoPanel agentId={agentId} onOpenIssues={onOpenIssues} />
       </div>
-      <div className={cn("min-h-0 flex-1", tab !== "files" && "hidden")}>
+      <div
+        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "files" && "hidden")}
+      >
         <FileViewer />
       </div>
     </div>
@@ -152,7 +208,7 @@ function RightSidebar({
 
 export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
   const router = useRouter()
-  const { nav, status, openAgentDialog } = useWorkspace()
+  const { nav, status, openAgentDialog, openSquadDialog } = useWorkspace()
   const [mode, setMode] = React.useState<MiddleMode>("chat")
   const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(
     () => nav.agents[0]?.id ?? null
@@ -198,36 +254,39 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
   }
 
   const chatPane = (
-    <div className="relative h-full min-h-0 overflow-y-auto">
-      <div className="bg-grid bg-grid-fade pointer-events-none absolute inset-x-0 top-0 h-[360px]" />
-      <div className="relative mx-auto flex max-w-4xl flex-col gap-8 px-6 py-8">
-        <section className="flex flex-col gap-2">
-          <span className="label-mono">{"// botdeck workspace"}</span>
-          <h1 className="max-w-2xl text-2xl font-semibold tracking-[-0.025em] text-balance sm:text-3xl">
-            {hasAgents
-              ? "Pick a bot to chat or switch to Issues."
-              : "Your machine. Your keys. Your bots."}
-          </h1>
-          <p className="max-w-2xl text-[14px] leading-relaxed text-muted-foreground">
-            {hasAgents
-              ? "Select a bot to inspect its profile, memories and open issues on the right, or jump straight into a conversation."
-              : "Your bots work on their own sandboxed Linux desktops — never on your screen — while you keep using this computer."}
-          </p>
-        </section>
-
-        <section className="flex flex-col gap-4">
-          <SectionTitle
-            aside={
-              <span className="flex items-center gap-3 font-mono text-[10.5px] text-faint">
-                {hasAgents && `${nav.agents.length} total`}
-                <Link href="/templates" className="text-rigel hover:underline">
-                  {agentTemplates.length} templates →
-                </Link>
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-6">
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <h1 className="text-[15px] font-semibold tracking-[-0.01em]">Your Bots</h1>
+            {hasAgents && (
+              <span className="font-mono text-[10.5px] text-faint tabular-nums">
+                {nav.agents.length}
               </span>
-            }
-          >
-            Bots
-          </SectionTitle>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="interactive-row"
+                onClick={() => openAgentDialog()}
+              >
+                <PlusIcon data-icon="inline-start" />
+                New bot
+              </Button>
+              <Link
+                href="/templates"
+                className="interactive-row inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+              >
+                <LayoutGridIcon className="size-3.5" />
+                Templates
+                <span className="font-mono text-[10px] text-faint tabular-nums">
+                  {agentTemplates.length}
+                </span>
+              </Link>
+            </div>
+          </div>
+
           {hasAgents ? (
             <div className="grid gap-3 sm:grid-cols-2">
               {nav.agents.map((agent) => {
@@ -241,6 +300,7 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                     key={agent.id}
                     role="button"
                     tabIndex={0}
+                    aria-pressed={selected}
                     onClick={() => setSelectedAgentId(agent.id)}
                     onKeyDown={(event) => {
                       if (
@@ -252,33 +312,41 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                       }
                     }}
                     className={cn(
-                      "group relative flex min-h-[136px] cursor-pointer flex-col gap-3 rounded-xl border p-4 text-left transition-colors outline-none focus-visible:border-ring",
+                      "group interactive-card relative flex cursor-pointer items-center gap-3 rounded-xl border p-4 text-left outline-none focus-visible:border-ring",
                       selected
                         ? "border-rigel/50 bg-rigel/5 ring-1 ring-rigel/20"
-                        : "bg-surface/50 hover:border-input hover:bg-surface"
+                        : "bg-surface/50 hover:bg-surface"
                     )}
                   >
-                    <div className="flex items-center gap-3">
-                      <Glyph seed={agent.glyph} className="size-10" />
-                      <div className="flex min-w-0 flex-col leading-tight">
-                        <span className="truncate text-[14.5px] font-semibold">
+                    <Glyph
+                      seed={agent.glyph}
+                      className="size-10 shrink-0 transition-transform duration-200 ease-out group-hover:scale-105 motion-reduce:transition-none"
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[14px] font-semibold">
                           {agent.name}
                         </span>
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
-                          {agent.role}
-                        </span>
-                      </div>
-                      {agent.busy && (
-                        <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-rigel">
-                          <span className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
-                          working
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-auto flex items-center gap-2 pt-1">
-                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-faint">
+                        {agent.busy && (
+                          <span
+                            title="Working"
+                            className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-rigel text-rigel"
+                          />
+                        )}
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-muted-foreground">
+                        {agent.role}
+                      </span>
+                      <span className="truncate font-mono text-[10.5px] text-faint">
                         {agent.model ?? status.defaultModel ?? "no model"}
                       </span>
+                    </div>
+                    <div
+                      className={cn(
+                        "flex shrink-0 items-center gap-1 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
+                        selected || starting ? "opacity-100" : "opacity-0"
+                      )}
+                    >
                       <Button
                         size="xs"
                         variant="ghost"
@@ -299,7 +367,7 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                       <Link
                         href={chatHref}
                         onClick={(event) => event.stopPropagation()}
-                        className="inline-flex h-6 items-center gap-1 rounded-md border bg-background px-2 text-[11.5px] font-medium text-foreground transition-colors hover:border-input hover:bg-accent"
+                        className="inline-flex h-6 items-center gap-1 rounded-md border bg-background px-2 text-[11.5px] font-medium text-foreground transition-[background-color,border-color,transform] duration-150 hover:border-input hover:bg-accent active:scale-[0.97] motion-reduce:transition-none"
                       >
                         Chat
                         <ArrowRightIcon className="size-3" />
@@ -308,7 +376,6 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                   </div>
                 )
               })}
-              <NewAgentCard />
             </div>
           ) : (
             <div className="flex flex-col gap-4">
@@ -324,28 +391,27 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                 <StarterTeamButton className="shrink-0" />
               </div>
               <TemplateGrid ids={["altair", "polaris", "capella", "sirius"]} />
-              <Link
-                href="/templates"
-                className="self-start font-mono text-[11.5px] text-rigel hover:underline"
-              >
-                Browse all {agentTemplates.length} templates →
-              </Link>
             </div>
           )}
         </section>
 
-        {hasAgents && (
-          <section className="flex flex-col gap-4">
-            <SectionTitle aside={<NewSquadButton disabled={nav.agents.length < 2} />}>
-              Squads
-            </SectionTitle>
-            {nav.squads.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">
-                A squad puts several bots in one thread. Address any of them, and they
-                delegate to whoever fits the job.
-              </p>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
+        {(nav.squads.length > 0 || nav.agents.length >= 2) && (
+          <section className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="label-mono">Squads</h2>
+              {nav.agents.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => openSquadDialog()}
+                  className="interactive-row ml-auto inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-muted-foreground hover:text-foreground"
+                >
+                  <PlusIcon className="size-3.5" />
+                  Squad
+                </button>
+              )}
+            </div>
+            {nav.squads.length > 0 && (
+              <div className="flex flex-wrap gap-2">
                 {nav.squads.map((squad) => (
                   <Link
                     key={squad.id}
@@ -354,18 +420,14 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                         ? `/s/${squad.id}/${squad.latestThreadId}`
                         : `/s/${squad.id}`
                     }
-                    className="flex items-center gap-3 rounded-xl border bg-surface/50 p-4 transition-colors hover:border-input hover:bg-surface"
+                    className="interactive-card flex min-w-0 items-center gap-2 rounded-lg border bg-surface/50 py-1.5 pr-3 pl-2"
                   >
-                    <SquadGlyph seeds={squad.glyphs} className="size-10" />
-                    <div className="flex min-w-0 flex-col leading-tight">
-                      <span className="truncate text-[14px] font-semibold">
-                        {squad.name}
-                      </span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {squad.agentIds.length} bot
-                        {squad.agentIds.length === 1 ? "" : "s"}
-                      </span>
-                    </div>
+                    <SquadGlyph seeds={squad.glyphs} className="size-6" />
+                    <span className="truncate text-[13px] font-medium">{squad.name}</span>
+                    <span className="font-mono text-[10.5px] text-faint">
+                      {squad.agentIds.length} bot
+                      {squad.agentIds.length === 1 ? "" : "s"}
+                    </span>
                   </Link>
                 ))}
               </div>
@@ -374,9 +436,9 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
         )}
 
         {nav.threads.length > 0 && (
-          <section className="flex flex-col gap-3">
-            <SectionTitle>Recent conversations</SectionTitle>
-            <div className="divide-y rounded-xl border bg-surface/40">
+          <section className="flex flex-col gap-2">
+            <h2 className="label-mono">Recent</h2>
+            <div className="flex flex-col gap-px">
               {nav.threads.slice(0, 6).map((thread) => {
                 const agent = nav.agents.find((a) => a.id === thread.agentId)
                 const squad = nav.squads.find((s) => s.id === thread.squadId)
@@ -387,19 +449,18 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                   <Link
                     key={thread.id}
                     href={href}
-                    className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-accent/40"
+                    title={thread.preview ?? undefined}
+                    className="interactive-row flex items-center gap-2.5 rounded-md px-2 py-1.5"
                   >
                     {agent ? (
-                      <Glyph seed={agent.glyph} className="size-6" />
+                      <Glyph seed={agent.glyph} className="size-5" />
                     ) : (
-                      <SquadGlyph seeds={squad?.glyphs ?? []} className="size-6" />
+                      <SquadGlyph seeds={squad?.glyphs ?? []} className="size-5" />
                     )}
-                    <span className="flex min-w-0 flex-1 flex-col leading-tight">
-                      <span className="truncate text-[13px] font-medium">
-                        {thread.title ?? "New thread"}
-                      </span>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">
+                      {thread.title ?? "New thread"}
                       {thread.preview && (
-                        <span className="truncate text-[12px] text-muted-foreground">
+                        <span className="ml-2 text-[12px] text-muted-foreground">
                           {thread.preview}
                         </span>
                       )}
@@ -416,85 +477,27 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
           </section>
         )}
 
-        <section className="overflow-hidden rounded-xl border bg-surface/70 shadow-[0_1px_0_0_var(--hairline)] backdrop-blur-sm">
-          <div className="flex items-center gap-2 border-b px-4 py-2">
-            <span className="flex gap-1.5">
-              <span className="size-2.5 rounded-full bg-foreground/10" />
-              <span className="size-2.5 rounded-full bg-foreground/10" />
-              <span className="size-2.5 rounded-full bg-foreground/10" />
-            </span>
-            <span className="ml-2 font-mono text-[11px] text-muted-foreground">
-              botdeck — system check
-            </span>
-            <span
-              className={cn(
-                "ml-auto font-mono text-[10.5px]",
-                status.ready ? "text-ok" : "text-betelgeuse"
-              )}
-            >
-              {status.ready ? "● ready" : "● setup needed"}
-            </span>
-          </div>
-          <div className="flex flex-col px-4 py-3 font-mono text-[12px]">
-            <Check ok name="database" detail={`sqlite · ${status.dbPath}`} />
-            <Check
-              ok={!!status.defaultModel}
-              name="model"
-              detail={
-                status.defaultModel
-                  ? `${status.defaultModel} · ${status.providers.length} provider${status.providers.length === 1 ? "" : "s"} configured`
-                  : "no provider key found — add one to .env or Settings"
-              }
-              href="/settings#providers"
-            />
-            <Check
-              ok={status.workstation}
-              optional
-              name="workstation"
-              detail={
-                status.docker === "ready"
-                  ? "docker · one container per bot, on this computer"
-                  : status.workstation
-                    ? "docker stopped · starts when a bot needs it"
-                    : "docker not found — bots can't run code or use a desktop"
-              }
-              href="/settings#integrations"
-            />
-            <Check
-              ok={status.web}
-              optional
-              name="web"
-              detail={
-                status.web
-                  ? "firecrawl · search and page fetch"
-                  : "firecrawl not configured — bots can't browse the web"
-              }
-              href="/settings#integrations"
-            />
-            <Check
-              ok
-              name="network"
-              detail="bound to loopback · no accounts, no telemetry"
-            />
-          </div>
-        </section>
+        <SystemStatus />
       </div>
     </div>
   )
 
-  const middlePane =
-    mode === "chat" ? (
-      chatPane
-    ) : (
-      <IssueView activeAgentId={activeAgentId} agents={issueAgents} />
-    )
+  const middlePane = (
+    <div key={mode} className="h-full min-h-0 animate-panel-enter">
+      {mode === "chat" ? (
+        chatPane
+      ) : (
+        <IssueView activeAgentId={activeAgentId} agents={issueAgents} />
+      )}
+    </div>
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="hairline-b flex h-12 shrink-0 items-center gap-3 px-4">
         {activeAgent ? (
           <DropdownMenu>
-            <DropdownMenuTrigger className="flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left hover:bg-accent/50">
+            <DropdownMenuTrigger className="interactive-row flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left">
               <Glyph seed={activeAgent.glyph} className="size-7" />
               <span className="flex min-w-0 flex-col leading-tight">
                 <span className="truncate text-[13.5px] font-semibold">
@@ -533,40 +536,13 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
           </div>
         )}
 
-        <div
-          role="group"
-          aria-label="Workspace view"
-          className="flex shrink-0 items-center rounded-lg border bg-surface/60 p-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "chat"}
-            onClick={() => setMode("chat")}
-            className={cn(
-              "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
-              mode === "chat"
-                ? "bg-accent text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <MessageSquareIcon className="size-3.5" />
-            Chat
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "issues"}
-            onClick={() => setMode("issues")}
-            className={cn(
-              "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
-              mode === "issues"
-                ? "bg-accent text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <ListTodoIcon className="size-3.5" />
-            Issues
-          </button>
-        </div>
+        <AnimatedTabs
+          ariaLabel="Workspace view"
+          className="shrink-0"
+          value={mode}
+          onChange={setMode}
+          items={MODE_TABS}
+        />
 
         <div className="ml-auto flex items-center gap-1.5">
           {!status.ready && (

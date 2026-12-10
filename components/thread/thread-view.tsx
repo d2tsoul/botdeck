@@ -71,6 +71,7 @@ import { useNotifications } from "@/components/workspace/notifier"
 import type { XirynMessage } from "@/lib/agent/tools"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
 import { cn } from "@/lib/utils"
+import { AnimatedTabs, type AnimatedTabItem } from "@/components/ui/animated-tabs"
 
 export type ThreadSummary = { id: string; title: string | null; activeAt: string }
 
@@ -103,7 +104,18 @@ const TABS = [
   { id: "machine", label: "Machine", icon: CpuIcon },
 ] as const
 
+const WORKBENCH_TABS = TABS.map(({ id, label, icon: Icon }) => ({
+  id,
+  label,
+  icon: <Icon className="size-3.5" />,
+}))
+
 type MiddleMode = "chat" | "issues"
+
+const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
+  { id: "chat", label: "Chat", icon: <MessageSquareIcon className="size-3.5" /> },
+  { id: "issues", label: "Issues", icon: <ListTodoIcon className="size-3.5" /> },
+]
 
 function Workbench({
   agentId,
@@ -131,39 +143,35 @@ function Workbench({
   const tab = takeover ? "screen" : chosenTab
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface/40">
-      <div className="hairline-b flex h-10 shrink-0 items-stretch gap-1 overflow-x-auto px-2">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={cn(
-              "relative flex shrink-0 items-center gap-1.5 px-2 font-mono text-[11px] tracking-wide whitespace-nowrap uppercase transition-colors",
-              tab === id
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <Icon className="size-3.5" />
-            {label}
-            {tab === id && (
-              <span className="absolute inset-x-1 -bottom-px h-px bg-rigel" />
-            )}
-          </button>
-        ))}
+      <div className="hairline-b flex h-10 shrink-0 items-center overflow-x-auto px-2">
+        <AnimatedTabs
+          ariaLabel="Workbench"
+          value={tab}
+          onChange={setTab}
+          items={WORKBENCH_TABS}
+        />
       </div>
       {/* Panels stay mounted so the desktop stream and open files survive tab switches */}
-      <div className={cn("min-h-0 flex-1", tab !== "info" && "hidden")}>
+      <div
+        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "info" && "hidden")}
+      >
         <BotInfoPanel
           agentId={agentId}
           refreshKey={refreshKey}
           onOpenIssues={onOpenIssues}
         />
       </div>
-      <div className={cn("min-h-0 flex-1", tab !== "files" && "hidden")}>
+      <div
+        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "files" && "hidden")}
+      >
         <FileViewer />
       </div>
-      <div className={cn("min-h-0 flex-1 overflow-y-auto", tab !== "screen" && "hidden")}>
+      <div
+        className={cn(
+          "min-h-0 flex-1 animate-panel-enter overflow-y-auto",
+          tab !== "screen" && "hidden"
+        )}
+      >
         <Screen
           agentId={agentId}
           agentName={agentName}
@@ -174,11 +182,16 @@ function Workbench({
           onLeaveTakeover={onLeaveTakeover}
         />
       </div>
-      <div className={cn("min-h-0 flex-1", tab !== "memory" && "hidden")}>
+      <div
+        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "memory" && "hidden")}
+      >
         <MemoryPanel agentId={agentId} refreshKey={refreshKey} />
       </div>
       <div
-        className={cn("min-h-0 flex-1 overflow-y-auto", tab !== "machine" && "hidden")}
+        className={cn(
+          "min-h-0 flex-1 animate-panel-enter overflow-y-auto",
+          tab !== "machine" && "hidden"
+        )}
       >
         <Machine agentId={agentId} refreshKey={refreshKey} />
       </div>
@@ -315,7 +328,7 @@ function ThreadHeader({
       <button
         type="button"
         onClick={configure}
-        className="flex min-w-0 items-center gap-2.5 rounded-md py-1 pr-2 text-left hover:bg-accent/50"
+        className="interactive-row flex min-w-0 items-center gap-2.5 rounded-md py-1 pr-2 text-left hover:bg-accent/50"
       >
         {kind === "agent" ? (
           <Glyph seed={owner.glyphs[0]} className="size-7" />
@@ -363,40 +376,13 @@ function ThreadHeader({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <div
-        role="group"
-        aria-label="Workspace view"
-        className="flex shrink-0 items-center rounded-lg border bg-surface/60 p-0.5"
-      >
-        <button
-          type="button"
-          aria-pressed={mode === "chat"}
-          onClick={() => onModeChange("chat")}
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
-            mode === "chat"
-              ? "bg-accent text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <MessageSquareIcon className="size-3.5" />
-          Chat
-        </button>
-        <button
-          type="button"
-          aria-pressed={mode === "issues"}
-          onClick={() => onModeChange("issues")}
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
-            mode === "issues"
-              ? "bg-accent text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <ListTodoIcon className="size-3.5" />
-          Issues
-        </button>
-      </div>
+      <AnimatedTabs
+        ariaLabel="Workspace view"
+        className="shrink-0"
+        value={mode}
+        onChange={onModeChange}
+        items={MODE_TABS}
+      />
 
       <div className="ml-auto flex items-center gap-1">
         {agentModel && (
@@ -550,7 +536,7 @@ function EmptyThread({
             key={suggestion}
             type="button"
             onClick={() => onPick(suggestion)}
-            className="rounded-lg border bg-surface/50 px-3 py-2.5 text-left text-[12.5px] leading-snug text-muted-foreground transition-colors hover:border-input hover:text-foreground"
+            className="interactive-card rounded-lg border bg-surface/50 px-3 py-2.5 text-left text-[12.5px] leading-snug text-muted-foreground hover:border-input hover:text-foreground"
           >
             {suggestion}
           </button>
@@ -799,15 +785,18 @@ export function ThreadView(props: ThreadViewProps) {
     </div>
   )
 
-  const middlePane =
-    mode === "chat" ? (
-      chat
-    ) : (
-      <IssueView
-        activeAgentId={kind === "agent" ? props.owner.id : null}
-        agents={issueAgents}
-      />
-    )
+  const middlePane = (
+    <div key={mode} className="h-full min-h-0 animate-panel-enter">
+      {mode === "chat" ? (
+        chat
+      ) : (
+        <IssueView
+          activeAgentId={kind === "agent" ? props.owner.id : null}
+          agents={issueAgents}
+        />
+      )}
+    </div>
+  )
 
   return (
     <TakeoverContext value={takeoverControl}>
