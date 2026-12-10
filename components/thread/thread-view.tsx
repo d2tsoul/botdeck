@@ -7,11 +7,15 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { formatDistanceToNowStrict } from "date-fns"
 import {
+  BotIcon,
   BrainIcon,
   ChevronDownIcon,
   CopyIcon,
   CpuIcon,
   DownloadIcon,
+  FolderTreeIcon,
+  ListTodoIcon,
+  MessageSquareIcon,
   MessageSquarePlusIcon,
   MonitorIcon,
   MoreHorizontalIcon,
@@ -56,6 +60,9 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { IssueView } from "@/components/issues/issue-view"
+import { BotInfoPanel } from "@/components/workbench/bot-info-panel"
+import { FileViewer } from "@/components/workbench/file-viewer"
 import { Machine } from "@/components/workbench/machine"
 import { MemoryPanel } from "@/components/workbench/memory"
 import { Screen } from "@/components/workbench/screen"
@@ -89,10 +96,14 @@ function errorText(error: Error) {
 /* ─────────────────────────── workbench ─────────────────────────── */
 
 const TABS = [
+  { id: "info", label: "Bot Info", icon: BotIcon },
+  { id: "files", label: "Files", icon: FolderTreeIcon },
   { id: "screen", label: "Screen", icon: MonitorIcon },
   { id: "memory", label: "Memory", icon: BrainIcon },
   { id: "machine", label: "Machine", icon: CpuIcon },
 ] as const
+
+type MiddleMode = "chat" | "issues"
 
 function Workbench({
   agentId,
@@ -103,6 +114,7 @@ function Workbench({
   onTakeover,
   onHandBack,
   onLeaveTakeover,
+  onOpenIssues,
 }: {
   agentId: string
   agentName: string
@@ -112,20 +124,21 @@ function Workbench({
   onTakeover: () => void
   onHandBack: (note: string) => void
   onLeaveTakeover: () => void
+  onOpenIssues: () => void
 }) {
-  const [chosenTab, setTab] = React.useState<(typeof TABS)[number]["id"]>("screen")
+  const [chosenTab, setTab] = React.useState<(typeof TABS)[number]["id"]>("info")
   // A take-over always happens on the screen
   const tab = takeover ? "screen" : chosenTab
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface/40">
-      <div className="hairline-b flex h-10 shrink-0 items-stretch gap-1 px-2">
+      <div className="hairline-b flex h-10 shrink-0 items-stretch gap-1 overflow-x-auto px-2">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             className={cn(
-              "relative flex items-center gap-1.5 px-2 font-mono text-[11px] tracking-wide uppercase transition-colors",
+              "relative flex shrink-0 items-center gap-1.5 px-2 font-mono text-[11px] tracking-wide whitespace-nowrap uppercase transition-colors",
               tab === id
                 ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -139,7 +152,17 @@ function Workbench({
           </button>
         ))}
       </div>
-      {/* Panels stay mounted so the desktop stream survives tab switches */}
+      {/* Panels stay mounted so the desktop stream and open files survive tab switches */}
+      <div className={cn("min-h-0 flex-1", tab !== "info" && "hidden")}>
+        <BotInfoPanel
+          agentId={agentId}
+          refreshKey={refreshKey}
+          onOpenIssues={onOpenIssues}
+        />
+      </div>
+      <div className={cn("min-h-0 flex-1", tab !== "files" && "hidden")}>
+        <FileViewer />
+      </div>
       <div className={cn("min-h-0 flex-1 overflow-y-auto", tab !== "screen" && "hidden")}>
         <Screen
           agentId={agentId}
@@ -227,11 +250,15 @@ function RenameThreadDialog({
 function ThreadHeader({
   props,
   messages,
+  mode,
+  onModeChange,
   workbenchOpen,
   onToggleWorkbench,
 }: {
   props: ThreadViewProps
   messages: XirynMessage[]
+  mode: MiddleMode
+  onModeChange: (mode: MiddleMode) => void
   workbenchOpen: boolean
   onToggleWorkbench?: () => void
 }) {
@@ -336,6 +363,41 @@ function ThreadHeader({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      <div
+        role="group"
+        aria-label="Workspace view"
+        className="flex shrink-0 items-center rounded-lg border bg-surface/60 p-0.5"
+      >
+        <button
+          type="button"
+          aria-pressed={mode === "chat"}
+          onClick={() => onModeChange("chat")}
+          className={cn(
+            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
+            mode === "chat"
+              ? "bg-accent text-foreground shadow-xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <MessageSquareIcon className="size-3.5" />
+          Chat
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === "issues"}
+          onClick={() => onModeChange("issues")}
+          className={cn(
+            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
+            mode === "issues"
+              ? "bg-accent text-foreground shadow-xs"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <ListTodoIcon className="size-3.5" />
+          Issues
+        </button>
+      </div>
+
       <div className="ml-auto flex items-center gap-1">
         {agentModel && (
           <span className="mr-1 hidden rounded-md border px-2 py-0.5 lg:inline-flex">
@@ -413,7 +475,9 @@ function ThreadHeader({
             >
               {workbenchOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
             </TooltipTrigger>
-            <TooltipContent>Workbench · screen, memory, machine</TooltipContent>
+            <TooltipContent>
+              Workbench · bot info, files, screen, memory, machine
+            </TooltipContent>
           </Tooltip>
         )}
       </div>
@@ -501,11 +565,23 @@ function EmptyThread({
 export function ThreadView(props: ThreadViewProps) {
   const { threadId, kind, members, initialMessages } = props
   const router = useRouter()
-  const { status } = useWorkspace()
+  const { nav, status } = useWorkspace()
+  const [mode, setMode] = React.useState<MiddleMode>("chat")
   const [addresseeId, setAddresseeId] = React.useState(members[0]?.id)
   const [refreshKey, setRefreshKey] = React.useState(0)
   // Remembered in a cookie so the server renders the right layout first time
   const [workbenchOpen, setWorkbenchOpen] = React.useState(props.workbenchOpen)
+
+  const issueAgents = React.useMemo(
+    () =>
+      nav.agents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        role: agent.role,
+        glyph: agent.glyph,
+      })),
+    [nav.agents]
+  )
 
   const toggleWorkbench = () => {
     const next = !workbenchOpen
@@ -723,19 +799,31 @@ export function ThreadView(props: ThreadViewProps) {
     </div>
   )
 
+  const middlePane =
+    mode === "chat" ? (
+      chat
+    ) : (
+      <IssueView
+        activeAgentId={kind === "agent" ? props.owner.id : null}
+        agents={issueAgents}
+      />
+    )
+
   return (
     <TakeoverContext value={takeoverControl}>
       <div className="flex min-h-0 flex-1 flex-col">
         <ThreadHeader
           props={props}
           messages={messages}
+          mode={mode}
+          onModeChange={setMode}
           workbenchOpen={workbenchOpen}
           onToggleWorkbench={kind === "agent" ? toggleWorkbench : undefined}
         />
         {kind === "agent" && workbenchOpen ? (
           <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
             <ResizablePanel id="chat" minSize="35%">
-              {chat}
+              {middlePane}
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel id="workbench" defaultSize="38%" minSize="24%" maxSize="60%">
@@ -748,11 +836,12 @@ export function ThreadView(props: ThreadViewProps) {
                 onTakeover={takeOver}
                 onHandBack={handBack}
                 onLeaveTakeover={() => setTakeover(false)}
+                onOpenIssues={() => setMode("issues")}
               />
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : (
-          <div className="min-h-0 flex-1">{chat}</div>
+          <div className="min-h-0 flex-1">{middlePane}</div>
         )}
       </div>
     </TakeoverContext>

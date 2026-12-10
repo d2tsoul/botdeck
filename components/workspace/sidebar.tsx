@@ -21,7 +21,7 @@ import { useTheme } from "next-themes"
 
 import { deleteThread } from "@/actions/threads"
 import { checkForUpdates } from "@/actions/updates"
-import { LogoMark, Wordmark } from "@/components/brand"
+import { LogoMark } from "@/components/brand"
 import { Confirm } from "@/components/confirm"
 import { useFeedbackContext } from "@/components/feedback/feedback-prompt"
 import { Glyph, SquadGlyph } from "@/components/glyph"
@@ -113,15 +113,21 @@ function Item({
       aria-current={active ? "page" : undefined}
       className={cn(
         "group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors",
-        active ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-accent/60"
+        active
+          ? "bg-rigel/10 text-foreground ring-1 ring-rigel/25"
+          : "text-foreground/85 hover:bg-accent/60"
       )}
     >
       {active && (
-        <span className="absolute top-1.5 bottom-1.5 -left-2 w-[2px] rounded-full bg-rigel" />
+        <span className="absolute top-1.5 bottom-1.5 -left-2 w-[2.5px] rounded-full bg-rigel" />
       )}
       {icon}
       <span className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-[13px] font-medium">{title}</span>
+        <span
+          className={cn("truncate text-[13px]", active ? "font-semibold" : "font-medium")}
+        >
+          {title}
+        </span>
         {subtitle && (
           <span className="truncate font-mono text-[10.5px] text-muted-foreground">
             {subtitle}
@@ -185,7 +191,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <div className="hairline-b flex h-12 shrink-0 items-center gap-2 px-4">
         <Link href="/" onClick={onNavigate} className="flex items-center gap-2">
           <LogoMark className="size-[22px]" />
-          <Wordmark />
+          <span className="font-mono text-[15px] font-semibold tracking-[-0.02em]">
+            BotDeck
+          </span>
         </Link>
         <div className="ml-auto flex items-center gap-1.5">
           {updates?.stars != null && updates.stars >= STARS_SHOWN_FROM && (
@@ -193,7 +201,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               href={REPOSITORY_URL}
               target="_blank"
               rel="noreferrer"
-              title="Star Xiryn on GitHub"
+              title="Star BotDeck on GitHub"
               className="flex items-center gap-1 rounded-sm border px-1.5 py-px font-mono text-[10px] text-muted-foreground transition-colors hover:border-betelgeuse/40 hover:text-betelgeuse"
             >
               <StarIcon className="size-2.5 fill-current" />
@@ -208,7 +216,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               title={
                 updates.behind
                   ? `${updates.behind} new commit${updates.behind === 1 ? "" : "s"} on GitHub — see how to update`
-                  : `Xiryn ${updates.latestVersion} is out — see how to update`
+                  : `BotDeck ${updates.latestVersion} is out — see how to update`
               }
               className="flex items-center gap-1 rounded-sm border border-betelgeuse/40 bg-betelgeuse-soft px-1.5 py-px font-mono text-[10px] text-betelgeuse transition-colors hover:bg-betelgeuse/20"
             >
@@ -237,10 +245,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         <Section
-          label="Agents"
+          label="Bots"
           count={nav.agents.length}
           onAdd={() => openAgentDialog()}
-          addLabel="New agent"
+          addLabel="New bot"
         >
           {nav.agents.length === 0 ? (
             <button
@@ -249,7 +257,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               className="mx-0 flex items-center gap-2 rounded-md border border-dashed px-2.5 py-2 text-left text-[12.5px] text-muted-foreground transition-colors hover:border-input hover:text-foreground"
             >
               <PlusIcon className="size-3.5" />
-              Create your first agent
+              Create your first bot
             </button>
           ) : (
             nav.agents.map((agent) => (
