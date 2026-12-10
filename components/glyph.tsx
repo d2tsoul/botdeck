@@ -58,7 +58,13 @@ function Sky({
   )
 }
 
-// An agent's face: a small generated constellation
+const PET_SEED = /^pet:([a-z0-9-]+)$/
+
+const glyphFrame =
+  "size-7 shrink-0 overflow-hidden rounded-[22%] ring-1 ring-black/10 ring-inset dark:ring-white/10"
+
+// An agent's face: a small generated constellation, or a pet's portrait for
+// "pet:<id>" seeds
 export function Glyph({
   seed,
   className,
@@ -68,16 +74,28 @@ export function Glyph({
   className?: string
   title?: string
 }) {
+  const pet = PET_SEED.exec(seed)?.[1]
+  if (pet) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- tiny static portrait
+      <img
+        data-slot="glyph"
+        src={`/pets/${pet}/avatar.png`}
+        alt=""
+        title={title}
+        aria-hidden={title ? undefined : true}
+        draggable={false}
+        className={cn(glyphFrame, "bg-muted object-cover", className)}
+      />
+    )
+  }
   return (
     <svg
       data-slot="glyph"
       viewBox="0 0 32 32"
       role={title ? "img" : undefined}
       aria-hidden={title ? undefined : true}
-      className={cn(
-        "size-7 shrink-0 overflow-hidden rounded-[22%] ring-1 ring-black/10 ring-inset dark:ring-white/10",
-        className
-      )}
+      className={cn(glyphFrame, className)}
     >
       {title && <title>{title}</title>}
       <Sky seed={seed} />
