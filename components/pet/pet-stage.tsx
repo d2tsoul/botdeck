@@ -115,6 +115,8 @@ type BotdeckDesktopBridge = {
   openBotInMain?: (href: string) => void
   togglePet?: (show?: boolean) => unknown
   hidePet?: () => unknown
+  switchPet?: (petId: string) => unknown
+  setPetRoaming?: (enabled: boolean) => unknown
 }
 
 type PetApiSummary = {
@@ -170,6 +172,77 @@ function sendDesktopMoveBy(dx: number, dy: number) {
   const desktop = getDesktopBridge()
   if (desktop?.movePetByFast) desktop.movePetByFast(dx, dy)
   else void desktop?.movePetBy?.(dx, dy)
+}
+
+// Inset (px) between the Electron pet window edge and its quick menu (Tailwind 1.5)
+export const ELECTRON_QUICK_MENU_INSET_PX = 6
+
+export type PetQuickMenuRect = {
+  top: number
+  left: number
+  right: number
+  bottom: number
+}
+
+// Where the Electron quick menu sits inside the detached pet window; it is
+// pinned to the viewport insets so it can never clip out of the window.
+export function getElectronQuickMenuRect(viewport: {
+  width: number
+  height: number
+}): PetQuickMenuRect {
+  const inset = ELECTRON_QUICK_MENU_INSET_PX
+  return {
+    top: inset,
+    left: inset,
+    right: Math.max(inset, viewport.width - inset),
+    bottom: Math.max(inset, viewport.height - inset),
+  }
+}
+
+export type PetQuickMenuLayout = {
+  menu: string
+  item: string
+  section: string
+  stateGrid: string
+  stateButton: string
+}
+
+const QUICK_MENU_ITEM_BASE =
+  "flex w-full min-w-0 items-center gap-2 rounded-lg text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 active:scale-[0.97] disabled:opacity-50"
+const QUICK_MENU_STATE_BUTTON_BASE =
+  "min-w-0 rounded-md font-medium transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-105 active:scale-95"
+
+// Single source of truth for quick menu sizing: the Electron window is only
+// 220×260, so its menu is viewport-pinned, scrollable and compact.
+export function getPetQuickMenuLayout(mode: PetStageMode): PetQuickMenuLayout {
+  if (mode === "electron") {
+    return {
+      menu: "inset-x-1.5 top-1.5 bottom-1.5 max-h-[calc(100vh-12px)] overflow-y-auto overscroll-contain p-1.5 text-[11px]",
+      item: cn(QUICK_MENU_ITEM_BASE, "px-1.5 py-1"),
+      section: "my-1 border-t border-white/10 pt-1",
+      stateGrid: "grid grid-cols-4 gap-1",
+      stateButton: cn(QUICK_MENU_STATE_BUTTON_BASE, "truncate px-1 py-0.5 text-[10px]"),
+    }
+  }
+  return {
+    menu: "bottom-full left-1/2 mb-1.5 w-52 -translate-x-1/2 p-2 text-xs",
+    item: cn(QUICK_MENU_ITEM_BASE, "px-2 py-1.5"),
+    section: "my-1.5 border-t border-white/10 pt-1.5",
+    stateGrid: "grid grid-cols-4 gap-1",
+    stateButton: cn(QUICK_MENU_STATE_BUTTON_BASE, "truncate px-1 py-1 text-[11px]"),
+  }
+}
+
+// Next pet when cycling: walk the known pets, else flip between the two built-ins
+export function resolveNextPetId(
+  current: string,
+  knownPets: ReadonlyArray<{ id: string }>
+): string {
+  if (knownPets.length > 1) {
+    const idx = knownPets.findIndex((pet) => pet.id === current)
+    if (idx !== -1) return knownPets[(idx + 1) % knownPets.length].id
+  }
+  return current === DEFAULT_PET_ID ? ALTERNATE_PET_ID : DEFAULT_PET_ID
 }
 
 export function clampFloatingPosition(
@@ -307,16 +380,9 @@ export function PetStage({
 
   const switchPet = React.useCallback(
     (nextId?: string) => {
-      setPetId((current) => {
-        if (nextId) return sanitizePetId(nextId)
-        if (knownPets.length > 1) {
-          const idx = knownPets.findIndex((pet) => pet.id === current)
-          if (idx !== -1) {
-            return knownPets[(idx + 1) % knownPets.length].id
-          }
-        }
-        return current === DEFAULT_PET_ID ? ALTERNATE_PET_ID : DEFAULT_PET_ID
-      })
+      setPetId((current) =>
+        nextId ? sanitizePetId(nextId) : resolveNextPetId(current, knownPets)
+      )
       triggerReaction("waving", "Hi!")
     },
     [knownPets, triggerReaction]
@@ -828,7 +894,25 @@ export function PetStage({
     setHidden(true)
   }
 
+  // Menu-driven changes are mirrored to Electron main so tray & sidebar stay in sync
+  const handleMenuSwitchPet = () => {
+    const nextId = resolveNextPetId(petId, knownPets)
+    setMenuOpen(false)
+    switchPet(nextId)
+    if (mode === "electron") void getDesktopBridge()?.switchPet?.(nextId)
+  }
+
+  const handleMenuToggleRoaming = () => {
+    // Resuming when paused means roaming becomes enabled
+    const roaming = roamPaused
+    setMenuOpen(false)
+    setRoamPaused(!roaming)
+    if (mode === "electron") void getDesktopBridge()?.setPetRoaming?.(roaming)
+  }
+
   if (hidden) return null
+
+  const menuLayout = getPetQuickMenuLayout(mode)
 
   const activePetName = formatPetLabel(petId, knownPets)
   const alternatePetName =
@@ -869,23 +953,20 @@ export function PetStage({
           </div>
         )}
 
-        <button
-          type="button"
-          aria-label="Open pet menu"
-          aria-expanded={menuOpen}
-          onClick={(event) => {
-            event.stopPropagation()
-            setMenuOpen((open) => !open)
-          }}
-          className={cn(
-            "absolute top-2 right-2 z-10 flex size-6 items-center justify-center rounded-full border border-white/15 bg-zinc-950/75 text-zinc-100 shadow-md backdrop-blur-md transition-opacity hover:bg-zinc-900/90",
-            menuOpen
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-          )}
-        >
-          <MoreHorizontalIcon className="size-3.5" />
-        </button>
+        {!menuOpen && (
+          <button
+            type="button"
+            aria-label="Open pet menu"
+            aria-expanded={false}
+            onClick={(event) => {
+              event.stopPropagation()
+              setMenuOpen(true)
+            }}
+            className="absolute top-2 right-2 z-10 flex size-6 items-center justify-center rounded-full border border-white/15 bg-zinc-950/75 text-zinc-100 opacity-0 shadow-md backdrop-blur-md transition-opacity group-hover:opacity-100 hover:bg-zinc-900/90 focus:opacity-100"
+          >
+            <MoreHorizontalIcon className="size-3.5" />
+          </button>
+        )}
 
         <canvas
           ref={canvasRef}
@@ -902,118 +983,110 @@ export function PetStage({
           className="block cursor-grab touch-none active:cursor-grabbing"
           style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}
         />
+      </div>
 
-        {menuOpen && (
-          <div
-            ref={menuRef}
-            role="menu"
-            aria-label={`${activePetName} quick menu`}
-            className={cn(
-              "absolute z-20 rounded-xl border border-white/15 bg-zinc-950/85 p-2 text-xs text-zinc-100 shadow-2xl backdrop-blur-md",
-              mode === "floating"
-                ? "bottom-full left-1/2 mb-1.5 w-52 -translate-x-1/2"
-                : "inset-x-0 bottom-1 mx-auto w-[184px]"
-            )}
-          >
-            <div className="mb-1.5 flex items-center justify-between border-b border-white/10 px-1.5 pb-1.5">
-              <span className="font-medium text-zinc-100">{activePetName}</span>
-              <span className="font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
-                {stateOverride === "auto" ? activityState : stateOverride}
-              </span>
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`${activePetName} quick menu`}
+          className={cn(
+            "absolute z-20 rounded-xl border border-white/15 bg-zinc-950/85 text-zinc-100 shadow-2xl backdrop-blur-md",
+            menuLayout.menu
+          )}
+        >
+          <div className="mb-1 flex min-w-0 items-center justify-between gap-2 border-b border-white/10 px-1.5 pb-1">
+            <span className="truncate font-medium text-zinc-100">{activePetName}</span>
+            <span className="shrink-0 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
+              {stateOverride === "auto" ? activityState : stateOverride}
+            </span>
+          </div>
+
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleMenuSwitchPet}
+              className={cn(menuLayout.item, "hover:bg-white/10")}
+            >
+              <RefreshCwIcon className="size-3.5 text-zinc-400" />
+              <span className="truncate">Switch to {alternatePetName}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleMenuToggleRoaming}
+              className={cn(menuLayout.item, "hover:bg-white/10")}
+            >
+              {roamPaused ? (
+                <PlayIcon className="size-3.5 text-zinc-400" />
+              ) : (
+                <PauseIcon className="size-3.5 text-zinc-400" />
+              )}
+              <span>{roamPaused ? "Resume Roaming" : "Pause Roaming"}</span>
+            </button>
+          </div>
+
+          <div className={menuLayout.section}>
+            <div className="mb-1 px-1.5 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
+              State Override
             </div>
-
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  switchPet()
-                  setMenuOpen(false)
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
-              >
-                <RefreshCwIcon className="size-3.5 text-zinc-400" />
-                <span>Switch to {alternatePetName}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setRoamPaused((paused) => !paused)
-                  setMenuOpen(false)
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
-              >
-                {roamPaused ? (
-                  <PlayIcon className="size-3.5 text-zinc-400" />
-                ) : (
-                  <PauseIcon className="size-3.5 text-zinc-400" />
-                )}
-                <span>{roamPaused ? "Resume Roaming" : "Pause Roaming"}</span>
-              </button>
-            </div>
-
-            <div className="my-1.5 border-t border-white/10 pt-1.5">
-              <div className="mb-1 px-1.5 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
-                State Override
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {STATE_OVERRIDE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={stateOverride === option.value}
-                    onClick={() => setStateOverride(option.value)}
-                    className={cn(
-                      "rounded-md px-1 py-1 text-[11px] font-medium transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-105 active:scale-95",
-                      stateOverride === option.value
-                        ? "bg-white/20 text-white"
-                        : "bg-white/5 text-zinc-300 hover:bg-white/10"
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-0.5 border-t border-white/10 pt-1.5">
-              <button
-                type="button"
-                role="menuitem"
-                disabled={openingChat}
-                onClick={() => void handleOpenChat()}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97] disabled:opacity-50"
-              >
-                <MessageSquareIcon className="size-3.5 text-zinc-400" />
-                <span>{openingChat ? "Opening Chat…" : "Open Chat"}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={handleOpenIssues}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-white/10 active:scale-[0.97]"
-              >
-                <ListTodoIcon className="size-3.5 text-zinc-400" />
-                <span>Open Issues</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={handleHidePet}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-300 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-0.5 hover:bg-rose-500/15 active:scale-[0.97]"
-              >
-                <EyeOffIcon className="size-3.5" />
-                <span>Hide Pet</span>
-              </button>
+            <div className={menuLayout.stateGrid}>
+              {STATE_OVERRIDE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={stateOverride === option.value}
+                  onClick={() => setStateOverride(option.value)}
+                  className={cn(
+                    menuLayout.stateButton,
+                    stateOverride === option.value
+                      ? "bg-white/20 text-white"
+                      : "bg-white/5 text-zinc-300 hover:bg-white/10"
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
           </div>
-        )}
-      </div>
+
+          <div className="space-y-0.5 border-t border-white/10 pt-1">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={openingChat}
+              onClick={() => void handleOpenChat()}
+              className={cn(menuLayout.item, "hover:bg-white/10")}
+            >
+              <MessageSquareIcon className="size-3.5 text-zinc-400" />
+              <span>{openingChat ? "Opening Chat…" : "Open Chat"}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleOpenIssues}
+              className={cn(menuLayout.item, "hover:bg-white/10")}
+            >
+              <ListTodoIcon className="size-3.5 text-zinc-400" />
+              <span>Open Issues</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleHidePet}
+              className={cn(menuLayout.item, "text-rose-300 hover:bg-rose-500/15")}
+            >
+              <EyeOffIcon className="size-3.5" />
+              <span>Hide Pet</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

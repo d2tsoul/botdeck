@@ -76,8 +76,11 @@ function notifyDisplaysChanged() {
   }
 }
 
-function sendPetCommand(payload) {
-  if (alive(state.pet)) state.pet.webContents.send("pet:command", payload)
+function sendPetCommand(payload, origin) {
+  // Skip echoing a change back to the pet page that made it
+  if (alive(state.pet) && origin !== state.pet.webContents) {
+    state.pet.webContents.send("pet:command", payload)
+  }
 }
 
 async function openMain(href = "/") {
@@ -119,11 +122,13 @@ async function openPet() {
     preloadPath: PRELOAD,
     workArea: screen.getPrimaryDisplay().workArea,
   })
+  state.pet.on("show", syncPetState)
+  state.pet.on("hide", syncPetState)
   state.pet.on("closed", () => {
     state.pet = null
-    refreshTray()
+    syncPetState()
   })
-  refreshTray()
+  syncPetState()
   return state.pet
 }
 
@@ -133,25 +138,40 @@ function togglePet(show) {
   if (want && !alive(state.pet)) void openPet()
   else if (want) state.pet.showInactive()
   else if (alive(state.pet)) state.pet.hide()
-  refreshTray()
+  syncPetState()
   return want
 }
 
-function switchPet(petId) {
+// origin: the webContents that requested the change (not echoed back to it)
+function switchPet(petId, origin) {
   if (!PETS.some((pet) => pet.id === petId)) return state.petId
   state.petId = petId
-  sendPetCommand({ type: "switch_pet", petId })
-  refreshTray()
+  sendPetCommand({ type: "switch_pet", petId }, origin)
+  syncPetState()
   return state.petId
 }
 
-function setRoaming(enabled) {
+function setRoaming(enabled, origin) {
   const want = Boolean(enabled)
   // The pet page only knows "toggle", so send it only on a real change
-  if (want !== state.roaming) sendPetCommand({ type: "toggle_roam" })
+  if (want !== state.roaming) sendPetCommand({ type: "toggle_roam" }, origin)
   state.roaming = want
-  refreshTray()
+  syncPetState()
   return state.roaming
+}
+
+function petState() {
+  return {
+    visible: alive(state.pet) && state.pet.isVisible(),
+    petId: state.petId,
+    roaming: state.roaming,
+  }
+}
+
+// Single place that pushes pet state to the tray and the main window sidebar
+function syncPetState() {
+  refreshTray()
+  if (alive(state.main)) state.main.webContents.send("pet:state-changed", petState())
 }
 
 function registerIpc() {
@@ -165,15 +185,16 @@ function registerIpc() {
   ipcMain.handle("pet:get-bounds", () => (alive(state.pet) ? state.pet.getBounds() : null))
   ipcMain.handle("pet:get-work-area", () => workArea())
   ipcMain.handle("pet:toggle", (_e, show) => togglePet(show))
-  ipcMain.handle("pet:switch", (_e, petId) => switchPet(petId))
-  ipcMain.handle("pet:set-roaming", (_e, enabled) => setRoaming(enabled))
+  ipcMain.handle("pet:switch", (e, petId) => switchPet(petId, e.sender))
+  ipcMain.handle("pet:set-roaming", (e, enabled) => setRoaming(enabled, e.sender))
+  ipcMain.handle("pet:get-state", () => petState())
   ipcMain.handle("pet:open-main", (_e, href) => openMain(href))
   ipcMain.handle("pet:focus-main", () => focusMain())
 }
 
 function refreshTray() {
   if (!state.tray) return
-  const petVisible = alive(state.pet) && state.pet.isVisible()
+  const petVisible = petState().visible
   state.tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Show BotDeck", click: () => focusMain() },

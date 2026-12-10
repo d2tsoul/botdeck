@@ -294,3 +294,55 @@ describe("preload botdeckDesktop bridge", () => {
     expect(listeners.has("pet:command")).toBe(false)
   })
 })
+
+describe("preload pet state sync", () => {
+  it("invokes pet:get-state from getPetState", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    bridge.getPetState()
+    expect(calls).toEqual([{ kind: "invoke", channel: "pet:get-state", args: [] }])
+  })
+
+  it("forwards pet:state-changed payloads and unsubscribes cleanly", () => {
+    const { bridge, listeners } = loadPreloadBridge()
+    const received: unknown[] = []
+    const unsubscribe = bridge.onPetStateChanged((payload: unknown) =>
+      received.push(payload)
+    ) as () => void
+    const state = { visible: false, petId: "gpt-chan", roaming: true }
+    listeners.get("pet:state-changed")!({}, state)
+    expect(received).toEqual([state])
+    expect(typeof unsubscribe).toBe("function")
+    unsubscribe()
+    expect(listeners.has("pet:state-changed")).toBe(false)
+  })
+})
+
+describe("electron main pet state wiring", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
+
+  it("serves pet:get-state and broadcasts pet:state-changed to the main window", () => {
+    expect(main).toContain('ipcMain.handle("pet:get-state"')
+    expect(main).toMatch(
+      /state\.main\.webContents\.send\("pet:state-changed", petState\(\)\)/
+    )
+  })
+
+  it("syncs state on toggle, switch, roaming and pet window show/hide/close", () => {
+    for (const fn of ["togglePet", "switchPet", "setRoaming"]) {
+      const body = main.slice(main.indexOf(`function ${fn}(`))
+      expect(body.slice(0, body.indexOf("\n}\n"))).toContain("syncPetState()")
+    }
+    expect(main).toContain('state.pet.on("show", syncPetState)')
+    expect(main).toContain('state.pet.on("hide", syncPetState)')
+  })
+
+  it("does not echo pet-originated switch/roam changes back to the pet window", () => {
+    expect(main).toContain(
+      'ipcMain.handle("pet:switch", (e, petId) => switchPet(petId, e.sender))'
+    )
+    expect(main).toContain(
+      'ipcMain.handle("pet:set-roaming", (e, enabled) => setRoaming(enabled, e.sender))'
+    )
+    expect(main).toContain("origin !== state.pet.webContents")
+  })
+})
