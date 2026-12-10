@@ -13,7 +13,6 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
-  StarIcon,
   SunIcon,
   Trash2Icon,
 } from "lucide-react"
@@ -31,7 +30,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { feedbackMailto } from "@/lib/feedback"
-import { REPOSITORY_URL, STARS_SHOWN_FROM, UPDATE_GUIDE_URL } from "@/lib/project"
+import { UPDATE_GUIDE_URL } from "@/lib/project"
 import type { UpdateInfo } from "@/lib/updates"
 import { cn } from "@/lib/utils"
 
@@ -45,11 +44,6 @@ function useUpdates(initial: UpdateInfo | null) {
       .catch(() => {})
   }, [])
   return fetched === undefined ? initial : fetched
-}
-
-// 1234 → 1.2k
-function compact(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n)
 }
 
 function Section({
@@ -77,7 +71,7 @@ function Section({
             <TooltipTrigger
               onClick={onAdd}
               aria-label={addLabel}
-              className="ml-auto grid size-5 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="ml-auto grid size-5 place-items-center rounded-sm text-muted-foreground transition-[color,background-color,transform] duration-150 hover:scale-110 hover:bg-accent hover:text-foreground active:scale-95 motion-reduce:transition-none"
             >
               <PlusIcon className="size-3.5" />
             </TooltipTrigger>
@@ -113,16 +107,22 @@ function Item({
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors",
+        "group interactive-row relative flex items-center gap-2.5 rounded-md px-2 py-1.5",
         active
-          ? "bg-rigel/10 text-foreground ring-1 ring-rigel/25"
-          : "text-foreground/85 hover:bg-accent/60"
+          ? "bg-rigel/10 text-foreground ring-1 ring-rigel/25 hover:bg-rigel/15"
+          : "text-foreground/85 hover:translate-x-0.5 motion-reduce:hover:translate-x-0"
       )}
     >
-      {active && (
-        <span className="absolute top-1.5 bottom-1.5 -left-2 w-[2.5px] rounded-full bg-rigel" />
-      )}
-      {icon}
+      <span
+        aria-hidden="true"
+        className={cn(
+          "absolute top-1.5 bottom-1.5 -left-2 w-[2.5px] origin-center rounded-full bg-rigel transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
+          active ? "scale-y-100 opacity-100" : "scale-y-0 opacity-0"
+        )}
+      />
+      <span className="shrink-0 transition-transform duration-200 ease-out group-hover:scale-105 motion-reduce:transition-none">
+        {icon}
+      </span>
       <span className="flex min-w-0 flex-1 flex-col leading-tight">
         <span
           className={cn("truncate text-[13px]", active ? "font-semibold" : "font-medium")}
@@ -145,29 +145,43 @@ function Item({
   )
 }
 
-// A page link in the sidebar's footer
+const FOOTER_ITEM_CLASS =
+  "group/footer interactive-row relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md px-0.5 text-[10px] font-medium"
+
+const FOOTER_ICON_CLASS =
+  "size-4 transition-transform duration-150 ease-out group-hover/footer:scale-110 motion-reduce:transition-none"
+
+// A compact icon + label page link in the sidebar's footer bar
 function FooterLink({
   href,
   pathname,
   onNavigate,
+  icon: Icon,
+  label,
   children,
 }: {
   href: string
   pathname: string
   onNavigate?: () => void
-  children: React.ReactNode
+  icon: React.ComponentType<{ className?: string }>
+  label: string
+  children?: React.ReactNode
 }) {
+  const active = pathname === href
   return (
     <Link
       href={href}
       onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
       className={cn(
-        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-        pathname === href
+        FOOTER_ITEM_CLASS,
+        active
           ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          : "text-muted-foreground hover:text-foreground"
       )}
     >
+      <Icon className={FOOTER_ICON_CLASS} />
+      <span className="max-w-full truncate">{label}</span>
       {children}
     </Link>
   )
@@ -190,25 +204,17 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <aside className="flex h-full w-full flex-col bg-surface/50">
       <div className="hairline-b flex h-12 shrink-0 items-center gap-2 px-4">
-        <Link href="/" onClick={onNavigate} className="flex items-center gap-2">
-          <LogoMark className="size-[22px]" />
+        <Link
+          href="/"
+          onClick={onNavigate}
+          className="group/brand flex items-center gap-2"
+        >
+          <LogoMark className="size-[22px] transition-transform duration-200 ease-out group-hover/brand:scale-105 motion-reduce:transition-none" />
           <span className="font-mono text-[15px] font-semibold tracking-[-0.02em]">
             BotDeck
           </span>
         </Link>
         <div className="ml-auto flex items-center gap-1.5">
-          {updates?.stars != null && updates.stars >= STARS_SHOWN_FROM && (
-            <a
-              href={REPOSITORY_URL}
-              target="_blank"
-              rel="noreferrer"
-              title="Star BotDeck on GitHub"
-              className="flex items-center gap-1 rounded-sm border px-1.5 py-px font-mono text-[10px] text-muted-foreground transition-colors hover:border-betelgeuse/40 hover:text-betelgeuse"
-            >
-              <StarIcon className="size-2.5 fill-current" />
-              {compact(updates.stars)}
-            </a>
-          )}
           {updates?.available ? (
             <a
               href={UPDATE_GUIDE_URL}
@@ -219,13 +225,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   ? `${updates.behind} new commit${updates.behind === 1 ? "" : "s"} on GitHub — see how to update`
                   : `BotDeck ${updates.latestVersion} is out — see how to update`
               }
-              className="flex items-center gap-1 rounded-sm border border-betelgeuse/40 bg-betelgeuse-soft px-1.5 py-px font-mono text-[10px] text-betelgeuse transition-colors hover:bg-betelgeuse/20"
+              aria-label="Update available"
+              className="flex items-center gap-1 rounded-full border border-betelgeuse/40 bg-betelgeuse-soft px-1.5 py-px font-mono text-[10px] text-betelgeuse transition-colors hover:bg-betelgeuse/20"
             >
               <ArrowUpCircleIcon className="size-2.5" />
               update
             </a>
           ) : (
-            <span className="rounded-sm border px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+            <span className="rounded-full bg-muted/60 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
               v{status.version}
             </span>
           )}
@@ -236,7 +243,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <button
           type="button"
           onClick={openPalette}
-          className="flex h-8 w-full items-center gap-2 rounded-md border bg-background/60 px-2.5 text-[13px] text-muted-foreground transition-colors hover:border-input hover:text-foreground"
+          className="interactive-row flex h-8 w-full items-center gap-2 rounded-md border bg-background/60 px-2.5 text-[13px] text-muted-foreground hover:border-input hover:text-foreground"
         >
           <SearchIcon className="size-3.5" />
           Jump to…
@@ -325,10 +332,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     href={`${base}/${thread.id}`}
                     onClick={onNavigate}
                     className={cn(
-                      "flex items-center gap-2 rounded-md px-2 py-1 pr-7 text-[12.5px] transition-colors",
+                      "interactive-row flex items-center gap-2 rounded-md px-2 py-1 pr-7 text-[12.5px]",
                       pathname.endsWith(thread.id)
                         ? "bg-accent text-foreground"
-                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     <span
@@ -374,71 +381,72 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <DesktopPetLauncher onNavigate={onNavigate} />
 
-      <div className="flex flex-col gap-px border-t p-2">
-        <FooterLink href="/templates" pathname={pathname} onNavigate={onNavigate}>
-          <LayoutGridIcon className="size-4" />
-          Templates
-        </FooterLink>
-        <FooterLink href="/routines" pathname={pathname} onNavigate={onNavigate}>
-          <AlarmClockIcon className="size-4" />
-          Routines
-        </FooterLink>
-        <Link
+      <nav aria-label="App" className="flex items-center gap-0.5 border-t p-1.5">
+        <FooterLink
+          href="/templates"
+          pathname={pathname}
+          onNavigate={onNavigate}
+          icon={LayoutGridIcon}
+          label="Templates"
+        />
+        <FooterLink
+          href="/routines"
+          pathname={pathname}
+          onNavigate={onNavigate}
+          icon={AlarmClockIcon}
+          label="Routines"
+        />
+        <FooterLink
           href="/usage"
-          onClick={onNavigate}
-          className={cn(
-            "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-            pathname === "/usage"
-              ? "bg-accent text-foreground"
-              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          )}
+          pathname={pathname}
+          onNavigate={onNavigate}
+          icon={ActivityIcon}
+          label="Usage"
+        />
+        <FooterLink
+          href="/settings"
+          pathname={pathname}
+          onNavigate={onNavigate}
+          icon={SettingsIcon}
+          label="Settings"
         >
-          <ActivityIcon className="size-4" />
-          Usage
-        </Link>
-        <div className="flex items-center gap-1">
-          <Link
-            href="/settings"
-            onClick={onNavigate}
+          {!status.ready && (
+            <span
+              title="Setup incomplete"
+              className="absolute top-1.5 right-2.5 size-1.5 rounded-full bg-betelgeuse"
+            />
+          )}
+        </FooterLink>
+        <Tooltip>
+          <TooltipTrigger
+            render={<a href={feedbackMailto(feedback)} />}
+            aria-label="Send feedback"
             className={cn(
-              "flex h-8 flex-1 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-              pathname === "/settings"
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+              FOOTER_ITEM_CLASS,
+              "text-muted-foreground hover:text-foreground"
             )}
           >
-            <SettingsIcon className="size-4" />
-            Settings
-            {!status.ready && (
-              <span
-                title="Setup incomplete"
-                className="ml-auto size-1.5 rounded-full bg-betelgeuse"
-              />
+            <MailIcon className={FOOTER_ICON_CLASS} />
+            <span className="max-w-full truncate">Feedback</span>
+          </TooltipTrigger>
+          <TooltipContent side="top">Send feedback</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+            aria-label="Toggle theme"
+            className={cn(
+              FOOTER_ITEM_CLASS,
+              "text-muted-foreground hover:text-foreground"
             )}
-          </Link>
-          <Tooltip>
-            <TooltipTrigger
-              render={<a href={feedbackMailto(feedback)} />}
-              aria-label="Send feedback"
-              className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-            >
-              <MailIcon className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Send feedback</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-              aria-label="Toggle theme"
-              className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-            >
-              <SunIcon className="hidden size-4 dark:block" />
-              <MoonIcon className="size-4 dark:hidden" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Toggle theme</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+          >
+            <SunIcon className={cn(FOOTER_ICON_CLASS, "hidden dark:block")} />
+            <MoonIcon className={cn(FOOTER_ICON_CLASS, "dark:hidden")} />
+            <span className="max-w-full truncate">Theme</span>
+          </TooltipTrigger>
+          <TooltipContent side="top">Toggle theme</TooltipContent>
+        </Tooltip>
+      </nav>
     </aside>
   )
 }

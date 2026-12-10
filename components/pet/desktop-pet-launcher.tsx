@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { MessageSquareIcon, SparklesIcon } from "lucide-react"
 
 import { DEFAULT_PET_ID, PetStage } from "@/components/pet/pet-stage"
+import { AnimatedTabs, type AnimatedTabItem } from "@/components/ui/animated-tabs"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
@@ -171,6 +172,16 @@ function useBrowserPetState(): BrowserPetSnapshot {
   )
 }
 
+const PET_TABS: ReadonlyArray<AnimatedTabItem<CompanionPetId>> = COMPANION_PET_IDS.map(
+  (petId) => ({
+    id: petId,
+    label: PET_DISPLAY_META[petId].name,
+  })
+)
+
+const PET_ACTION_CLASS =
+  "inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background/80 px-2 text-[11.5px] font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-input hover:bg-accent active:scale-[0.97] disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100"
+
 export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) {
   const router = useRouter()
   const { isElectron, petId: activePetId, visible } = useBrowserPetState()
@@ -226,53 +237,39 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
 
   return (
     <div className="border-t px-2.5 py-2.5">
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-        <span className="label-mono">Companion</span>
-        <span className="truncate font-mono text-[10px] text-faint">
-          {activeMeta.subtitle}
+      <div className="group/pet mb-2 flex items-center gap-2 px-0.5">
+        <span className="size-7 shrink-0 overflow-hidden rounded-[22%] bg-muted ring-1 ring-black/10 ring-inset dark:ring-white/10">
+          {/* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */}
+          <img
+            key={activeMeta.id}
+            src={activeMeta.avatarUrl}
+            alt={activeMeta.name}
+            draggable={false}
+            className="size-full animate-panel-enter object-cover transition-transform duration-200 ease-out group-hover/pet:scale-110 motion-reduce:transition-none"
+          />
+        </span>
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="label-mono">Companion</span>
+          <span className="truncate font-mono text-[10px] text-faint">
+            {activeMeta.subtitle}
+          </span>
         </span>
       </div>
 
-      <div
-        role="group"
-        aria-label="Choose companion"
-        className="grid grid-cols-2 gap-1.5"
-      >
-        {COMPANION_PET_IDS.map((petId) => {
-          const meta = getPetDisplayMeta(petId)
-          const selected = activePetId === petId
-          return (
-            <button
-              key={petId}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => handleSelectPet(petId)}
-              className={cn(
-                "flex min-w-0 items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition-colors",
-                selected
-                  ? "border-rigel/35 bg-rigel/10 text-foreground"
-                  : "border-transparent bg-background/40 text-muted-foreground hover:border-input hover:bg-accent/60 hover:text-foreground"
-              )}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */}
-              <img
-                src={meta.avatarUrl}
-                alt={meta.name}
-                draggable={false}
-                className="size-6 shrink-0 rounded-[22%] bg-muted object-cover ring-1 ring-black/10 ring-inset dark:ring-white/10"
-              />
-              <span className="truncate text-[11.5px] font-medium">{meta.name}</span>
-            </button>
-          )
-        })}
-      </div>
+      <AnimatedTabs
+        ariaLabel="Choose companion"
+        className="flex w-full [&>button]:flex-1"
+        value={activePetId}
+        onChange={handleSelectPet}
+        items={PET_TABS}
+      />
 
       <div className="mt-1.5 flex items-center gap-1.5">
         <button
           type="button"
           disabled={openingChat}
           onClick={() => void handleOpenChat()}
-          className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background/80 px-2 text-[11.5px] font-medium text-foreground transition-colors hover:border-input hover:bg-accent disabled:opacity-50"
+          className={cn(PET_ACTION_CLASS, "text-foreground")}
         >
           {openingChat ? (
             <Spinner className="size-3" />
@@ -294,10 +291,10 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
                 : `Show floating ${activeMeta.name}`
           }
           className={cn(
-            "inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md border px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors",
+            PET_ACTION_CLASS,
             !isElectron && visible
               ? "border-rigel/35 bg-rigel/10 text-foreground hover:bg-rigel/15"
-              : "bg-background/80 text-muted-foreground hover:border-input hover:bg-accent hover:text-foreground"
+              : "text-muted-foreground hover:text-foreground"
           )}
         >
           <SparklesIcon className="size-3 shrink-0" />
