@@ -1,3 +1,7 @@
+import fs from "node:fs"
+import path from "node:path"
+import vm from "node:vm"
+
 import { describe, expect, it } from "vitest"
 
 import {
@@ -229,5 +233,64 @@ describe("redactUnlockKey", () => {
     const out = redactUnlockKey(`link: http://127.0.0.1:6796/unlock?key=${KEY}`)
     expect(out).toBe("link: http://127.0.0.1:6796/unlock?key=<redacted>")
     expect(out).not.toContain(KEY)
+  })
+})
+
+function loadPreloadBridge() {
+  const calls: Array<{ kind: string; channel: string; args: unknown[] }> = []
+  const listeners = new Map<string, (event: unknown, payload: unknown) => void>()
+  let bridge: Record<string, (...args: unknown[]) => unknown> = {}
+  const electron = {
+    contextBridge: {
+      exposeInMainWorld: (_name: string, api: typeof bridge) => {
+        bridge = api
+      },
+    },
+    ipcRenderer: {
+      invoke: (channel: string, ...args: unknown[]) => calls.push({ kind: "invoke", channel, args }),
+      send: (channel: string, ...args: unknown[]) => calls.push({ kind: "send", channel, args }),
+      on: (channel: string, listener: (event: unknown, payload: unknown) => void) => listeners.set(channel, listener),
+      removeListener: (channel: string) => listeners.delete(channel),
+    },
+  }
+  const source = fs.readFileSync(path.join(__dirname, "../electron/preload.cjs"), "utf8")
+  vm.runInNewContext(source, { require: (id: string) => (id === "electron" ? electron : undefined) })
+  return { bridge, calls, listeners }
+}
+
+describe("preload botdeckDesktop bridge", () => {
+  it("exposes hidePet, which invokes pet:toggle with false", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    bridge.hidePet()
+    expect(calls).toEqual([{ kind: "invoke", channel: "pet:toggle", args: [false] }])
+  })
+
+  it("sends fast position channels fire-and-forget and invokes work-area queries", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    bridge.setPetPositionFast(10, 20)
+    bridge.movePetByFast(-3, 4)
+    bridge.getAllWorkAreas()
+    bridge.getVirtualWorkArea()
+    expect(calls).toEqual([
+      { kind: "send", channel: "pet:set-position-fast", args: [10, 20] },
+      { kind: "send", channel: "pet:move-by-fast", args: [-3, 4] },
+      { kind: "invoke", channel: "pet:get-all-work-areas", args: [] },
+      { kind: "invoke", channel: "pet:get-virtual-work-area", args: [] },
+    ])
+  })
+
+  it("keeps existing methods and only forwards displays_changed payloads to onDisplaysChanged", () => {
+    const { bridge, listeners } = loadPreloadBridge()
+    for (const name of ["movePetBy", "setPetPosition", "getPetBounds", "getWorkArea", "togglePet", "onPetCommand"]) {
+      expect(typeof bridge[name]).toBe("function")
+    }
+    const received: unknown[] = []
+    const unsubscribe = bridge.onDisplaysChanged((payload: unknown) => received.push(payload)) as () => void
+    const listener = listeners.get("pet:command")!
+    listener({}, { type: "say", text: "hi" })
+    listener({}, { type: "displays_changed", workAreas: [] })
+    expect(received).toEqual([{ type: "displays_changed", workAreas: [] }])
+    unsubscribe()
+    expect(listeners.has("pet:command")).toBe(false)
   })
 })
