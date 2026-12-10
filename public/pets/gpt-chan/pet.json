@@ -1,0 +1,7 @@
+{
+  "id": "gpt-chan",
+  "displayName": "GPT-chan",
+  "description": "A silver-haired dragon girl companion for Codex.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp"
+}

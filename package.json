@@ -39,6 +39,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "main": "electron/main.mjs",
   "engines": {
     "node": ">=20.9.0"
   },
@@ -49,6 +50,8 @@
     "dev": "next dev --hostname 127.0.0.1 --port 6796",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 6796",
+    "desktop": "electron .",
+    "desktop:build": "npm run build && electron .",
     "background": "node scripts/background.mjs",
     "open": "node scripts/open.mjs",
     "lint": "eslint",
@@ -109,6 +112,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.11",
+    "electron": "^45.7.0",
     "eslint": "^10",
     "eslint-config-next": "16.4.3",
     "prettier": "^3.9.10",
