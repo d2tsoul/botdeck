@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm"
+import { relations, sql } from "drizzle-orm"
 import {
   index,
   integer,
@@ -282,6 +282,42 @@ export const agentMachines = sqliteTable("agent_machines", {
   updatedAt: timestamp(),
 })
 
+/* ───────────────────────────── issues ───────────────────────────── */
+
+export const ISSUE_STATUSES = [
+  "triage",
+  "backlog",
+  "in_progress",
+  "in_review",
+  "done",
+] as const
+export const ISSUE_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const
+
+// Linear-style work items assigned to a bot. `identifier` is the human handle
+// ("BOT-12") and is numbered sequentially by lib/issues.ts.
+export const issues = sqliteTable(
+  "issues",
+  {
+    id: id(),
+    identifier: text().notNull().unique(),
+    title: text().notNull(),
+    description: text(),
+    status: text({ enum: ISSUE_STATUSES }).notNull().default("backlog"),
+    priority: text({ enum: ISSUE_PRIORITIES }).notNull().default("medium"),
+    labels: text({ mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default(sql`'[]'`),
+    agentId: text().references(() => agents.id, { onDelete: "set null" }),
+    createdAt: timestamp(),
+    updatedAt: timestamp(),
+  },
+  (t) => [
+    index("issues_status_idx").on(t.status),
+    index("issues_agent_idx").on(t.agentId),
+  ]
+)
+
 /* ──────────────────────────── relations ─────────────────────────── */
 
 export const agentsRelations = relations(agents, ({ many }) => ({
@@ -414,3 +450,6 @@ export type Routine = typeof routines.$inferSelect
 export type RoutineRun = typeof routineRuns.$inferSelect
 export type RoutineInput = z.infer<typeof routineInputSchema>
 export type MessageRow = typeof messages.$inferSelect
+export type Issue = typeof issues.$inferSelect
+export type IssueStatus = (typeof ISSUE_STATUSES)[number]
+export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
