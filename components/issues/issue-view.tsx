@@ -20,6 +20,7 @@ import {
   type IssueAgent,
   type IssueRecord,
 } from "@/components/issues/issue-dialog"
+import { AnimatedTabs } from "@/components/ui/animated-tabs"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -152,7 +153,7 @@ function StatusMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Status: ${label}`}
-        className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-accent hover:text-foreground active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
         onClick={(e) => e.stopPropagation()}
       >
         <span className={cn("size-2 rounded-full", STATUS_DOT[status])} />
@@ -184,38 +185,6 @@ function StatusMenu({
 
 type Layout = "list" | "board"
 type Scope = "bot" | "all"
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T
-  options: Array<{ value: T; label: string; icon?: React.ReactNode }>
-  onChange: (value: T) => void
-  label: string
-}) {
-  return (
-    <div role="group" aria-label={label} className="flex rounded-lg border p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            "flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-muted-foreground transition-colors hover:text-foreground",
-            value === option.value && "bg-accent text-foreground"
-          )}
-        >
-          {option.icon}
-          {option.label}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 export function IssueView({
   activeAgentId = null,
@@ -314,17 +283,19 @@ export function IssueView({
         }
       }}
       className={cn(
-        "flex cursor-pointer gap-2 outline-none hover:bg-accent/40 focus-visible:bg-accent/40",
+        "group/issue flex cursor-pointer gap-2 outline-none focus-visible:bg-accent/40",
         compact
-          ? "flex-col rounded-lg border bg-card p-2.5"
-          : "items-center border-b px-3 py-1.5 last:border-b-0"
+          ? "interactive-card flex-col rounded-lg border bg-card p-2.5"
+          : "interactive-row items-center border-b px-3 py-1.5 last:border-b-0"
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground transition-colors duration-150 group-hover/issue:text-foreground/80">
           {issue.identifier}
         </span>
-        <span className="truncate text-[13px]">{issue.title}</span>
+        <span className="truncate text-[13px] transition-colors duration-150 group-hover/issue:text-foreground">
+          {issue.title}
+        </span>
       </div>
       <div
         className={cn(
@@ -353,7 +324,7 @@ export function IssueView({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="ml-auto"
+        className="ml-auto text-muted-foreground transition-[color,background-color,transform] duration-150 hover:scale-105 hover:text-foreground active:scale-95 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
         aria-label={`New ${group.label} issue`}
         onClick={() => setDialog({ issue: null, status: group.status })}
       >
@@ -365,23 +336,25 @@ export function IssueView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-        <Segmented
-          label="Layout"
+        <AnimatedTabs
+          ariaLabel="Layout"
+          size="sm"
           value={layout}
           onChange={setLayout}
-          options={[
-            { value: "list", label: "List", icon: <ListIcon className="size-3.5" /> },
-            { value: "board", label: "Board", icon: <KanbanIcon className="size-3.5" /> },
+          items={[
+            { id: "list", label: "List", icon: <ListIcon className="size-3.5" /> },
+            { id: "board", label: "Board", icon: <KanbanIcon className="size-3.5" /> },
           ]}
         />
         {activeAgentId && (
-          <Segmented
-            label="Scope"
+          <AnimatedTabs
+            ariaLabel="Scope"
+            size="sm"
             value={scope}
             onChange={setScope}
-            options={[
-              { value: "bot", label: "This Bot" },
-              { value: "all", label: "All Bots" },
+            items={[
+              { id: "bot", label: "This Bot" },
+              { id: "all", label: "All Bots" },
             ]}
           />
         )}
@@ -401,10 +374,19 @@ export function IssueView({
           aria-label="Refresh issues"
           onClick={load}
           disabled={loading}
+          className="group/refresh transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
         >
-          {loading ? <Spinner /> : <RefreshCwIcon />}
+          {loading ? (
+            <Spinner />
+          ) : (
+            <RefreshCwIcon className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/refresh:rotate-45 motion-reduce:transition-none motion-reduce:group-hover/refresh:rotate-0" />
+          )}
         </Button>
-        <Button size="sm" onClick={() => setDialog({ issue: null })}>
+        <Button
+          size="sm"
+          onClick={() => setDialog({ issue: null })}
+          className="transition-[background-color,box-shadow,transform] duration-150 hover:shadow-xs active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+        >
           <PlusIcon data-icon="inline-start" />
           New issue
         </Button>
@@ -422,7 +404,7 @@ export function IssueView({
           <Spinner />
         </div>
       ) : layout === "list" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div key="list" className="min-h-0 flex-1 animate-panel-enter overflow-y-auto">
           {groups.map((group) => (
             <section key={group.status} aria-label={group.label}>
               <div className="sticky top-0 z-10 border-b bg-muted/60 backdrop-blur">
@@ -433,7 +415,10 @@ export function IssueView({
           ))}
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3">
+        <div
+          key="board"
+          className="flex min-h-0 flex-1 animate-panel-enter gap-3 overflow-x-auto p-3"
+        >
           {groups.map((group) => (
             <section
               key={group.status}
