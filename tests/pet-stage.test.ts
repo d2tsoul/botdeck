@@ -1,10 +1,43 @@
+import { isValidElement, type ReactElement } from "react"
 import { describe, expect, it } from "vitest"
 
+import PetPage from "@/app/pet/page"
 import {
   clampFloatingPosition,
   DEFAULT_PET_ID,
-  resolvePetStageParams,
+  PetStage,
+  resolvePetStageParams as resolvePetStageParamsFromComponent,
 } from "@/components/pet/pet-stage"
+import {
+  DEFAULT_PET_ID as LIB_DEFAULT_PET_ID,
+  resolvePetStageParams,
+} from "@/lib/pet-stage-params"
+
+describe("pet-stage-params module", () => {
+  it("is re-exported from the pet-stage component for backward compatibility", () => {
+    expect(resolvePetStageParamsFromComponent).toBe(resolvePetStageParams)
+    expect(DEFAULT_PET_ID).toBe(LIB_DEFAULT_PET_ID)
+  })
+})
+
+describe("PetPage server component", () => {
+  it("resolves electron mode and pet id into a PetStage element", async () => {
+    const element = (await PetPage({
+      searchParams: Promise.resolve({ mode: "electron", pet: "verdia" }),
+    })) as ReactElement<{ mode: string; initialPetId: string }>
+    expect(isValidElement(element)).toBe(true)
+    expect(element.type).toBe(PetStage)
+    expect(element.props).toEqual({ mode: "electron", initialPetId: "verdia" })
+  })
+
+  it("falls back to floating mode and the default pet for invalid params", async () => {
+    const element = (await PetPage({
+      searchParams: Promise.resolve({ mode: "bogus", pet: "../etc" }),
+    })) as ReactElement<{ mode: string; initialPetId: string }>
+    expect(isValidElement(element)).toBe(true)
+    expect(element.props).toEqual({ mode: "floating", initialPetId: DEFAULT_PET_ID })
+  })
+})
 
 describe("resolvePetStageParams", () => {
   it("defaults to floating mode and verdia when params are missing", () => {
