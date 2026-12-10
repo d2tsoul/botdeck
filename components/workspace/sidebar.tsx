@@ -146,7 +146,7 @@ function Item({
 }
 
 const FOOTER_ITEM_CLASS =
-  "group/footer interactive-row relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium"
+  "group/footer interactive-row relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md px-0.5 text-[10px] font-medium"
 
 const FOOTER_ICON_CLASS =
   "size-4 transition-transform duration-150 ease-out group-hover/footer:scale-110 motion-reduce:transition-none"
@@ -181,7 +181,7 @@ function FooterLink({
       )}
     >
       <Icon className={FOOTER_ICON_CLASS} />
-      <span className="truncate">{label}</span>
+      <span className="max-w-full truncate">{label}</span>
       {children}
     </Link>
   )
@@ -427,7 +427,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             )}
           >
             <MailIcon className={FOOTER_ICON_CLASS} />
-            <span className="truncate">Feedback</span>
+            <span className="max-w-full truncate">Feedback</span>
           </TooltipTrigger>
           <TooltipContent side="top">Send feedback</TooltipContent>
         </Tooltip>
@@ -442,7 +442,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           >
             <SunIcon className={cn(FOOTER_ICON_CLASS, "hidden dark:block")} />
             <MoonIcon className={cn(FOOTER_ICON_CLASS, "dark:hidden")} />
-            <span className="truncate">Theme</span>
+            <span className="max-w-full truncate">Theme</span>
           </TooltipTrigger>
           <TooltipContent side="top">Toggle theme</TooltipContent>
         </Tooltip>
