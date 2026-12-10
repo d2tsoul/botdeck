@@ -69,10 +69,8 @@ async function seedBot() {
   ])
 }
 
-function createIssuesTable() {
-  conn.sqlite.exec(
-    "CREATE TABLE issues (id TEXT PRIMARY KEY, agent_id TEXT, status TEXT NOT NULL)"
-  )
+function dropIssuesTable() {
+  conn.sqlite.exec("DROP TABLE IF EXISTS issues")
 }
 
 describe("getBotInfo", () => {
@@ -82,6 +80,7 @@ describe("getBotInfo", () => {
 
   it("summarises threads and the latest five memories, with zeroed issues when the table is missing", async () => {
     await seedBot()
+    dropIssuesTable()
     const info = await getBotInfo("bot-1", conn)
 
     expect(info).toMatchObject({
@@ -117,7 +116,6 @@ describe("getBotInfo", () => {
 
   it("scopes counts to the requested bot and returns zero issues when it has none", async () => {
     await seedBot()
-    createIssuesTable()
     const info = await getBotInfo("bot-2", { db: conn.db, sqlite: conn.sqlite })
     expect(info!.stats.threadCount).toBe(1)
     expect(info!.stats.memoryCount).toBe(1)
@@ -126,19 +124,25 @@ describe("getBotInfo", () => {
 
   it("counts issues by status when the issues table exists", async () => {
     await seedBot()
-    createIssuesTable()
     const insert = conn.sqlite.prepare(
-      "INSERT INTO issues (id, agent_id, status) VALUES (?, ?, ?)"
+      `INSERT INTO issues (id, identifier, title, status, agent_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
     )
-    insert.run("i1", "bot-1", "triage")
-    insert.run("i2", "bot-1", "backlog")
-    insert.run("i3", "bot-1", "backlog")
-    insert.run("i4", "bot-1", "in_progress")
-    insert.run("i5", "bot-1", "in_review")
-    insert.run("i6", "bot-1", "done")
-    insert.run("i7", "bot-1", "done")
-    insert.run("i8", "bot-1", "done")
-    insert.run("i9", "bot-2", "triage")
+    const rows: Array<[string, string, string]> = [
+      ["i1", "bot-1", "triage"],
+      ["i2", "bot-1", "backlog"],
+      ["i3", "bot-1", "backlog"],
+      ["i4", "bot-1", "in_progress"],
+      ["i5", "bot-1", "in_review"],
+      ["i6", "bot-1", "done"],
+      ["i7", "bot-1", "done"],
+      ["i8", "bot-1", "done"],
+      ["i9", "bot-2", "triage"],
+    ]
+    const now = Date.now()
+    for (const [id, agentId, status] of rows) {
+      insert.run(id, `ISS-${id}`, `Issue ${id}`, status, agentId, now, now)
+    }
 
     const info = await getBotInfo("bot-1", conn)
     expect(info!.stats.issueCounts).toEqual({
