@@ -25,6 +25,7 @@ import { LogoMark } from "@/components/brand"
 import { Confirm } from "@/components/confirm"
 import { useFeedbackContext } from "@/components/feedback/feedback-prompt"
 import { Glyph, SquadGlyph } from "@/components/glyph"
+import { DesktopPetLauncher } from "@/components/pet/desktop-pet-launcher"
 import { useWorkspace } from "@/components/workspace/context"
 import { Kbd } from "@/components/ui/kbd"
 import { toast } from "@/components/ui/toast"
@@ -370,6 +371,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </Section>
         )}
       </div>
+
+      <DesktopPetLauncher onNavigate={onNavigate} />
 
       <div className="flex flex-col gap-px border-t p-2">
         <FooterLink href="/templates" pathname={pathname} onNavigate={onNavigate}>
