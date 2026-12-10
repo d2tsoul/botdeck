@@ -26,6 +26,7 @@ import {
   TemplateGrid,
 } from "@/components/home/actions"
 import { IssueView } from "@/components/issues/issue-view"
+import { FloatingPetHost } from "@/components/pet/desktop-pet-launcher"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -626,6 +627,7 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
       ) : (
         <div className="min-h-0 flex-1">{middlePane}</div>
       )}
+      <FloatingPetHost />
     </div>
   )
 }
