@@ -146,12 +146,13 @@ function Item({
 }
 
 const FOOTER_ITEM_CLASS =
-  "group/footer interactive-row relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md px-0.5 text-[10px] font-medium"
+  "group/footer relative grid size-8 place-items-center rounded-md transition-[color,background-color,transform] duration-150 ease-out hover:scale-110 hover:bg-accent hover:text-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:scale-100"
 
-const FOOTER_ICON_CLASS =
-  "size-4 transition-transform duration-150 ease-out group-hover/footer:scale-110 motion-reduce:transition-none"
+const FOOTER_IDLE_CLASS = "text-muted-foreground"
 
-// A compact icon + label page link in the sidebar's footer bar
+const FOOTER_ICON_CLASS = "size-4"
+
+// An icon-only page link in the sidebar's footer bar, labelled by its tooltip
 function FooterLink({
   href,
   pathname,
@@ -167,23 +168,25 @@ function FooterLink({
   label: string
   children?: React.ReactNode
 }) {
-  const active = pathname === href
+  const active = pathname === href || pathname.startsWith(`${href}/`)
   return (
-    <Link
-      href={href}
-      onClick={onNavigate}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        FOOTER_ITEM_CLASS,
-        active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:text-foreground"
-      )}
-    >
-      <Icon className={FOOTER_ICON_CLASS} />
-      <span className="max-w-full truncate">{label}</span>
-      {children}
-    </Link>
+    <Tooltip>
+      <TooltipTrigger
+        render={<Link href={href} onClick={onNavigate} />}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          FOOTER_ITEM_CLASS,
+          active
+            ? "bg-rigel/10 text-rigel ring-1 ring-rigel/25 hover:bg-rigel/15 hover:text-rigel"
+            : FOOTER_IDLE_CLASS
+        )}
+      >
+        <Icon className={FOOTER_ICON_CLASS} />
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -381,7 +384,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <DesktopPetLauncher onNavigate={onNavigate} />
 
-      <nav aria-label="App" className="flex items-center gap-0.5 border-t p-1.5">
+      <nav aria-label="App" className="flex items-center justify-evenly border-t px-2 py-1.5">
         <FooterLink
           href="/templates"
           pathname={pathname}
@@ -413,36 +416,28 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           {!status.ready && (
             <span
               title="Setup incomplete"
-              className="absolute top-1.5 right-2.5 size-1.5 rounded-full bg-betelgeuse"
+              className="absolute top-1 right-1 size-1.5 rounded-full bg-betelgeuse"
             />
           )}
         </FooterLink>
         <Tooltip>
           <TooltipTrigger
             render={<a href={feedbackMailto(feedback)} />}
-            aria-label="Send feedback"
-            className={cn(
-              FOOTER_ITEM_CLASS,
-              "text-muted-foreground hover:text-foreground"
-            )}
+            aria-label="Feedback"
+            className={cn(FOOTER_ITEM_CLASS, FOOTER_IDLE_CLASS)}
           >
             <MailIcon className={FOOTER_ICON_CLASS} />
-            <span className="max-w-full truncate">Feedback</span>
           </TooltipTrigger>
-          <TooltipContent side="top">Send feedback</TooltipContent>
+          <TooltipContent side="top">Feedback</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
             onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
             aria-label="Toggle theme"
-            className={cn(
-              FOOTER_ITEM_CLASS,
-              "text-muted-foreground hover:text-foreground"
-            )}
+            className={cn(FOOTER_ITEM_CLASS, FOOTER_IDLE_CLASS)}
           >
             <SunIcon className={cn(FOOTER_ICON_CLASS, "hidden dark:block")} />
             <MoonIcon className={cn(FOOTER_ICON_CLASS, "dark:hidden")} />
-            <span className="max-w-full truncate">Theme</span>
           </TooltipTrigger>
           <TooltipContent side="top">Toggle theme</TooltipContent>
         </Tooltip>
