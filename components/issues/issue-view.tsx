@@ -184,20 +184,32 @@ function StatusMenu({
 }
 
 type Layout = "list" | "board"
-type Scope = "bot" | "all"
+export type IssueScope = "bot" | "all"
+
+export function resolveInitialIssueScope(
+  activeAgentId: string | null | undefined,
+  defaultScope?: IssueScope
+): IssueScope {
+  if (!activeAgentId) return "all"
+  return defaultScope ?? "bot"
+}
 
 export function IssueView({
   activeAgentId = null,
   agents,
+  defaultScope,
 }: {
   activeAgentId?: string | null
   agents: IssueAgent[]
+  defaultScope?: IssueScope
 }) {
   const [issues, setIssues] = React.useState<IssueRecord[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [layout, setLayout] = React.useState<Layout>("list")
-  const [scope, setScope] = React.useState<Scope>("bot")
+  const [scope, setScope] = React.useState<IssueScope>(() =>
+    resolveInitialIssueScope(activeAgentId, defaultScope)
+  )
   const [search, setSearch] = React.useState("")
   const [dialog, setDialog] = React.useState<{
     issue: IssueRecord | null
@@ -237,6 +249,21 @@ export function IssueView({
     setError(null)
     setReloadTick((n) => n + 1)
   }
+
+  const botIssueCount = React.useMemo(
+    () =>
+      activeAgentId
+        ? issues.filter((issue) => issue.agentId === activeAgentId).length
+        : 0,
+    [issues, activeAgentId]
+  )
+
+  const countBadge = (count: number) =>
+    count > 0 ? (
+      <span className="rounded bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground tabular-nums">
+        {count}
+      </span>
+    ) : undefined
 
   const groups = groupIssuesByStatus(issues, {
     agentId: activeAgentId && scope === "bot" ? activeAgentId : null,
@@ -353,8 +380,16 @@ export function IssueView({
             value={scope}
             onChange={setScope}
             items={[
-              { id: "bot", label: "This Bot" },
-              { id: "all", label: "All Bots" },
+              {
+                id: "bot",
+                label: "This Bot",
+                badge: countBadge(botIssueCount),
+              },
+              {
+                id: "all",
+                label: "All Bots",
+                badge: countBadge(issues.length),
+              },
             ]}
           />
         )}
@@ -423,7 +458,7 @@ export function IssueView({
             <section
               key={group.status}
               aria-label={group.label}
-              className="flex w-72 shrink-0 flex-col rounded-xl bg-muted/40"
+              className="flex min-w-[210px] flex-1 flex-col rounded-xl bg-muted/40"
             >
               {groupHeader(group)}
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import { parseLabels, type IssueRecord } from "@/components/issues/issue-dialog"
-import { groupIssuesByStatus } from "@/components/issues/issue-view"
+import {
+  groupIssuesByStatus,
+  resolveInitialIssueScope,
+} from "@/components/issues/issue-view"
 
 function makeIssue(overrides: Partial<IssueRecord> & { id: string }): IssueRecord {
   return {
@@ -110,5 +113,23 @@ describe("parseLabels", () => {
 
   it("returns an empty list for blank input", () => {
     expect(parseLabels("   ")).toEqual([])
+  })
+})
+
+describe("resolveInitialIssueScope", () => {
+  it("honors defaultScope='all' for Home even when an agent is active", () => {
+    expect(resolveInitialIssueScope("a1", "all")).toBe("all")
+  })
+
+  it("defaults to 'bot' for ThreadView when activeAgentId is set", () => {
+    expect(resolveInitialIssueScope("a1")).toBe("bot")
+    expect(resolveInitialIssueScope("a1", "bot")).toBe("bot")
+  })
+
+  it("falls back to 'all' when no agent is active", () => {
+    expect(resolveInitialIssueScope(null)).toBe("all")
+    expect(resolveInitialIssueScope(undefined)).toBe("all")
+    expect(resolveInitialIssueScope(null, "bot")).toBe("all")
+    expect(resolveInitialIssueScope("", "bot")).toBe("all")
   })
 })

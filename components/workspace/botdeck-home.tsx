@@ -96,7 +96,7 @@ function Check({
 // One-line status pill; expands into the full diagnostics list on click
 function SystemStatus() {
   const { status } = useWorkspace()
-  const [open, setOpen] = React.useState(!status.ready)
+  const [open, setOpen] = React.useState(false)
   const panelId = React.useId()
 
   return (
@@ -206,10 +206,21 @@ function RightSidebar({
   )
 }
 
-export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
+export function BotDeckHome({
+  workbenchOpen,
+  initialMode = "chat",
+}: {
+  workbenchOpen: boolean
+  initialMode?: MiddleMode
+}) {
   const router = useRouter()
   const { nav, status, openAgentDialog, openSquadDialog } = useWorkspace()
-  const [mode, setMode] = React.useState<MiddleMode>("chat")
+  const [mode, setMode] = React.useState<MiddleMode>(initialMode)
+  const [prevInitialMode, setPrevInitialMode] = React.useState<MiddleMode>(initialMode)
+  if (initialMode !== prevInitialMode) {
+    setPrevInitialMode(initialMode)
+    setMode(initialMode)
+  }
   const [selectedAgentId, setSelectedAgentId] = React.useState<string | null>(
     () => nav.agents[0]?.id ?? null
   )
@@ -343,8 +354,10 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
                     </div>
                     <div
                       className={cn(
-                        "flex shrink-0 items-center gap-1 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
-                        selected || starting ? "opacity-100" : "opacity-0"
+                        "flex shrink-0 items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+                        selected || starting
+                          ? "pointer-events-auto opacity-100"
+                          : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
                       )}
                     >
                       <Button
@@ -487,7 +500,11 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
       {mode === "chat" ? (
         chatPane
       ) : (
-        <IssueView activeAgentId={activeAgentId} agents={issueAgents} />
+        <IssueView
+          activeAgentId={activeAgentId}
+          agents={issueAgents}
+          defaultScope="all"
+        />
       )}
     </div>
   )
@@ -545,14 +562,6 @@ export function BotDeckHome({ workbenchOpen }: { workbenchOpen: boolean }) {
         />
 
         <div className="ml-auto flex items-center gap-1.5">
-          {!status.ready && (
-            <Link
-              href="/settings#providers"
-              className="hidden rounded-md border border-betelgeuse/40 bg-betelgeuse-soft px-2 py-0.5 font-mono text-[10.5px] text-betelgeuse transition-colors hover:bg-betelgeuse/20 sm:inline-flex"
-            >
-              ● setup needed
-            </Link>
-          )}
           <Tooltip>
             <TooltipTrigger
               render={
