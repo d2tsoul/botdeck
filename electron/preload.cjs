@@ -4,6 +4,7 @@
 const { contextBridge, ipcRenderer } = require("electron")
 
 const PET_COMMAND = "pet:command"
+const PET_STATE_CHANGED = "pet:state-changed"
 
 contextBridge.exposeInMainWorld("botdeckDesktop", {
   isElectron: true,
@@ -22,6 +23,12 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
   openBotInMain: (href) => ipcRenderer.invoke("pet:open-main", href),
   openIssuesInMain: () => ipcRenderer.invoke("pet:open-main", "/?view=issues"),
   focusMain: () => ipcRenderer.invoke("pet:focus-main"),
+  getPetState: () => ipcRenderer.invoke("pet:get-state"),
+  onPetStateChanged: (callback) => {
+    const listener = (_event, payload) => callback(payload)
+    ipcRenderer.on(PET_STATE_CHANGED, listener)
+    return () => ipcRenderer.removeListener(PET_STATE_CHANGED, listener)
+  },
   onPetCommand: (callback) => {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on(PET_COMMAND, listener)

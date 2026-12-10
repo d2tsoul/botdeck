@@ -39,10 +39,18 @@ const PET_DISPLAY_META: Record<CompanionPetId, PetDisplayMeta> = {
   },
 }
 
+export type DesktopPetState = {
+  visible: boolean
+  petId: CompanionPetId
+  roaming: boolean
+}
+
 type BotdeckDesktopBridge = {
   isElectron?: boolean
   togglePet?: () => void | boolean | Promise<void | boolean | { visible?: boolean }>
   switchPet?: (petId: string) => void | Promise<unknown>
+  getPetState?: () => unknown
+  onPetStateChanged?: (callback: (state: unknown) => void) => (() => void) | void
 }
 
 type BrowserPetState = {
@@ -66,6 +74,41 @@ export function shouldRenderBrowserFloatingPet(
   visible: boolean
 ): boolean {
   return !isElectron && visible
+}
+
+// Validates a pet state payload from Electron main; null when it is unusable
+export function parseDesktopPetState(raw: unknown): DesktopPetState | null {
+  if (!raw || typeof raw !== "object") return null
+  const { visible, petId, roaming } = raw as Record<string, unknown>
+  if (typeof visible !== "boolean" || typeof petId !== "string") return null
+  return {
+    visible,
+    petId: normalizeCompanionPetId(petId),
+    roaming: typeof roaming === "boolean" ? roaming : true,
+  }
+}
+
+// Mirrors the Electron pet window state (visibility, character, roaming)
+function useDesktopPetState(isElectron: boolean) {
+  const [desktopState, setDesktopState] = React.useState<DesktopPetState | null>(null)
+
+  React.useEffect(() => {
+    const desktop = getDesktopBridge()
+    if (!isElectron || !desktop) return
+    let active = true
+    const apply = (raw: unknown) => {
+      const next = parseDesktopPetState(raw)
+      if (active && next) setDesktopState(next)
+    }
+    const unsubscribe = desktop.onPetStateChanged?.(apply)
+    Promise.resolve(desktop.getPetState?.()).then(apply, () => {})
+    return () => {
+      active = false
+      if (typeof unsubscribe === "function") unsubscribe()
+    }
+  }, [isElectron])
+
+  return [desktopState, setDesktopState] as const
 }
 
 export function getPetDisplayMeta(petId: string): PetDisplayMeta {
@@ -184,7 +227,12 @@ const PET_ACTION_CLASS =
 
 export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) {
   const router = useRouter()
-  const { isElectron, petId: activePetId, visible } = useBrowserPetState()
+  const browserState = useBrowserPetState()
+  const { isElectron } = browserState
+  const [desktopState, setDesktopState] = useDesktopPetState(isElectron)
+  // In Electron the real pet window is the source of truth once it has reported
+  const activePetId = desktopState?.petId ?? browserState.petId
+  const visible = isElectron ? (desktopState?.visible ?? false) : browserState.visible
   const [openingChat, setOpeningChat] = React.useState(false)
   const activeMeta = getPetDisplayMeta(activePetId)
 
@@ -192,6 +240,7 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
     writeBrowserPetState({ petId })
     const desktop = getDesktopBridge()
     if (desktop?.isElectron) {
+      setDesktopState((current) => (current ? { ...current, petId } : current))
       void Promise.resolve(desktop.switchPet?.(petId)).catch(() => {})
     }
   }
@@ -228,7 +277,6 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
   const handleToggleFloatingPet = () => {
     const desktop = getDesktopBridge()
     if (desktop?.isElectron) {
-      void Promise.resolve(desktop.switchPet?.(activePetId)).catch(() => {})
       void Promise.resolve(desktop.togglePet?.()).catch(() => {})
       return
     }
@@ -281,24 +329,22 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
 
         <button
           type="button"
-          aria-pressed={!isElectron ? visible : undefined}
+          aria-pressed={visible}
           onClick={handleToggleFloatingPet}
           title={
-            isElectron
-              ? `Toggle detached ${activeMeta.name} desktop pet window`
-              : visible
-                ? `Hide floating ${activeMeta.name}`
-                : `Show floating ${activeMeta.name}`
+            visible
+              ? `Hide floating ${activeMeta.name}`
+              : `Show floating ${activeMeta.name}`
           }
           className={cn(
             PET_ACTION_CLASS,
-            !isElectron && visible
+            visible
               ? "border-rigel/35 bg-rigel/10 text-foreground hover:bg-rigel/15"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
           <SparklesIcon className="size-3 shrink-0" />
-          Floating Pet
+          {visible ? "Hide Pet" : "Show Pet"}
         </button>
       </div>
     </div>

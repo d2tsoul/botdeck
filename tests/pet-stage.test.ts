@@ -1,14 +1,23 @@
 import { isValidElement, type ReactElement } from "react"
 import { describe, expect, it } from "vitest"
 
-// @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
-import { clampPetToDisplays, computeVirtualWorkArea } from "../electron/pet-window.mjs"
+import {
+  clampPetToDisplays,
+  computeVirtualWorkArea,
+  PET_WINDOW_SIZE,
+  // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
+} from "../electron/pet-window.mjs"
 
 import PetPage from "@/app/pet/page"
+import { parseDesktopPetState } from "@/components/pet/desktop-pet-launcher"
 import {
   clampFloatingPosition,
   DEFAULT_PET_ID,
+  ELECTRON_QUICK_MENU_INSET_PX,
+  getElectronQuickMenuRect,
+  getPetQuickMenuLayout,
   PetStage,
+  resolveNextPetId,
   resolvePetStageParams as resolvePetStageParamsFromComponent,
 } from "@/components/pet/pet-stage"
 import {
@@ -203,6 +212,104 @@ describe("multi-monitor desktop roaming", () => {
     // Valid only on the taller left monitor
     expect(clampPetToDisplays(-1000, 900, size, displays)).toEqual({ x: -1000, y: 900 })
     // Same height on the laptop gets pulled above its dock
-    expect(clampPetToDisplays(600, 900, size, displays)).toEqual({ x: 600, y: 38 + 944 - 208 })
+    expect(clampPetToDisplays(600, 900, size, displays)).toEqual({
+      x: 600,
+      y: 38 + 944 - 208,
+    })
+  })
+})
+
+describe("electron quick menu geometry", () => {
+  it("keeps the menu rect strictly inside the 220×260 pet window", () => {
+    const rect = getElectronQuickMenuRect(PET_WINDOW_SIZE)
+    expect(rect.top).toBeGreaterThanOrEqual(0)
+    expect(rect.left).toBeGreaterThanOrEqual(0)
+    expect(rect.right).toBeLessThanOrEqual(220)
+    expect(rect.bottom).toBeLessThanOrEqual(260)
+    expect(rect).toEqual({ top: 6, left: 6, right: 214, bottom: 254 })
+  })
+
+  it("never inverts the rect for degenerate viewports", () => {
+    const rect = getElectronQuickMenuRect({ width: 0, height: 0 })
+    expect(rect.right).toBeGreaterThanOrEqual(rect.left)
+    expect(rect.bottom).toBeGreaterThanOrEqual(rect.top)
+  })
+
+  it("pins the electron menu to viewport insets that match the rect, with scrolling", () => {
+    const { menu } = getPetQuickMenuLayout("electron")
+    const classes = menu.split(/\s+/)
+    for (const cls of [
+      "inset-x-1.5",
+      "top-1.5",
+      "bottom-1.5",
+      "max-h-[calc(100vh-12px)]",
+      "overflow-y-auto",
+    ]) {
+      expect(classes).toContain(cls)
+    }
+    // Tailwind 1.5 spacing = 6px, and the max height reserves both insets
+    expect(ELECTRON_QUICK_MENU_INSET_PX).toBe(6)
+    expect(classes).not.toContain("bottom-full")
+  })
+
+  it("uses compact, truncating state override buttons so Review never overlaps Sleep", () => {
+    const { stateButton, stateGrid } = getPetQuickMenuLayout("electron")
+    const classes = stateButton.split(/\s+/)
+    for (const cls of ["px-1", "text-[10px]", "truncate", "min-w-0"]) {
+      expect(classes).toContain(cls)
+    }
+    expect(stateGrid.split(/\s+/)).toContain("grid-cols-4")
+  })
+
+  it("keeps the floating menu anchored above the pet", () => {
+    const { menu, stateButton } = getPetQuickMenuLayout("floating")
+    expect(menu.split(/\s+/)).toContain("bottom-full")
+    expect(stateButton.split(/\s+/)).toContain("truncate")
+  })
+})
+
+describe("resolveNextPetId", () => {
+  it("flips between the built-in companions without a pet catalog", () => {
+    expect(resolveNextPetId("verdia", [])).toBe("gpt-chan")
+    expect(resolveNextPetId("gpt-chan", [])).toBe(DEFAULT_PET_ID)
+  })
+
+  it("cycles through known pets and wraps around", () => {
+    const pets = [{ id: "verdia" }, { id: "gpt-chan" }, { id: "nova" }]
+    expect(resolveNextPetId("gpt-chan", pets)).toBe("nova")
+    expect(resolveNextPetId("nova", pets)).toBe("verdia")
+  })
+
+  it("falls back to the built-in flip for unknown current pets", () => {
+    expect(resolveNextPetId("ghost", [{ id: "verdia" }, { id: "nova" }])).toBe(
+      DEFAULT_PET_ID
+    )
+  })
+})
+
+describe("parseDesktopPetState", () => {
+  it("accepts Electron pet state and normalizes the pet id", () => {
+    expect(
+      parseDesktopPetState({ visible: true, petId: " GPT-Chan ", roaming: false })
+    ).toEqual({
+      visible: true,
+      petId: "gpt-chan",
+      roaming: false,
+    })
+  })
+
+  it("defaults roaming and unknown pets safely", () => {
+    expect(parseDesktopPetState({ visible: false, petId: "nope" })).toEqual({
+      visible: false,
+      petId: DEFAULT_PET_ID,
+      roaming: true,
+    })
+  })
+
+  it("rejects malformed payloads", () => {
+    expect(parseDesktopPetState(null)).toBeNull()
+    expect(parseDesktopPetState("visible")).toBeNull()
+    expect(parseDesktopPetState({ visible: "yes", petId: "verdia" })).toBeNull()
+    expect(parseDesktopPetState({ visible: true })).toBeNull()
   })
 })
