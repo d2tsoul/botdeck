@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url"
 
 import electron from "electron"
 
-import { clampPetPosition, createPetWindow, PET_WINDOW_SIZE } from "./pet-window.mjs"
+import {
+  clampPetToDisplays,
+  computeVirtualWorkArea,
+  createPetWindow,
+  PET_WINDOW_SIZE,
+} from "./pet-window.mjs"
 import { ensureBotDeckServer } from "./server.mjs"
 
 const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } = electron
@@ -39,11 +44,36 @@ function workArea() {
   return (pet ? screen.getDisplayMatching(pet) : screen.getPrimaryDisplay()).workArea
 }
 
+function allWorkAreas() {
+  return screen.getAllDisplays().map((d) => d.workArea)
+}
+
 function movePetTo(x, y) {
   if (!alive(state.pet)) return null
-  const next = clampPetPosition(x, y, PET_WINDOW_SIZE, workArea())
-  state.pet.setBounds({ ...next, ...PET_WINDOW_SIZE })
+  const next = clampPetToDisplays(x, y, PET_WINDOW_SIZE, allWorkAreas())
+  // setPosition (not setBounds) avoids macOS resize jitter while moving
+  state.pet.setPosition(next.x, next.y, false)
   return state.pet.getBounds()
+}
+
+function movePetBy(dx, dy) {
+  if (!alive(state.pet)) return null
+  const { x, y } = state.pet.getBounds()
+  return movePetTo(x + (Number(dx) || 0), y + (Number(dy) || 0))
+}
+
+function notifyDisplaysChanged() {
+  const workAreas = allWorkAreas()
+  sendPetCommand({
+    type: "displays_changed",
+    virtualWorkArea: computeVirtualWorkArea(workAreas),
+    workAreas,
+  })
+  // Pull the pet back onto a remaining display if hers went away
+  if (alive(state.pet)) {
+    const { x, y } = state.pet.getBounds()
+    movePetTo(x, y)
+  }
 }
 
 function sendPetCommand(payload) {
@@ -125,12 +155,13 @@ function setRoaming(enabled) {
 }
 
 function registerIpc() {
-  ipcMain.handle("pet:move-by", (_e, dx, dy) => {
-    if (!alive(state.pet)) return null
-    const { x, y } = state.pet.getBounds()
-    return movePetTo(x + (Number(dx) || 0), y + (Number(dy) || 0))
-  })
+  ipcMain.handle("pet:move-by", (_e, dx, dy) => movePetBy(dx, dy))
   ipcMain.handle("pet:set-position", (_e, x, y) => movePetTo(Number(x), Number(y)))
+  // Fire-and-forget variants so 60fps roaming/dragging never queue promises
+  ipcMain.on("pet:move-by-fast", (_e, dx, dy) => void movePetBy(dx, dy))
+  ipcMain.on("pet:set-position-fast", (_e, x, y) => void movePetTo(Number(x), Number(y)))
+  ipcMain.handle("pet:get-all-work-areas", () => allWorkAreas())
+  ipcMain.handle("pet:get-virtual-work-area", () => computeVirtualWorkArea(allWorkAreas()))
   ipcMain.handle("pet:get-bounds", () => (alive(state.pet) ? state.pet.getBounds() : null))
   ipcMain.handle("pet:get-work-area", () => workArea())
   ipcMain.handle("pet:toggle", (_e, show) => togglePet(show))
@@ -191,6 +222,9 @@ async function shutdown(code) {
 async function boot() {
   state.server = await ensureBotDeckServer({ port: 6796, host: "127.0.0.1", cwd: ROOT })
   registerIpc()
+  for (const event of ["display-added", "display-removed", "display-metrics-changed"]) {
+    screen.on(event, notifyDisplaysChanged)
+  }
   if (!SMOKE) createTray()
   await openMain("/")
   await openPet()

@@ -1,6 +1,9 @@
 import { isValidElement, type ReactElement } from "react"
 import { describe, expect, it } from "vitest"
 
+// @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
+import { clampPetToDisplays, computeVirtualWorkArea } from "../electron/pet-window.mjs"
+
 import PetPage from "@/app/pet/page"
 import {
   clampFloatingPosition,
@@ -162,5 +165,44 @@ describe("clampFloatingPosition", () => {
       x: 50,
       y: 50,
     })
+  })
+})
+
+describe("multi-monitor desktop roaming", () => {
+  const size = { width: 192, height: 208 }
+  const left = { x: -2560, y: -300, width: 2560, height: 1415 }
+  const laptop = { x: 0, y: 38, width: 1512, height: 944 }
+  const displays = [laptop, left]
+
+  it("spans every monitor so roaming is never walled in by one display", () => {
+    const area = computeVirtualWorkArea(displays)
+    expect(area.minX).toBe(-2560)
+    expect(area.maxX).toBe(1512)
+    expect(area.minY).toBe(-300)
+    expect(area.maxY).toBe(1115)
+  })
+
+  it("keeps every roam step across the virtual range on a real display", () => {
+    const area = computeVirtualWorkArea(displays)
+    const y = 700
+    for (let x = area.minX; x <= area.maxX - size.width; x += 97) {
+      const next = clampPetToDisplays(x, y, size, displays)
+      const host = displays.find(
+        (d) =>
+          next.x >= d.x &&
+          next.y >= d.y &&
+          next.x + size.width <= d.x + d.width &&
+          next.y + size.height <= d.y + d.height
+      )
+      expect(host).toBeDefined()
+      expect(Math.abs(next.x - x)).toBeLessThanOrEqual(size.width / 2)
+    }
+  })
+
+  it("drags from the laptop onto a negative-x monitor at a lower height", () => {
+    // Valid only on the taller left monitor
+    expect(clampPetToDisplays(-1000, 900, size, displays)).toEqual({ x: -1000, y: 900 })
+    // Same height on the laptop gets pulled above its dock
+    expect(clampPetToDisplays(600, 900, size, displays)).toEqual({ x: 600, y: 38 + 944 - 208 })
   })
 })

@@ -21,6 +21,56 @@ export function clampPetPosition(x, y, size, workArea) {
   }
 }
 
+function isWorkArea(area) {
+  return (
+    Boolean(area) &&
+    [area.x, area.y, area.width, area.height].every(Number.isFinite) &&
+    area.width > 0 &&
+    area.height > 0
+  )
+}
+
+// Bounding box of every display's work area (left monitors have negative x)
+export function computeVirtualWorkArea(workAreas) {
+  const areas = Array.isArray(workAreas) ? workAreas.filter(isWorkArea) : []
+  if (areas.length === 0) {
+    return { x: 0, y: 0, width: 0, height: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 }
+  }
+  const minX = Math.min(...areas.map((a) => a.x))
+  const minY = Math.min(...areas.map((a) => a.y))
+  const maxX = Math.max(...areas.map((a) => a.x + a.width))
+  const maxY = Math.max(...areas.map((a) => a.y + a.height))
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY, minX, maxX, minY, maxY }
+}
+
+// Distance from a point to the nearest point of a rectangle (0 when inside)
+function distanceToArea(px, py, area) {
+  const cx = clamp(px, area.x, area.x + area.width)
+  const cy = clamp(py, area.y, area.y + area.height)
+  return Math.hypot(px - cx, py - cy)
+}
+
+// Clamp inside the display under (or nearest to) the pet's center, so she can
+// cross between monitors but never get lost in the gaps between them
+export function clampPetToDisplays(x, y, size, workAreas) {
+  const areas = Array.isArray(workAreas) ? workAreas.filter(isWorkArea) : []
+  if (areas.length === 0) {
+    return { x: Math.round(Number.isFinite(x) ? x : 0), y: Math.round(Number.isFinite(y) ? y : 0) }
+  }
+  const centerX = (Number.isFinite(x) ? x : areas[0].x) + size.width / 2
+  const centerY = (Number.isFinite(y) ? y : areas[0].y) + size.height / 2
+  let best = areas[0]
+  let bestDistance = distanceToArea(centerX, centerY, best)
+  for (const area of areas.slice(1)) {
+    const distance = distanceToArea(centerX, centerY, area)
+    if (distance < bestDistance) {
+      best = area
+      bestDistance = distance
+    }
+  }
+  return clampPetPosition(x, y, size, best)
+}
+
 // Bottom-right of the primary display's work area, a little off the edges
 export function computeInitialPetBounds(workArea) {
   const { width, height } = PET_WINDOW_SIZE

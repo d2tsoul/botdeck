@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
   isElectron: true,
   movePetBy: (dx, dy) => ipcRenderer.invoke("pet:move-by", dx, dy),
   setPetPosition: (x, y) => ipcRenderer.invoke("pet:set-position", x, y),
+  movePetByFast: (dx, dy) => ipcRenderer.send("pet:move-by-fast", dx, dy),
+  setPetPositionFast: (x, y) => ipcRenderer.send("pet:set-position-fast", x, y),
+  getAllWorkAreas: () => ipcRenderer.invoke("pet:get-all-work-areas"),
+  getVirtualWorkArea: () => ipcRenderer.invoke("pet:get-virtual-work-area"),
   getPetBounds: () => ipcRenderer.invoke("pet:get-bounds"),
   getWorkArea: () => ipcRenderer.invoke("pet:get-work-area"),
   togglePet: (show) => ipcRenderer.invoke("pet:toggle", show),
@@ -20,6 +24,13 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
   focusMain: () => ipcRenderer.invoke("pet:focus-main"),
   onPetCommand: (callback) => {
     const listener = (_event, payload) => callback(payload)
+    ipcRenderer.on(PET_COMMAND, listener)
+    return () => ipcRenderer.removeListener(PET_COMMAND, listener)
+  },
+  onDisplaysChanged: (callback) => {
+    const listener = (_event, payload) => {
+      if (payload && payload.type === "displays_changed") callback(payload)
+    }
     ipcRenderer.on(PET_COMMAND, listener)
     return () => ipcRenderer.removeListener(PET_COMMAND, listener)
   },
