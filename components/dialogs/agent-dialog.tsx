@@ -1,356 +1,373 @@
 "use client"
 
 import * as React from "react"
-import { zodResolver } from "@hookform/resolvers/zod"
 import { useRouter } from "next/navigation"
-import { ShuffleIcon, Trash2Icon } from "lucide-react"
+import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react"
 import { nanoid } from "nanoid"
-import { Controller, useForm, useWatch } from "react-hook-form"
-import { z } from "zod"
 
 import { createAgent, deleteAgent, updateAgent } from "@/actions/agents"
 import { Confirm } from "@/components/confirm"
-import { Glyph } from "@/components/glyph"
-import { ModelPicker, ModelSightNote } from "@/components/model-picker"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { botAvatarSource } from "@/components/glyph"
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
-import {
-  agentTemplates,
-  useWorkspace,
-  type AgentTemplate,
-} from "@/components/workspace/context"
-import { agentInputSchema, modelSpecSchema } from "@/db/schema"
+import { useWorkspace } from "@/components/workspace/context"
 import { cn } from "@/lib/utils"
 import type { NavAgent } from "@/queries/workspace"
 
-// Native CLI harnesses an agent can run on, stored as "harness:<id>"
-const HARNESS_OPTIONS = [
-  { id: "claude", label: "Claude Code", command: "claude" },
-  { id: "agy", label: "Antigravity", command: "agy" },
-] as const
-type HarnessOption = (typeof HARNESS_OPTIONS)[number]["id"]
-const HARNESS_SPEC = /^harness:(claude|agy)(\/\S+)?$/i
+/* ───────────────────────────── options ──────────────────────────── */
 
-function harnessOf(model: string | null | undefined): HarnessOption | null {
-  const match = model?.trim().match(HARNESS_SPEC)
-  return match ? (match[1].toLowerCase() as HarnessOption) : null
+// The two models a Ghost bot runs on, each through its native CLI harness
+export const BOT_MODEL_OPTIONS = [
+  { id: "claude", label: "Claude", spec: "harness:claude/claude-opus-5-5" },
+  { id: "agy", label: "Gemini", spec: "harness:agy/gemini-4-neon-high" },
+] as const
+export type BotModelId = (typeof BOT_MODEL_OPTIONS)[number]["id"]
+
+export const BOT_VOICES = [
+  "Female · English",
+  "Female · Russian",
+  "Male · English",
+  "Male · Russian",
+] as const
+
+export const DEFAULT_BOT_ROLE = "Personal assistant"
+const MAX_NAME = 40
+
+// "harness:agy…" is Gemini; everything else (including no model) is Claude
+export function botModelOf(model: string | null | undefined): BotModelId {
+  return /^harness:agy(\/|$)/i.test(model?.trim() ?? "") ? "agy" : "claude"
 }
 
-const agentFormSchema = agentInputSchema.extend({
-  model: z
-    .union([
-      modelSpecSchema,
-      z.string().trim().regex(HARNESS_SPEC, "Pick Claude Code or Antigravity."),
-      z.literal(""),
-    ])
-    .nullable(),
-})
+export function botModelSpec(id: BotModelId): string {
+  return BOT_MODEL_OPTIONS.find((option) => option.id === id)!.spec
+}
 
-function AgentForm({ agent, template }: { agent?: NavAgent; template?: AgentTemplate }) {
-  const router = useRouter()
-  const { status, closeDialog } = useWorkspace()
-  const [initialGlyph] = React.useState(
-    () => agent?.glyph ?? template?.glyph ?? nanoid(10)
-  )
+export function canSubmitBot(name: string): boolean {
+  const trimmed = name.trim()
+  return trimmed.length > 0 && trimmed.length <= MAX_NAME
+}
 
-  const form = useForm({
-    resolver: zodResolver(agentFormSchema),
-    defaultValues: {
-      name: agent?.name ?? template?.name ?? "",
-      role: agent?.role ?? template?.role ?? "",
-      instructions: agent?.instructions ?? template?.instructions ?? "",
-      // New agents run on Claude Code; existing ones keep what they had
-      model: agent ? (agent.model ?? "") : "harness:claude",
-      glyph: initialGlyph,
-    },
-  })
-  const { isSubmitting } = form.formState
+export type BotDraft = {
+  name: string
+  model: BotModelId
+  voice: string
+  avatarUrl: string | null
+  keepOnDesktop: boolean
+}
 
-  const applyTemplate = (next: AgentTemplate) => {
-    const options = { shouldDirty: true, shouldValidate: true }
-    form.setValue("name", next.name, options)
-    form.setValue("role", next.role, options)
-    form.setValue("instructions", next.instructions, options)
-    form.setValue("glyph", next.glyph, options)
+// What the modal sends to createAgent / updateAgent. An existing bot keeps
+// its role, standing orders, glyph and exact model unless its model changes.
+export function buildBotInput(draft: BotDraft, agent?: NavAgent) {
+  const keepModel = agent && botModelOf(agent.model) === draft.model && agent.model
+  return {
+    name: draft.name.trim(),
+    role: agent?.role || DEFAULT_BOT_ROLE,
+    instructions: agent?.instructions ?? "",
+    model: keepModel || botModelSpec(draft.model),
+    glyph: agent?.glyph ?? nanoid(10),
+    voice: draft.voice,
+    avatarUrl: draft.avatarUrl,
+    keepOnDesktop: draft.keepOnDesktop,
+  }
+}
+
+async function uploadPicture(file: File): Promise<string> {
+  const body = new FormData()
+  body.append("file", file)
+  const response = await fetch("/api/uploads", { method: "POST", body })
+  const data = (await response.json().catch(() => ({}))) as {
+    url?: string
+    error?: string
+  }
+  if (!response.ok || !data.url) throw new Error(data.error ?? "Upload failed.")
+  return data.url
+}
+
+/* ───────────────────────────── pieces ───────────────────────────── */
+
+const PILL =
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
+
+function PicturePicker({
+  name,
+  glyph,
+  avatarUrl,
+  onChange,
+}: {
+  name: string
+  glyph?: string
+  avatarUrl: string | null
+  onChange: (url: string) => void
+}) {
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = React.useState(false)
+  const source =
+    avatarUrl || glyph?.startsWith("pet:") || name.trim()
+      ? botAvatarSource({ name, glyph, avatarUrl })
+      : null
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return
+    setUploading(true)
+    try {
+      onChange(await uploadPicture(file))
+    } catch (error) {
+      toast.add({
+        type: "error",
+        title: "Couldn't upload the picture",
+        description: error instanceof Error ? error.message : undefined,
+      })
+    } finally {
+      setUploading(false)
+      if (inputRef.current) inputRef.current.value = ""
+    }
   }
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  return (
+    <div className="flex flex-col items-center gap-2.5">
+      <button
+        type="button"
+        aria-label={source ? "Change picture" : "Add a picture"}
+        disabled={uploading}
+        onClick={() => inputRef.current?.click()}
+        className={cn(
+          "relative grid size-16 place-items-center rounded-[16px] text-[var(--ink-muted)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]",
+          source
+            ? "bg-[var(--fill-active)] text-[var(--ink)]"
+            : "bg-[var(--surface)] shadow-[inset_0_0_0_1.5px_var(--fill-active)] hover:bg-[var(--raised)]"
+        )}
+      >
+        {uploading ? (
+          <Spinner className="size-4" />
+        ) : source?.kind === "image" ? (
+          // eslint-disable-next-line @next/next/no-img-element -- local upload
+          <img
+            src={source.src}
+            alt=""
+            className="size-full rounded-[16px] object-cover"
+          />
+        ) : source ? (
+          <span className="text-[24px] font-medium">{source.letter}</span>
+        ) : (
+          <PlusIcon aria-hidden className="size-4" />
+        )}
+        {source && !uploading && (
+          <span className="absolute -right-1.5 -bottom-1.5 grid size-[22px] place-items-center rounded-full bg-[var(--ring)] text-[var(--ink)] ring-2 ring-[var(--sidebar)]">
+            <PlusIcon aria-hidden className="size-3" />
+          </span>
+        )}
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/png,image/jpeg"
+        hidden
+        onChange={(event) => void onFile(event.target.files?.[0])}
+      />
+      <span className="gh-label">PNG or JPG</span>
+    </div>
+  )
+}
+
+/* ───────────────────────────── form ─────────────────────────────── */
+
+function BotForm({ agent }: { agent?: NavAgent }) {
+  const router = useRouter()
+  const { closeDialog } = useWorkspace()
+  const [draft, setDraft] = React.useState<BotDraft>(() => ({
+    name: agent?.name ?? "",
+    model: botModelOf(agent?.model),
+    voice: agent?.voice ?? BOT_VOICES[0],
+    avatarUrl: agent?.avatarUrl ?? null,
+    keepOnDesktop: agent?.keepOnDesktop ?? false,
+  }))
+  const [saving, setSaving] = React.useState(false)
+  const set = <K extends keyof BotDraft>(key: K, value: BotDraft[K]) =>
+    setDraft((current) => ({ ...current, [key]: value }))
+
+  const valid = canSubmitBot(draft.name)
+
+  const onSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!valid || saving) return
+    setSaving(true)
     try {
+      const values = buildBotInput(draft, agent)
       if (agent) {
         const updated = await updateAgent(agent.id, values)
-        toast.add({ type: "success", title: `${updated.name} updated` })
+        toast.add({ type: "success", title: `${updated.name} saved` })
         closeDialog()
       } else {
         const { agent: created, threadId } = await createAgent(values)
-        toast.add({ type: "success", title: `${created.name} is online` })
+        toast.add({ type: "success", title: `${created.name} is ready` })
         closeDialog()
         router.push(`/a/${created.id}/${threadId}`)
       }
     } catch (error) {
       toast.add({
         type: "error",
-        title: agent ? "Couldn't save the agent" : "Couldn't create the agent",
+        title: agent ? "Couldn't save the bot" : "Couldn't create the bot",
         description: error instanceof Error ? error.message : undefined,
       })
+    } finally {
+      setSaving(false)
     }
-  })
+  }
 
-  const instructions = useWatch({ control: form.control, name: "instructions" }) ?? ""
+  const voices: readonly string[] = BOT_VOICES.includes(
+    draft.voice as (typeof BOT_VOICES)[number]
+  )
+    ? BOT_VOICES
+    : [draft.voice, ...BOT_VOICES]
 
   return (
-    <form onSubmit={onSubmit} className="flex min-h-0 flex-col">
-      <DialogHeader className="gap-1 border-b px-5 pt-5 pb-4">
-        <span className="label-mono">
-          {agent ? "// configure agent" : "// new agent"}
-        </span>
-        <DialogTitle className="text-lg font-semibold tracking-tight">
-          {agent ? agent.name : "Create an agent"}
+    <form onSubmit={onSubmit} className="gh flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em]">
+          {agent ? "Edit bot" : "New bot"}
         </DialogTitle>
-        <DialogDescription>
-          {agent
-            ? "Identity, standing orders and the model it thinks with."
-            : "An agent gets its own workstation, its own memory and the model you pick."}
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-5">
-        {!agent && (
-          <div className="flex flex-col gap-2">
-            <span className="label-mono">Start from</span>
-            <div className="grid max-h-[148px] grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
-              {agentTemplates.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyTemplate(preset)}
-                  className="flex flex-col items-start gap-0.5 rounded-md border bg-background/40 px-2.5 py-2 text-left transition-colors hover:border-input hover:bg-accent/50"
-                >
-                  <span className="text-[13px] font-medium">{preset.name}</span>
-                  <span className="line-clamp-1 font-mono text-[10.5px] text-muted-foreground">
-                    {preset.role}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <FieldGroup className="gap-4">
-          <div className="flex items-start gap-4">
-            <Controller
-              name="glyph"
-              control={form.control}
-              render={({ field }) => (
-                <div className="flex flex-col items-center gap-1.5">
-                  <Glyph seed={field.value ?? initialGlyph} className="size-[60px]" />
-                  <button
-                    type="button"
-                    onClick={() => field.onChange(nanoid(10))}
-                    className="inline-flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
-                  >
-                    <ShuffleIcon className="size-3" />
-                    reroll
-                  </button>
-                </div>
-              )}
-            />
-            <div className="grid flex-1 gap-3">
-              <Controller
-                name="name"
-                control={form.control}
-                render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="agent-name">Name</FieldLabel>
-                    <Input
-                      {...field}
-                      id="agent-name"
-                      placeholder="Vega"
-                      autoComplete="off"
-                      aria-invalid={fieldState.invalid}
-                    />
-                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                  </Field>
-                )}
-              />
-              <Controller
-                name="role"
-                control={form.control}
-                render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="agent-role">Role</FieldLabel>
-                    <Input
-                      {...field}
-                      id="agent-role"
-                      placeholder="Research analyst"
-                      autoComplete="off"
-                      aria-invalid={fieldState.invalid}
-                    />
-                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                  </Field>
-                )}
-              />
-            </div>
-          </div>
-
-          <Controller
-            name="model"
-            control={form.control}
-            render={({ field, fieldState }) => {
-              const harness = harnessOf(field.value)
-              return (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel id="agent-harness-label">Harness</FieldLabel>
-                  <div
-                    role="radiogroup"
-                    aria-labelledby="agent-harness-label"
-                    className="grid grid-cols-2 gap-1 rounded-full border border-border/70 bg-elevated p-1"
-                  >
-                    {HARNESS_OPTIONS.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={harness === option.id}
-                        onClick={() => field.onChange(`harness:${option.id}`)}
-                        className={cn(
-                          "rounded-full px-3 py-1.5 text-sm transition-colors",
-                          harness === option.id
-                            ? "bg-background text-foreground shadow-sm"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        {option.label}{" "}
-                        <span className="font-mono text-xs text-faint">
-                          ({option.command})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <FieldDescription>
-                    Runs on the CLI installed on this computer — no API key needed.
-                  </FieldDescription>
-
-                  <details open={!harness} className="group text-sm">
-                    <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                      Advanced: custom model
-                    </summary>
-                    <div className="mt-2 flex flex-col gap-2">
-                      <ModelPicker
-                        id="agent-model"
-                        value={harness ? "" : (field.value ?? "")}
-                        onChange={field.onChange}
-                        providers={status.providerOptions}
-                        defaultSpec={status.defaultModel}
-                        allowDefault
-                        invalid={fieldState.invalid}
-                      />
-                      <FieldDescription>
-                        Workstation tasks need a model that supports tools and images.
-                      </FieldDescription>
-                      {!harnessOf(field.value || status.defaultModel) && (
-                        <ModelSightNote spec={field.value || status.defaultModel} />
-                      )}
-                    </div>
-                  </details>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )
-            }}
-          />
-
-          <Controller
-            name="instructions"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <div className="flex items-baseline justify-between">
-                  <FieldLabel htmlFor="agent-instructions">Standing orders</FieldLabel>
-                  <span className="font-mono text-[10.5px] text-faint tabular-nums">
-                    {instructions.length}/6000
-                  </span>
-                </div>
-                <Textarea
-                  {...field}
-                  value={field.value ?? ""}
-                  id="agent-instructions"
-                  placeholder="How should it work? What should it always or never do?"
-                  className="max-h-64 min-h-28 text-[13px] leading-relaxed"
-                  aria-invalid={fieldState.invalid}
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-              </Field>
-            )}
-          />
-        </FieldGroup>
+        <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
+          <XIcon aria-hidden className="size-4" />
+        </DialogClose>
       </div>
 
-      <DialogFooter className="mx-0 mb-0 items-center rounded-b-xl px-5 py-3">
-        {agent && (
+      <PicturePicker
+        name={draft.name}
+        glyph={agent?.glyph}
+        avatarUrl={draft.avatarUrl}
+        onChange={(url) => set("avatarUrl", url)}
+      />
+
+      <label className="flex w-[240px] max-w-full flex-col gap-1.5 self-center">
+        <span className="gh-label text-center">Name</span>
+        <input
+          aria-label="Name"
+          value={draft.name}
+          maxLength={MAX_NAME}
+          placeholder="Name your bot"
+          autoComplete="off"
+          autoFocus={!agent}
+          onChange={(event) => set("name", event.target.value)}
+          className="gh-field text-center"
+        />
+      </label>
+
+      <div className="flex flex-col gap-1.5">
+        <span id="bot-model-label" className="gh-label">
+          Model
+        </span>
+        <div
+          role="radiogroup"
+          aria-labelledby="bot-model-label"
+          className="gh-switch grid grid-cols-2"
+        >
+          {BOT_MODEL_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={draft.model === option.id}
+              onClick={() => set("model", option.id)}
+              className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Voice</span>
+        <span className="relative">
+          <select
+            aria-label="Voice"
+            value={draft.voice}
+            onChange={(event) => set("voice", event.target.value)}
+            className="gh-field gh-dropdown pr-9"
+          >
+            {voices.map((voice) => (
+              <option key={voice} value={voice}>
+                {voice}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+          />
+        </span>
+      </label>
+
+      <div className="gh-toggle-row">
+        <span className="flex flex-col">
+          <span className="font-medium">Keep on your desktop</span>
+          <span className="gh-label">It stays above your other windows.</span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Keep on your desktop"
+          aria-checked={draft.keepOnDesktop}
+          onClick={() => set("keepOnDesktop", !draft.keepOnDesktop)}
+          className="gh-toggle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+        />
+      </div>
+
+      <div className="mt-2 flex items-center justify-between">
+        {agent ? (
           <Confirm
             trigger={
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-destructive sm:mr-auto"
-              >
-                <Trash2Icon data-icon="inline-start" />
-                Delete
-              </Button>
+              <button type="button" className="gh-btn-text inline-flex items-center">
+                Delete bot
+              </button>
             }
             title={`Delete ${agent.name}?`}
             description="Anything it's doing is stopped first. Its threads, its memory and its workstation (including every file on it) are deleted. This can't be undone."
-            action="Delete agent"
+            action="Delete bot"
             onConfirm={async () => {
               try {
                 const result = await deleteAgent(agent.id)
                 if (!result.ok) throw new Error(result.error)
-                toast.add({
-                  type: "success",
-                  title: `${agent.name} deleted`,
-                  description:
-                    result.machine === "later"
-                      ? "Its workstation is removed once Docker is running."
-                      : undefined,
-                })
+                toast.add({ type: "success", title: `${agent.name} deleted` })
                 closeDialog()
                 router.push("/")
               } catch (error) {
                 toast.add({
                   type: "error",
-                  title: "Couldn't delete the agent",
+                  title: "Couldn't delete the bot",
                   description: error instanceof Error ? error.message : undefined,
                 })
               }
             }}
           />
+        ) : (
+          <span />
         )}
-        <DialogClose render={<Button type="button" variant="outline" />}>
-          Cancel
-        </DialogClose>
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting && <Spinner data-icon="inline-start" />}
-          {agent ? "Save" : "Create agent"}
-        </Button>
-      </DialogFooter>
+        <div className="flex gap-2">
+          <DialogClose
+            type="button"
+            className={cn(
+              PILL,
+              "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
+            )}
+          >
+            Cancel
+          </DialogClose>
+          <button
+            type="submit"
+            disabled={!valid || saving}
+            aria-disabled={!valid || saving}
+            className={cn(
+              PILL,
+              "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
+            )}
+          >
+            {saving && <Spinner className="size-3.5" />}
+            {agent ? "Save" : "Create bot"}
+          </button>
+        </div>
+      </div>
     </form>
   )
 }
@@ -361,14 +378,11 @@ export function AgentDialog() {
 
   return (
     <Dialog open={!!state} onOpenChange={(open) => !open && closeDialog()}>
-      <DialogContent className="flex max-h-[min(90svh,760px)] flex-col gap-0 p-0 sm:max-w-xl">
-        {state && (
-          <AgentForm
-            key={state.agent?.id ?? state.template?.name ?? "new"}
-            agent={state.agent}
-            template={state.template}
-          />
-        )}
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[min(92svh,800px)] gap-0 overflow-y-auto rounded-[var(--radius-xl)] bg-[var(--sidebar)] p-6 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[520px]"
+      >
+        {state && <BotForm key={state.agent?.id ?? "new"} agent={state.agent} />}
       </DialogContent>
     </Dialog>
   )

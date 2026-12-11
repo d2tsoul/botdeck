@@ -126,22 +126,43 @@ function sendPetCommand(payload, origin) {
   }
 }
 
+// Ghost chrome: on macOS the native traffic lights sit inside the app's own
+// #141416 / #0E0E10 top strip (hiddenInset), with no separate titlebar band
+export function mainWindowChrome(platform = process.platform) {
+  const chrome = { title: "Ghost", backgroundColor: "#0E0E10" }
+  if (platform !== "darwin") return chrome
+  return {
+    ...chrome,
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 14, y: 14 },
+  }
+}
+
 async function openMain(href = "/") {
   const { baseUrl, unlockUrl } = state.server
   if (!alive(state.main)) {
     state.main = new BrowserWindow({
       width: 1440,
       height: 920,
-      title: "BotDeck",
+      ...mainWindowChrome(),
       show: !SMOKE,
-      webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false },
+      webPreferences: {
+        preload: PRELOAD,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
     })
     state.main.on("closed", () => (state.main = null))
     // Unlock sets the session cookie and redirects to "/"
     await state.main.loadURL(unlockUrl ?? baseUrl)
   }
   // Only same-origin paths; never let a page steer the main window elsewhere
-  if (typeof href === "string" && href.startsWith("/") && !href.startsWith("//") && href !== "/") {
+  if (
+    typeof href === "string" &&
+    href.startsWith("/") &&
+    !href.startsWith("//") &&
+    href !== "/"
+  ) {
     await state.main.loadURL(`${baseUrl}${href}`)
   }
   if (!SMOKE) focusMain()
@@ -233,8 +254,12 @@ function registerIpc() {
   ipcMain.on("pet:drag-step", () => stepPetDrag())
   ipcMain.handle("pet:drag-end", () => endPetDrag())
   ipcMain.handle("pet:get-all-work-areas", () => allWorkAreas())
-  ipcMain.handle("pet:get-virtual-work-area", () => computeVirtualWorkArea(allWorkAreas()))
-  ipcMain.handle("pet:get-bounds", () => (alive(state.pet) ? state.pet.getBounds() : null))
+  ipcMain.handle("pet:get-virtual-work-area", () =>
+    computeVirtualWorkArea(allWorkAreas())
+  )
+  ipcMain.handle("pet:get-bounds", () =>
+    alive(state.pet) ? state.pet.getBounds() : null
+  )
   ipcMain.handle("pet:get-work-area", () => workArea())
   ipcMain.handle("pet:toggle", (_e, show) => togglePet(show))
   ipcMain.handle("pet:switch", (e, petId) => switchPet(petId, e.sender))
@@ -333,7 +358,8 @@ if (!app.requestSingleInstanceLock()) {
     .then(boot)
     .catch(async (error) => {
       console.error(`[botdeck-desktop] ${error?.stack ?? error}`)
-      if (SMOKE) console.log(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
+      if (SMOKE)
+        console.log(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
       await shutdown(1)
     })
 }

@@ -3,29 +3,11 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import {
-  ActivityIcon,
-  AlarmClockIcon,
-  ArrowUpCircleIcon,
-  BellIcon,
-  BellOffIcon,
-  LayoutGridIcon,
-  LayoutTemplateIcon,
-  MailIcon,
-  MoonIcon,
-  PlusIcon,
-  SearchIcon,
-  SettingsIcon,
-  SparklesIcon,
-  StarIcon,
-  SunIcon,
-} from "lucide-react"
-import { useTheme } from "next-themes"
+import { ChevronUpIcon, PlusIcon, SettingsIcon } from "lucide-react"
 
-import { checkForUpdates } from "@/actions/updates"
-import { LogoMark } from "@/components/brand"
-import { useFeedbackContext } from "@/components/feedback/feedback-prompt"
-import { Glyph } from "@/components/glyph"
+import { Wordmark } from "@/components/brand"
+import { SearchButton } from "@/components/ghost/search-button"
+import { BotAvatar } from "@/components/glyph"
 import {
   COMPANION_PET_IDS,
   getPetDisplayMeta,
@@ -33,470 +15,213 @@ import {
   type CompanionPetControls,
 } from "@/components/pet/desktop-pet-launcher"
 import { useWorkspace } from "@/components/workspace/context"
-import { useNotifications } from "@/components/workspace/notifier"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Spinner } from "@/components/ui/spinner"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { feedbackMailto } from "@/lib/feedback"
-import { UPDATE_GUIDE_URL } from "@/lib/project"
-import type { UpdateInfo } from "@/lib/updates"
 import { cn } from "@/lib/utils"
+import type { NavAgent, NavThread } from "@/queries/workspace"
 
-export const SIDEBAR_EXPANDED_STORAGE_KEY = "botdeck.sidebar.expanded"
-const SIDEBAR_EXPANDED_EVENT = "botdeck:sidebar-expanded"
+export const SIDEBAR_WIDTH = 232
 
-// What the server last knew, then what GitHub says now: asked once each
-// time the page loads, so a new push shows up on the next reload
-function useUpdates(initial: UpdateInfo | null) {
-  const [fetched, setFetched] = React.useState<UpdateInfo | null | undefined>()
-  React.useEffect(() => {
-    checkForUpdates()
-      .then(setFetched)
-      .catch(() => {})
-  }, [])
-  return fetched === undefined ? initial : fetched
+/* ───────────────────────────── helpers ──────────────────────────── */
+
+const PET_GLYPH = /^pet:[a-z0-9-]+$/
+
+// The grey line under a bot's name in the sidebar
+export function botSubtitle(agent: Pick<NavAgent, "glyph" | "role">): string {
+  if (PET_GLYPH.test(agent.glyph)) return "Desktop companion"
+  return agent.role?.trim() || "Personal assistant"
 }
 
-function readSidebarExpanded(): boolean {
-  try {
-    return window.localStorage.getItem(SIDEBAR_EXPANDED_STORAGE_KEY) !== "false"
-  } catch {
-    return true
+const matches = (query: string, ...values: (string | null | undefined)[]) =>
+  values.some((value) => value?.toLowerCase().includes(query))
+
+// The search field filters bots by name or role and threads by title
+export function filterSidebar<
+  A extends Pick<NavAgent, "name" | "role">,
+  T extends Pick<NavThread, "title">,
+>(agents: A[], threads: T[], rawQuery: string): { agents: A[]; threads: T[] } {
+  const query = rawQuery.trim().toLowerCase()
+  if (!query) return { agents, threads: [] }
+  return {
+    agents: agents.filter((agent) => matches(query, agent.name, agent.role)),
+    threads: threads.filter((thread) => matches(query, thread.title)),
   }
 }
 
-function subscribeSidebarExpanded(onChange: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === SIDEBAR_EXPANDED_STORAGE_KEY) onChange()
-  }
-  window.addEventListener(SIDEBAR_EXPANDED_EVENT, onChange)
-  window.addEventListener("storage", onStorage)
-  return () => {
-    window.removeEventListener(SIDEBAR_EXPANDED_EVENT, onChange)
-    window.removeEventListener("storage", onStorage)
-  }
-}
-
-// Rail ↔ drawer preference, persisted in localStorage; expanded by default
-function useSidebarExpanded() {
-  const expanded = React.useSyncExternalStore(
-    subscribeSidebarExpanded,
-    readSidebarExpanded,
-    () => true
-  )
-  const setExpanded = React.useCallback((next: boolean) => {
-    try {
-      window.localStorage.setItem(SIDEBAR_EXPANDED_STORAGE_KEY, String(next))
-    } catch {
-      // Ignore storage quota or private browsing errors.
-    }
-    window.dispatchEvent(new Event(SIDEBAR_EXPANDED_EVENT))
-  }, [])
-  return [expanded, setExpanded] as const
-}
-
-const ICON_BUTTON_CLASS =
-  "grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 ease-out hover:scale-105 hover:bg-accent hover:text-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:scale-100"
-
-function IconButton({
-  label,
-  side = "top",
-  className,
-  children,
-  ...props
-}: React.ComponentProps<"button"> & {
-  label: string
-  side?: "top" | "right" | "bottom"
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        aria-label={label}
-        className={cn(ICON_BUTTON_CLASS, className)}
-        {...props}
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent side={side}>{label}</TooltipContent>
-    </Tooltip>
+// Inside the macOS Electron shell the native traffic lights sit over the
+// sidebar's top-left corner (hiddenInset, 14/14), so its header leaves room
+const subscribeNever = () => () => {}
+function useMacElectron() {
+  return React.useSyncExternalStore(
+    subscribeNever,
+    () => /Electron/.test(navigator.userAgent) && /Mac/.test(navigator.platform),
+    () => false
   )
 }
 
-function PetPortrait({
-  pet,
-  className,
-  badgeClassName,
-}: {
-  pet: CompanionPetControls
-  className?: string
-  badgeClassName?: string
-}) {
-  return (
-    <span className={cn("relative inline-block shrink-0", className)}>
-      <span className="block size-full overflow-hidden rounded-[30%] bg-muted ring-1 ring-black/10 ring-inset dark:ring-white/10">
-        {/* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */}
-        <img
-          key={pet.activeMeta.id}
-          src={pet.activeMeta.avatarUrl}
-          alt={pet.activeMeta.name}
-          draggable={false}
-          className="size-full animate-panel-enter object-cover"
-        />
-      </span>
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute -right-0.5 -bottom-0.5 grid place-items-center rounded-full bg-amber-400 text-black ring-2 ring-surface",
-          badgeClassName ?? "size-4"
-        )}
-      >
-        <StarIcon className="size-2.5 fill-current" />
-      </span>
-    </span>
-  )
-}
-
-function PetSwitcher({ pet }: { pet: CompanionPetControls }) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label="Choose companion"
-      className="inline-flex items-center rounded-full bg-muted p-0.5"
-    >
-      {COMPANION_PET_IDS.map((id) => {
-        const active = pet.activePetId === id
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => pet.selectPet(id)}
-            className={cn(
-              "h-6 rounded-full px-2.5 text-[11.5px] font-medium transition-[color,background-color] duration-150 motion-reduce:transition-none",
-              active
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {getPetDisplayMeta(id).name}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-function FloatingPetToggle({
-  pet,
-  side = "top",
-}: {
-  pet: CompanionPetControls
-  side?: "top" | "right"
-}) {
-  const label = pet.visible
-    ? `Hide floating ${pet.activeMeta.name}`
-    : `Show floating ${pet.activeMeta.name}`
-  return (
-    <IconButton
-      label={label}
-      side={side}
-      aria-pressed={pet.visible}
-      onClick={pet.toggleFloatingPet}
-      className={cn(
-        pet.visible &&
-          "bg-sky-500/15 text-sky-500 ring-1 ring-sky-500/30 hover:bg-sky-500/20 hover:text-sky-500 dark:text-sky-400"
-      )}
-    >
-      <SparklesIcon className="size-4" />
-    </IconButton>
-  )
-}
+/* ───────────────────────────── pieces ───────────────────────────── */
 
 function BotRow({
-  href,
+  agent,
   active,
-  icon,
-  title,
-  subtitle,
-  busy,
-  workingCount = 0,
-  onNavigate,
+  onSelect,
 }: {
-  href: string
+  agent: NavAgent
   active: boolean
-  icon: React.ReactNode
-  title: string
-  subtitle?: string | null
-  busy?: boolean
-  workingCount?: number
-  onNavigate?: () => void
+  onSelect: () => void
 }) {
   return (
     <Link
-      href={href}
-      onClick={onNavigate}
+      href={`/a/${agent.id}`}
+      onClick={onSelect}
       aria-current={active ? "page" : undefined}
-      className={cn(
-        "group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors duration-150 motion-reduce:transition-none",
-        active
-          ? "bg-[#ececf0] text-foreground dark:bg-[#232328]"
-          : "text-foreground/85 hover:bg-accent/70 hover:text-foreground"
-      )}
+      className="gh-row transition-colors duration-150 motion-reduce:transition-none"
     >
-      <span className="shrink-0 transition-transform duration-200 ease-out group-hover:scale-105 motion-reduce:transition-none">
-        {icon}
+      <BotAvatar name={agent.name} glyph={agent.glyph} avatarUrl={agent.avatarUrl} />
+      <span className="gh-row-text flex-1">
+        <span className="gh-row-title truncate">{agent.name}</span>
+        <span className="gh-row-sub truncate">{botSubtitle(agent)}</span>
       </span>
-      <span className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-[13.5px] font-semibold">{title}</span>
-        {subtitle && (
-          <span className="truncate text-[12px] text-muted-foreground">{subtitle}</span>
-        )}
-      </span>
-      {workingCount > 0 ? (
+      {(agent.busy || agent.workingCount > 0) && (
         <span
-          title={`${workingCount} active worker${workingCount === 1 ? "" : "s"}`}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-500 tabular-nums"
-        >
-          <span className="size-1.5 animate-pulse-dot rounded-full bg-emerald-400 text-emerald-400" />
-          {workingCount}
-        </span>
-      ) : busy ? (
-        <span
-          title="Working"
-          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-rigel text-rigel"
+          title={
+            agent.workingCount > 0
+              ? `${agent.workingCount} active worker${agent.workingCount === 1 ? "" : "s"}`
+              : "Working"
+          }
+          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-[var(--ink-icon)] text-[var(--ink-icon)]"
         />
-      ) : null}
+      )}
     </Link>
   )
 }
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 className="px-2.5 pt-4 pb-1 text-[12px] font-medium text-muted-foreground">
-      {children}
-    </h2>
-  )
-}
+const POP_CLASS =
+  "w-56 gap-1 rounded-[var(--radius-lg)] bg-[var(--surface)] p-2 text-[13px] text-[var(--ink)] shadow-[var(--shadow-pop)] ring-0"
+const POP_ITEM =
+  "flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2 text-left text-[13px] text-[var(--ink)] transition-colors hover:bg-[var(--fill)] active:bg-[var(--fill-strong)]"
 
-const MENU_ITEM_CLASS =
-  "flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-foreground/90 transition-colors hover:bg-accent hover:text-foreground"
-
-function StatusRow({
-  on,
-  warn,
-  children,
-}: {
-  on: boolean
-  warn?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <li className="flex items-center gap-2">
-      <span
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          on ? "bg-ok" : warn ? "bg-betelgeuse" : "bg-faint/60"
-        )}
-      />
-      <span className="truncate">{children}</span>
-    </li>
-  )
-}
-
-// The single home for every utility: pages, feedback, theme, alerts and the
-// live system status that used to live in the bottom status bar
-function WorkspaceMenu({
-  pet,
-  compact,
-  onNavigate,
-}: {
-  pet: CompanionPetControls
-  compact: boolean
-  onNavigate?: () => void
-}) {
-  const { status } = useWorkspace()
-  const pathname = usePathname()
-  const { resolvedTheme, setTheme } = useTheme()
-  const updates = useUpdates(status.updates)
-  const feedback = useFeedbackContext()
-  const alerts = useNotifications()
+function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
   const [open, setOpen] = React.useState(false)
-  const close = () => setOpen(false)
-  const navigate = () => {
-    close()
-    onNavigate?.()
-  }
+  return (
+    <div className="flex items-center gap-2.5 px-2 py-1">
+      {/* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */}
+      <img
+        src={pet.activeMeta.avatarUrl}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className={cn("gh-avatar", !pet.visible && "opacity-40")}
+      />
+      <span className="gh-row-text flex-1">
+        <span className="gh-row-sub">On your desktop</span>
+        <span className="gh-row-title truncate">{pet.activeMeta.name}</span>
+      </span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          aria-label="Switch desktop pet"
+          className="gh-btn h-7 rounded-[var(--radius-full)] px-3"
+        >
+          Switch
+        </PopoverTrigger>
+        <PopoverContent side="top" align="end" className={POP_CLASS}>
+          <span className="gh-label px-2 pt-1 pb-0.5">Desktop pet</span>
+          {COMPANION_PET_IDS.map((id) => {
+            const meta = getPetDisplayMeta(id)
+            const active = pet.activePetId === id
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  pet.selectPet(id)
+                  setOpen(false)
+                }}
+                className={cn(POP_ITEM, active && "bg-[var(--fill)] font-medium")}
+              >
+                {meta.name}
+                {active && <span className="gh-label">On desktop</span>}
+              </button>
+            )
+          })}
+          <div className="my-1 h-px bg-[var(--track)]" />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pet.visible}
+            onClick={pet.toggleFloatingPet}
+            className={POP_ITEM}
+          >
+            Show on desktop
+            <span aria-hidden className="gh-toggle" aria-checked={pet.visible} />
+          </button>
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
 
-  const links = [
-    { href: "/templates", label: "Templates", icon: LayoutTemplateIcon },
-    { href: "/routines", label: "Routines", icon: AlarmClockIcon },
-    { href: "/usage", label: "Usage", icon: ActivityIcon },
-    { href: "/settings", label: "Settings", icon: SettingsIcon },
-  ] as const
-
+function UsageMenu({ onNavigate }: { onNavigate?: () => void }) {
+  const { openPlansDialog } = useWorkspace()
+  const [open, setOpen] = React.useState(false)
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        aria-label="Workspace menu"
-        title={
-          status.ready ? "BotDeck · all systems ready" : "BotDeck · setup incomplete"
-        }
-        className={cn(
-          "relative flex shrink-0 items-center gap-2 rounded-full transition-[background-color,transform] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none active:scale-95 motion-reduce:transition-none",
-          compact ? "size-10 justify-center" : "h-9 min-w-0 flex-1 pr-2.5 pl-1"
-        )}
-      >
-        <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-muted">
-          {compact ? (
-            /* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */
-            <img
-              src={pet.activeMeta.avatarUrl}
-              alt=""
-              draggable={false}
-              className="size-full rounded-full object-cover"
-            />
-          ) : (
-            <LogoMark className="size-[18px]" />
-          )}
-          <span
-            aria-hidden="true"
-            className={cn(
-              "absolute -right-px -bottom-px size-2.5 rounded-full ring-2 ring-surface",
-              status.ready ? "bg-ok" : "bg-warn"
-            )}
-          />
-        </span>
-        {!compact && <span className="truncate text-[13px] font-semibold">BotDeck</span>}
+      <PopoverTrigger className="gh-btn h-7 gap-1 rounded-[var(--radius-full)] pr-2 pl-3">
+        Usage
+        <ChevronUpIcon aria-hidden className="size-3.5 text-[var(--ink-muted)]" />
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-64 gap-1 rounded-2xl p-1.5">
-        <div className="flex items-center gap-2 px-2 pt-1 pb-1.5">
-          <LogoMark className="size-4" />
-          <span className="text-[13px] font-semibold">BotDeck</span>
-          {updates?.available ? (
-            <a
-              href={UPDATE_GUIDE_URL}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Update available"
-              title={
-                updates.behind
-                  ? `${updates.behind} new commit${updates.behind === 1 ? "" : "s"} on GitHub — see how to update`
-                  : `BotDeck ${updates.latestVersion} is out — see how to update`
-              }
-              className="ml-auto flex items-center gap-1 rounded-full bg-betelgeuse-soft px-1.5 py-px text-[10.5px] text-betelgeuse hover:bg-betelgeuse/20"
-            >
-              <ArrowUpCircleIcon className="size-2.5" />
-              update
-            </a>
-          ) : (
-            <span className="ml-auto text-[10.5px] text-muted-foreground">
-              v{status.version}
-            </span>
-          )}
-        </div>
-
-        {links.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(`${href}/`)
-          return (
-            <Link
-              key={href}
-              href={href}
-              onClick={navigate}
-              aria-current={active ? "page" : undefined}
-              className={cn(MENU_ITEM_CLASS, active && "bg-accent")}
-            >
-              <Icon className="size-4 text-muted-foreground" />
-              {label}
-              {href === "/settings" && !status.ready && (
-                <span
-                  title="Setup incomplete"
-                  className="ml-auto size-1.5 rounded-full bg-betelgeuse"
-                />
-              )}
-            </Link>
-          )
-        })}
-        <a href={feedbackMailto(feedback)} onClick={close} className={MENU_ITEM_CLASS}>
-          <MailIcon className="size-4 text-muted-foreground" />
-          Feedback
-        </a>
+      <PopoverContent side="top" align="start" className={POP_CLASS}>
+        <span className="px-2 pt-1 text-[15px] leading-[21px] font-medium">Usage</span>
+        <span className="gh-label px-2 pb-1">
+          Tokens, cost and context for every bot.
+        </span>
+        <Link
+          href="/usage"
+          onClick={() => {
+            setOpen(false)
+            onNavigate?.()
+          }}
+          className={POP_ITEM}
+        >
+          Open usage
+        </Link>
         <button
           type="button"
-          className={MENU_ITEM_CLASS}
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+          onClick={() => {
+            setOpen(false)
+            openPlansDialog()
+          }}
+          className={POP_ITEM}
         >
-          <SunIcon className="hidden size-4 text-muted-foreground dark:block" />
-          <MoonIcon className="size-4 text-muted-foreground dark:hidden" />
-          <span className="hidden dark:inline">Light theme</span>
-          <span className="dark:hidden">Dark theme</span>
+          Plans
         </button>
-        <button type="button" className={MENU_ITEM_CLASS} onClick={alerts.toggle}>
-          {alerts.enabled ? (
-            <BellIcon className="size-4 text-muted-foreground" />
-          ) : (
-            <BellOffIcon className="size-4 text-muted-foreground" />
-          )}
-          {alerts.enabled ? "Alerts on" : "Alerts off"}
-        </button>
-        <button
-          type="button"
-          aria-pressed={pet.visible}
-          className={MENU_ITEM_CLASS}
-          onClick={pet.toggleFloatingPet}
-        >
-          <SparklesIcon
-            className={cn(
-              "size-4",
-              pet.visible ? "text-sky-500" : "text-muted-foreground"
-            )}
-          />
-          {pet.visible ? "Hide" : "Show"} floating {pet.activeMeta.name}
-        </button>
-        {compact && (
-          <div className="flex justify-center px-2 py-1">
-            <PetSwitcher pet={pet} />
-          </div>
-        )}
-
-        <div className="mt-1 border-t border-border px-2 pt-2 pb-1">
-          <p className="pb-1.5 text-[11px] font-medium text-muted-foreground">
-            System status
-          </p>
-          <ul className="flex flex-col gap-1 text-[12px] text-foreground/85">
-            <StatusRow on>local · {status.host ?? "localhost"}</StatusRow>
-            <StatusRow on={!!status.defaultModel} warn>
-              {status.defaultModel ?? "no model configured"}
-            </StatusRow>
-            <StatusRow on={status.workstation}>
-              workstations{" "}
-              {status.docker === "ready" ? "on" : status.workstation ? "idle" : "off"}
-            </StatusRow>
-            <StatusRow on={status.web}>web {status.web ? "on" : "off"}</StatusRow>
-            {status.running.length > 0 && (
-              <StatusRow on>{status.running.length} running</StatusRow>
-            )}
-            <li className="truncate pt-0.5 text-[11px] text-faint">
-              node {status.node.replace(/^v/, "")} · sqlite
-            </li>
-          </ul>
-        </div>
       </PopoverContent>
     </Popover>
   )
 }
 
+/* ───────────────────────────── sidebar ──────────────────────────── */
+
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { nav, openAgentDialog, openPalette } = useWorkspace()
+  const { nav, status, openAgentDialog } = useWorkspace()
   const pathname = usePathname()
   const pet = useCompanionPet({ onNavigate })
-  const [storedExpanded, setExpanded] = useSidebarExpanded()
-  // The mobile sheet (which passes onNavigate) always shows the full drawer
+  const macElectron = useMacElectron()
   const inSheet = onNavigate !== undefined
-  const expanded = inSheet || storedExpanded
 
-  // 1 Agent = 1 Session: every agent links straight to /a/<agentId> and
-  // notifies the middle view to return from any open worker dialogue.
+  const headerRef = React.useRef<HTMLDivElement>(null)
+  const [searchOpen, setSearchOpen] = React.useState(false)
+  const [query, setQuery] = React.useState("")
+  const [searchWidth, setSearchWidth] = React.useState(0)
+  const openSearch = (next: boolean) => {
+    if (next) setSearchWidth((headerRef.current?.clientWidth ?? 208) - 16)
+    setSearchOpen(next)
+  }
+
+  const results = filterSidebar(nav.agents, nav.threads, query)
+  const searching = query.trim().length > 0
+
+  // 1 Agent = 1 Session: return the middle view from any open worker dialogue
   const handleSelectAgent = (agentId: string) => {
     window.dispatchEvent(
       new CustomEvent("botdeck:return-main-session", { detail: { agentId } })
@@ -504,158 +229,127 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     onNavigate?.()
   }
 
-  if (!expanded) {
-    return (
-      <aside
-        aria-label="Sidebar"
-        className="flex h-full w-[68px] flex-col items-center overflow-hidden bg-surface py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none"
-      >
-        <Tooltip>
-          <TooltipTrigger
-            aria-label={`Chat with ${pet.activeMeta.name}`}
-            disabled={pet.openingChat}
-            onClick={() => void pet.openChat()}
-            className="rounded-[30%] transition-transform duration-150 hover:scale-105 active:scale-95 motion-reduce:transition-none"
-          >
-            <PetPortrait pet={pet} className="size-10" badgeClassName="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="right">Chat with {pet.activeMeta.name}</TooltipContent>
-        </Tooltip>
-
-        <div className="my-3 h-px w-8 bg-border" />
-
-        <nav
-          aria-label="Bots"
-          className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto"
-        >
-          {nav.agents.map((agent) => {
-            const active = pathname.startsWith(`/a/${agent.id}`)
-            return (
-              <Tooltip key={agent.id}>
-                <TooltipTrigger
-                  render={
-                    <Link
-                      href={`/a/${agent.id}`}
-                      onClick={() => handleSelectAgent(agent.id)}
-                    />
-                  }
-                  aria-label={agent.name}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "relative grid size-12 shrink-0 place-items-center rounded-2xl transition-[background-color,transform] duration-150 hover:scale-105 hover:bg-accent/70 motion-reduce:transition-none motion-reduce:hover:scale-100",
-                    active && "bg-accent"
-                  )}
-                >
-                  <Glyph seed={agent.glyph} className="size-10" />
-                  {agent.workingCount > 0 ? (
-                    <span
-                      title={`${agent.workingCount} active worker${agent.workingCount === 1 ? "" : "s"}`}
-                      className="absolute top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-semibold text-black tabular-nums ring-2 ring-surface"
-                    >
-                      {agent.workingCount}
-                    </span>
-                  ) : agent.busy ? (
-                    <span className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
-                  ) : null}
-                </TooltipTrigger>
-                <TooltipContent side="right">{agent.name}</TooltipContent>
-              </Tooltip>
-            )
-          })}
-        </nav>
-
-        <div className="flex flex-col items-center gap-1.5 pt-3">
-          <IconButton label="New bot" side="right" onClick={() => openAgentDialog()}>
-            <PlusIcon className="size-4" />
-          </IconButton>
-          <IconButton
-            label="Expand sidebar"
-            side="right"
-            onClick={() => setExpanded(true)}
-          >
-            <LayoutGridIcon className="size-4" />
-          </IconButton>
-          <WorkspaceMenu pet={pet} compact onNavigate={onNavigate} />
-        </div>
-      </aside>
-    )
-  }
-
   return (
     <aside
       aria-label="Sidebar"
+      data-slot="ghost-sidebar"
       className={cn(
-        "flex h-full flex-col overflow-hidden bg-surface transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        inSheet ? "w-full" : "w-[244px]"
+        "gh flex h-full flex-col gap-6 overflow-hidden bg-[var(--sidebar)] p-3",
+        inSheet ? "w-full" : "w-[232px]"
       )}
     >
-      <div className="flex h-12 shrink-0 items-center justify-end gap-1 px-3">
-        <IconButton label="Search ⌘K" side="bottom" onClick={openPalette}>
-          <SearchIcon className="size-4" />
-        </IconButton>
-        <IconButton label="New bot" side="bottom" onClick={() => openAgentDialog()}>
-          <PlusIcon className="size-4" />
-        </IconButton>
+      {/* Top chrome: drags the window; clears the macOS traffic lights */}
+      <div className={cn("gh-drag shrink-0", macElectron && "pt-7")}>
+        <div ref={headerRef} className="flex h-8 items-center justify-between gap-1 px-2">
+          {!searchOpen && <Wordmark />}
+          <div
+            className={cn(
+              "flex items-center gap-1 text-[var(--ink-muted)]",
+              searchOpen && "flex-1 justify-end"
+            )}
+          >
+            <SearchButton
+              open={searchOpen}
+              onOpenChange={openSearch}
+              value={query}
+              onValueChange={setQuery}
+              expandedWidth={searchWidth}
+              placeholder="Search bots and threads"
+            />
+            {!searchOpen && (
+              <button
+                type="button"
+                aria-label="New bot"
+                title="New bot"
+                onClick={() => openAgentDialog()}
+                className="gh-icon-btn"
+              >
+                <PlusIcon aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
-        <div className="flex flex-col items-center gap-1.5 pt-1 pb-2">
-          <button
-            type="button"
-            disabled={pet.openingChat}
-            onClick={() => void pet.openChat()}
-            aria-label={`Chat with ${pet.activeMeta.name}`}
-            title={`Chat with ${pet.activeMeta.name}`}
-            className="relative rounded-[30%] transition-transform duration-150 hover:scale-105 active:scale-95 motion-reduce:transition-none"
-          >
-            <PetPortrait pet={pet} className="size-14" />
-            {pet.openingChat && (
-              <span className="absolute inset-0 grid place-items-center rounded-[30%] bg-background/60">
-                <Spinner className="size-4" />
-              </span>
-            )}
-          </button>
-          <span className="text-[13.5px] font-semibold">{pet.activeMeta.name}</span>
-          <PetSwitcher pet={pet} />
-        </div>
-
-        <SectionLabel>Bots</SectionLabel>
-        <div className="flex flex-col gap-0.5">
+      <nav
+        aria-label="Bots"
+        className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto"
+      >
+        <div className="gh-rows">
+          <h2 className="gh-section-title">Bots</h2>
           {nav.agents.length === 0 ? (
             <button
               type="button"
               onClick={() => openAgentDialog()}
-              className="flex items-center gap-2 rounded-2xl px-2.5 py-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+              className="gh-row text-[var(--ink-muted)]"
             >
-              <PlusIcon className="size-4" />
-              Create your first bot
+              <span className="gh-avatar">
+                <PlusIcon aria-hidden className="size-4" />
+              </span>
+              New bot
             </button>
+          ) : results.agents.length === 0 ? (
+            <p className="gh-row-sub px-2">No bots match.</p>
           ) : (
-            nav.agents.map((agent) => (
+            results.agents.map((agent) => (
               <BotRow
                 key={agent.id}
-                href={`/a/${agent.id}`}
+                agent={agent}
                 active={pathname.startsWith(`/a/${agent.id}`)}
-                icon={<Glyph seed={agent.glyph} className="size-9" />}
-                title={agent.name}
-                subtitle={agent.role}
-                busy={agent.busy}
-                workingCount={agent.workingCount}
-                onNavigate={() => handleSelectAgent(agent.id)}
+                onSelect={() => handleSelectAgent(agent.id)}
               />
             ))
           )}
         </div>
-      </div>
 
-      <div className="flex shrink-0 items-center gap-1 px-2.5 py-2.5">
-        <WorkspaceMenu pet={pet} compact={false} onNavigate={onNavigate} />
-        {!inSheet && (
-          <IconButton label="Collapse sidebar" onClick={() => setExpanded(false)}>
-            <LayoutGridIcon className="size-4" />
-          </IconButton>
+        {searching && (
+          <div className="gh-rows">
+            <h2 className="gh-section-title">Threads</h2>
+            {results.threads.length === 0 ? (
+              <p className="gh-row-sub px-2">No threads match.</p>
+            ) : (
+              results.threads.slice(0, 12).map((thread) => (
+                <Link
+                  key={thread.id}
+                  href={
+                    thread.agentId
+                      ? `/a/${thread.agentId}/${thread.id}`
+                      : `/s/${thread.squadId}/${thread.id}`
+                  }
+                  onClick={onNavigate}
+                  className="gh-row truncate"
+                >
+                  <span className="truncate">{thread.title || "Untitled thread"}</span>
+                </Link>
+              ))
+            )}
+          </div>
         )}
-        <FloatingPetToggle pet={pet} />
+      </nav>
+
+      <div className="flex shrink-0 flex-col gap-3">
+        {/* Wave 13's Spotify NowPlaying card mounts here */}
+        <div data-slot="sidebar-now-playing" className="empty:hidden" />
+
+        <DesktopPetRow pet={pet} />
+
+        <div className="flex items-center justify-between gap-2 px-2">
+          <span className="gh-status" data-state={status.ready ? "on" : "off"}>
+            {status.ready ? "Connected" : "Not connected"}
+          </span>
+          <div className="flex items-center gap-1">
+            <UsageMenu onNavigate={onNavigate} />
+            <Link
+              href="/settings"
+              aria-label="Settings"
+              title="Settings"
+              onClick={onNavigate}
+              className="gh-icon-btn size-7"
+            >
+              <SettingsIcon aria-hidden className="size-4" />
+            </Link>
+          </div>
+        </div>
       </div>
     </aside>
   )

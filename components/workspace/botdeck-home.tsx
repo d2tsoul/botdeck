@@ -8,7 +8,6 @@ import {
   ArrowUpIcon,
   ChevronDownIcon,
   FolderTreeIcon,
-  LayoutGridIcon,
   ListTodoIcon,
   MessageSquareIcon,
   MonitorIcon,
@@ -290,14 +289,6 @@ export function BotDeckHome({
               <PlusIcon className="size-3.5" />
               New bot
             </button>
-            <span aria-hidden="true">·</span>
-            <Link
-              href="/templates"
-              className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
-            >
-              <LayoutGridIcon className="size-3.5" />
-              Templates
-            </Link>
             {!status.ready && (
               <>
                 <span aria-hidden="true">·</span>
@@ -328,13 +319,6 @@ export function BotDeckHome({
                 <PlusIcon data-icon="inline-start" />
                 New bot
               </Button>
-              <Link
-                href="/templates"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <LayoutGridIcon className="size-3.5" />
-                Browse templates
-              </Link>
             </div>
           </div>
         </div>
@@ -393,7 +377,7 @@ export function BotDeckHome({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <span className="px-2 text-[13px] font-semibold">BotDeck</span>
+            <span className="px-2 text-[13px] font-medium">Ghost</span>
           )}
           <AnimatedTabs
             ariaLabel="Workspace view"

@@ -12,6 +12,7 @@ type DialogState =
   | { kind: "agent"; agent?: NavAgent; template?: AgentTemplate }
   | { kind: "squad"; squad?: NavSquad }
   | { kind: "palette" }
+  | { kind: "plans" }
   | null
 
 type WorkspaceContextValue = {
@@ -21,6 +22,7 @@ type WorkspaceContextValue = {
   openAgentDialog: (options?: { agent?: NavAgent; template?: AgentTemplate }) => void
   openSquadDialog: (options?: { squad?: NavSquad }) => void
   openPalette: () => void
+  openPlansDialog: () => void
   closeDialog: () => void
   mobileNavOpen: boolean
   setMobileNavOpen: (open: boolean) => void
@@ -54,6 +56,7 @@ export function WorkspaceProvider({
       openAgentDialog: (options) => setDialog({ kind: "agent", ...options }),
       openSquadDialog: (options) => setDialog({ kind: "squad", ...options }),
       openPalette: () => setDialog({ kind: "palette" }),
+      openPlansDialog: () => setDialog({ kind: "plans" }),
       closeDialog: () => setDialog(null),
       mobileNavOpen,
       setMobileNavOpen,
