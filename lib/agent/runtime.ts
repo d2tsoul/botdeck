@@ -11,10 +11,13 @@ import {
   type ToolSet,
   type UIMessageChunk,
 } from "ai"
+import fs from "node:fs"
+import path from "node:path"
+
 import { asc, eq } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
-import { db } from "@/db"
+import { DATA_DIR, db } from "@/db"
 import {
   messages,
   squadMembers,
@@ -23,7 +26,11 @@ import {
   type Agent,
   type Squad,
 } from "@/db/schema"
-import { buildInstructions, type Capabilities } from "@/lib/agent/instructions"
+import {
+  buildInstructions,
+  memoryPrompt,
+  type Capabilities,
+} from "@/lib/agent/instructions"
 import {
   createDelegateTool,
   createMemoryTools,
@@ -51,7 +58,6 @@ import {
 } from "@/lib/harnesses/runner"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
 import { budgetBlock, getCustomPrices } from "@/lib/spend"
-import { isWebConfigured } from "@/lib/web"
 import { finishWorker, getWorkerByThreadId, updateWorker } from "@/lib/workers"
 import { closeTakeoverLink, isWorkstationConfigured } from "@/lib/workstation"
 
@@ -621,7 +627,8 @@ export async function startTurn({
 
   const capabilities: Capabilities = {
     workstation: isWorkstationConfigured(),
-    web: isWebConfigured(),
+    // Search works without Firecrawl too (Exa MCP), so web tools are always on
+    web: true,
     channel,
     routine: routine?.name,
   }
@@ -1067,9 +1074,41 @@ export async function startTurn({
  * ────────────────────────────────────────────────────────────────── */
 
 function harnessSystemPrompt(agent: Agent) {
-  return [`You are ${agent.name}, ${agent.role}.`, agent.instructions?.trim()]
+  return [
+    `You are ${agent.name}, ${agent.role}.`,
+    agent.instructions?.trim(),
+    memoryPrompt(agent.id),
+  ]
     .filter(Boolean)
     .join("\n\n")
+}
+
+const IMAGE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+}
+
+// Copies an image a harness tool wrote (agy's `generate_image`) into
+// data/generated/, so /api/media serves it and it outlives the CLI's temp files
+export function registerGeneratedImage(
+  source: string,
+  dir = path.join(DATA_DIR, "generated")
+): { url: string; mediaType: string; filename: string } | null {
+  const ext = path.extname(source).toLowerCase()
+  const mediaType = IMAGE_TYPES[ext]
+  if (!mediaType) return null
+  try {
+    if (!fs.statSync(source).isFile()) return null
+    fs.mkdirSync(dir, { recursive: true })
+    const filename = `${nanoid()}${ext}`
+    fs.copyFileSync(source, path.join(dir, filename))
+    return { url: `/api/media/generated/${filename}`, mediaType, filename }
+  } catch {
+    return null
+  }
 }
 
 function startHarnessRun({
@@ -1125,6 +1164,12 @@ function startHarnessRun({
     let text = ""
     let failure: string | null = null
     let exitCode = 1
+    const imageParts: {
+      type: "file"
+      mediaType: string
+      url: string
+      filename: string
+    }[] = []
     try {
       const result = await runHarnessTurn({
         harness: harness.harness,
@@ -1139,6 +1184,13 @@ function startHarnessRun({
           publish(run, { type: "text-delta", id: textId, delta })
         },
         onSessionId: keepSession,
+        onImage: (source) => {
+          const image = registerGeneratedImage(source)
+          if (!image) return
+          const part = { type: "file" as const, ...image }
+          imageParts.push(part)
+          publish(run, { type: "file", mediaType: image.mediaType, url: image.url })
+        },
       })
       exitCode = result.exitCode
       failure = result.error
@@ -1154,11 +1206,11 @@ function startHarnessRun({
       const metadata = { agentId: agent.id, model, cost: 0, durationMs }
       publish(run, { type: "finish", messageMetadata: metadata })
 
-      if (text) {
+      if (text || imageParts.length) {
         saveMessage(threadId, {
           id: messageId,
           role: "assistant",
-          parts: [{ type: "text", text }],
+          parts: [...(text ? [{ type: "text", text }] : []), ...imageParts],
           metadata,
         } as XirynMessage)
       }

@@ -1,11 +1,12 @@
 import { tool, type InferUITools, type UIDataTypes, type UIMessage } from "ai"
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, or } from "drizzle-orm"
 import { z } from "zod"
 
 import { db } from "@/db"
 import {
   agents,
   memories,
+  MEMORY_SCOPES,
   routines,
   routineScheduleSchema,
   squads,
@@ -533,14 +534,24 @@ export function createMemoryTools(env: ToolEnv) {
           .describe(
             "One self-contained statement that makes sense without this conversation"
           ),
+        scope: z
+          .enum(MEMORY_SCOPES)
+          .default("bot")
+          .describe(
+            '"bot" (default): private to you, across all your threads. "shared": seen by every bot in this app.'
+          ),
       }),
-      execute: async ({ note }) => {
+      execute: async ({ note, scope }) => {
         const [row] = db
           .insert(memories)
-          .values({ agentId: env.current().id, content: note.trim() })
+          .values({
+            agentId: scope === "shared" ? null : env.current().id,
+            scope,
+            content: note.trim(),
+          })
           .returning({ id: memories.id })
           .all()
-        return { id: row.id, saved: note.trim() }
+        return { id: row.id, scope, saved: note.trim() }
       },
     }),
 
@@ -553,7 +564,15 @@ export function createMemoryTools(env: ToolEnv) {
       execute: async ({ id }) => {
         const removed = db
           .delete(memories)
-          .where(and(eq(memories.id, id), eq(memories.agentId, env.current().id)))
+          .where(
+            and(
+              eq(memories.id, id),
+              or(
+                and(eq(memories.scope, "bot"), eq(memories.agentId, env.current().id)),
+                eq(memories.scope, "shared")
+              )
+            )
+          )
           .returning({ id: memories.id })
           .all()
         if (removed.length === 0) throw new Error(`No note with id ${id} in your memory.`)

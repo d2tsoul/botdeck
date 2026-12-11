@@ -82,6 +82,8 @@ export function getRecentThreads(limit = 40) {
 
 export type RecentThread = ReturnType<typeof getRecentThreads>[number]
 
+const AGENT_THREADS_SHOWN = 20
+
 // Everything the shell needs: who exists, where their latest thread is,
 // and which of them are working right now
 export function getNavigation() {
@@ -103,11 +105,28 @@ export function getNavigation() {
   const running = new Set(activeThreadIds())
   const latest = new Map<string, string>()
   const busy = new Set<string>()
+  // Each bot's recent threads, newest first
+  const agentThreads = new Map<
+    string,
+    { id: string; title: string | null; preview: string | null; activeAt: string }[]
+  >()
   for (const thread of threadRows) {
     const owner = thread.agentId ?? thread.squadId
     if (!owner) continue
     if (!latest.has(owner)) latest.set(owner, thread.id)
     if (running.has(thread.id)) busy.add(owner)
+    if (thread.agentId) {
+      const list = agentThreads.get(thread.agentId) ?? []
+      if (list.length < AGENT_THREADS_SHOWN) {
+        list.push({
+          id: thread.id,
+          title: thread.title,
+          preview: thread.preview,
+          activeAt: thread.activeAt.toISOString(),
+        })
+        agentThreads.set(thread.agentId, list)
+      }
+    }
   }
 
   // Workers still running, per agent, for the sidebar's activity dot
@@ -129,6 +148,10 @@ export function getNavigation() {
       glyph: agent.glyph,
       model: agent.model,
       instructions: agent.instructions,
+      voice: agent.voice,
+      avatarUrl: agent.avatarUrl,
+      keepOnDesktop: agent.keepOnDesktop,
+      threads: agentThreads.get(agent.id) ?? [],
       // One agent, one session: its canonical thread
       latestThreadId: ensureCanonicalAgentThread(agent.id).id,
       busy: busy.has(agent.id),
@@ -205,11 +228,12 @@ export function getLatestThreadId(owner: { agentId?: string; squadId?: string })
   return getThreadsFor(owner)[0]?.id ?? null
 }
 
+// A bot's private memory (level 1), newest first
 export function getMemories(agentId: string) {
   return db
     .select()
     .from(memories)
-    .where(eq(memories.agentId, agentId))
+    .where(and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)))
     .orderBy(desc(memories.createdAt))
     .all()
 }

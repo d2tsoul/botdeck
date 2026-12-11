@@ -15,6 +15,8 @@ export type HarnessStreamEvent =
   | { type: "text"; delta: string }
   | { type: "result"; text: string; sessionId: string | null }
   | { type: "error"; message: string }
+  // A file a tool wrote, e.g. agy's `generate_image` (Nano Banana)
+  | { type: "image"; path: string }
 
 const HARNESS_PREFIX = "harness:"
 
@@ -44,8 +46,17 @@ export type HarnessArgsInput = {
   model?: string | null
 }
 
-// Non-interactive args. Passed straight to spawn (no shell), and the prompt
-// goes after `--` so text starting with "-" is never read as a flag.
+// The model each harness runs on when the spec names none
+export const DEFAULT_HARNESS_MODELS: Record<HarnessId, string> = {
+  claude: "claude-opus-5-5",
+  agy: "gemini-4-neon-high",
+}
+export const DEFAULT_CLAUDE_EFFORT = "medium"
+
+// Non-interactive args, passed straight to spawn (no shell).
+// claude: the prompt goes after `--` so text starting with "-" is never a flag.
+// agy:    the prompt is the value of `-p`, so it comes last, right after it;
+//         agy has no system-prompt flag, so the system prompt leads the prompt.
 export function buildHarnessArgs({
   harness,
   prompt,
@@ -53,12 +64,26 @@ export function buildHarnessArgs({
   externalSessionId,
   model,
 }: HarnessArgsInput): string[] {
-  const args = ["-p", "--output-format", "stream-json"]
-  if (harness === "claude") args.push("--verbose")
+  const resolvedModel = model?.trim() || DEFAULT_HARNESS_MODELS[harness]
+  const system = systemPrompt?.trim()
+  if (harness === "agy") {
+    const args = [
+      "--output-format",
+      "stream-json",
+      "--mode",
+      "auto",
+      "--dangerously-skip-permissions",
+    ]
+    if (externalSessionId) args.push("--resume", externalSessionId)
+    args.push("--model", resolvedModel)
+    const fullPrompt = system ? `<system>\n${system}\n</system>\n\n${prompt}` : prompt
+    args.push("-p", fullPrompt)
+    return args
+  }
+  const args = ["-p", "--output-format", "stream-json", "--verbose"]
   if (externalSessionId) args.push("--resume", externalSessionId)
-  if (model) args.push("--model", model)
-  if (harness === "claude" && systemPrompt?.trim())
-    args.push("--append-system-prompt", systemPrompt.trim())
+  args.push("--model", resolvedModel, "--effort", DEFAULT_CLAUDE_EFFORT)
+  if (system) args.push("--append-system-prompt", system)
   args.push("--", prompt)
   return args
 }
@@ -68,7 +93,84 @@ type Json = Record<string, unknown>
 const str = (value: unknown) => (typeof value === "string" ? value : null)
 
 function sessionOf(event: Json): string | null {
-  return str(event.session_id) ?? str(event.sessionId)
+  return str(event.session_id) ?? str(event.sessionId) ?? str(event.conversation_id)
+}
+
+const IMAGE_PATH =
+  /(?:^|[\s"'(`=:])((?:\/|[A-Za-z]:\\)[^\s"'()`<>]+\.(?:png|jpe?g|webp|gif))/gi
+const IMAGE_TOOL = /generate_image|image_generation|nano.?banana/i
+
+// Absolute image paths in any string of an event, except the reply text
+function imagePathsOf(value: unknown, found = new Set<string>()): Set<string> {
+  if (typeof value === "string") {
+    for (const match of value.matchAll(IMAGE_PATH)) found.add(match[1])
+  } else if (Array.isArray(value)) {
+    for (const item of value) imagePathsOf(item, found)
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (key !== "text_delta" && key !== "response") imagePathsOf(item, found)
+    }
+  }
+  return found
+}
+
+// Images only from steps that ran the image tool, so a path the agent
+// merely mentions or reads is never shown as something it made
+function generatedImages(step: unknown): HarnessStreamEvent[] {
+  if (!step || !IMAGE_TOOL.test(JSON.stringify(step))) return []
+  return [...imagePathsOf(step)].map((path) => ({ type: "image" as const, path }))
+}
+
+// agy ≥ 1.5: {"event":"init"|"step_update"|"result"|"error", …}
+function parseAgyEvent(event: Json): HarnessStreamEvent[] {
+  switch (event.event) {
+    case "init": {
+      const sessionId = sessionOf(event)
+      return sessionId ? [{ type: "session", sessionId }] : []
+    }
+    case "step_update": {
+      const step = (event.step_update ?? {}) as Json
+      const out: HarnessStreamEvent[] = []
+      const delta = str(step.text_delta)
+      if (delta && (step.step_type === undefined || step.step_type === "agent_response"))
+        out.push({ type: "text", delta })
+      const stepError = errorMessageOf(step.error)
+      if (step.state === "ERROR" && stepError && !IMAGE_TOOL.test(JSON.stringify(step)))
+        return [...out, { type: "error", message: stepError }]
+      return [...out, ...generatedImages(step)]
+    }
+    case "result": {
+      const result = (event.result ?? {}) as Json
+      const status = str(result.status)?.toUpperCase()
+      const images = generatedImages(result)
+      if (status && status !== "SUCCESS") {
+        const message =
+          errorMessageOf(result.error) ??
+          str(result.response) ??
+          `agy ended with ${status.toLowerCase()}`
+        return [...images, { type: "error", message }]
+      }
+      return [
+        ...images,
+        {
+          type: "result",
+          text: str(result.response) ?? "",
+          sessionId: sessionOf(result),
+        },
+      ]
+    }
+    case "error": {
+      const nested = (event.error ?? {}) as Json
+      return [
+        {
+          type: "error",
+          message: errorMessageOf(event.error) ?? str(nested.error) ?? "agy failed",
+        },
+      ]
+    }
+    default:
+      return []
+  }
 }
 
 function textOfContent(content: unknown): string {
@@ -104,6 +206,7 @@ export function parseHarnessStreamLine(
     return []
   }
   if (!event || typeof event !== "object") return []
+  if (typeof event.event === "string") return parseAgyEvent(event)
   const sessionId = sessionOf(event)
 
   switch (event.type) {
@@ -218,6 +321,7 @@ export type HarnessTurnInput = HarnessArgsInput & {
   binaryPath?: string | null
   onText?: (delta: string) => void
   onSessionId?: (sessionId: string) => void
+  onImage?: (path: string) => void
 }
 
 export type HarnessTurnResult = {
@@ -225,16 +329,23 @@ export type HarnessTurnResult = {
   sessionId: string | null
   exitCode: number
   error: string | null
+  images: string[]
 }
 
 export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResult> {
-  const { harness, cwd, signal, onText, onSessionId } = input
+  const { harness, cwd, signal, onText, onSessionId, onImage } = input
   const binary = input.binaryPath ?? findHarnessBinary(harness)
   if (!binary) {
     return Promise.reject(new Error(`The \`${harness}\` CLI isn't installed.`))
   }
   if (signal?.aborted) {
-    return Promise.resolve({ text: "", sessionId: null, exitCode: 130, error: null })
+    return Promise.resolve({
+      text: "",
+      sessionId: null,
+      exitCode: 130,
+      error: null,
+      images: [],
+    })
   }
 
   return new Promise((resolve, reject) => {
@@ -250,6 +361,7 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
     let error: string | null = null
     let stderr = ""
     let buffer = ""
+    const images: string[] = []
 
     const setSession = (id: string | null) => {
       if (!id || id === sessionId) return
@@ -264,6 +376,10 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
           const delta = harness === "claude" && text ? `\n\n${event.delta}` : event.delta
           text += delta
           onText?.(delta)
+        } else if (event.type === "image") {
+          if (images.includes(event.path)) continue
+          images.push(event.path)
+          onImage?.(event.path)
         } else if (event.type === "result") {
           resultText = event.text
           setSession(event.sessionId)
@@ -303,7 +419,7 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
       const exitCode = code ?? (signal?.aborted ? 130 : 1)
       if (exitCode !== 0 && !error && !signal?.aborted)
         error = stderr.trim() || `${harness} exited with code ${exitCode}`
-      resolve({ text, sessionId, exitCode, error })
+      resolve({ text, sessionId, exitCode, error, images })
     })
   })
 }

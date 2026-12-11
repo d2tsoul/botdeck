@@ -38,6 +38,12 @@ export const agents = sqliteTable("agents", {
     .$defaultFn(() => nanoid(10)),
   // Docker container backing the agent's workstation. Created on first use.
   workstationId: text(),
+  // Voice the bot speaks with, e.g. "Female · English"
+  voice: text().notNull().default("Female · English"),
+  // Uploaded avatar, served from /api/media/uploads/…
+  avatarUrl: text(),
+  // Keep the bot's pet on the desktop when the app window is closed
+  keepOnDesktop: integer({ mode: "boolean" }).notNull().default(false),
   createdAt: timestamp(),
   updatedAt: timestamp(),
 })
@@ -108,19 +114,25 @@ export const messages = sqliteTable(
 
 /* ───────────────────────────── memory ───────────────────────────── */
 
-// Long-term notes an agent keeps about the person and their work. Shared
-// across every thread the agent takes part in.
+// Long-term notes, kept only in Xiryn's own database. Two levels:
+// "bot" notes are private to one agent and shared across all its threads;
+// "shared" notes (agentId null) are seen by every agent in this app.
+export const MEMORY_SCOPES = ["bot", "shared"] as const
+export type MemoryScope = (typeof MEMORY_SCOPES)[number]
+
 export const memories = sqliteTable(
   "memories",
   {
     id: id(),
-    agentId: text()
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
+    agentId: text().references(() => agents.id, { onDelete: "cascade" }),
+    scope: text({ enum: MEMORY_SCOPES }).notNull().default("bot"),
     content: text().notNull(),
     createdAt: timestamp(),
   },
-  (t) => [index("memories_agent_idx").on(t.agentId, t.createdAt)]
+  (t) => [
+    index("memories_agent_idx").on(t.agentId, t.createdAt),
+    index("memories_scope_idx").on(t.scope, t.createdAt),
+  ]
 )
 
 /* ───────────────────────────── ledger ───────────────────────────── */
@@ -406,6 +418,15 @@ export const agentInputSchema = createInsertSchema(agents, {
       .max(120, "Keep it under 120 characters."),
   instructions: (s) => s.trim().max(6000, "Keep it under 6000 characters."),
   model: () => z.union([modelSpecSchema, z.literal("")]),
+  voice: () =>
+    z.string().trim().min(1).max(60, "Keep it under 60 characters.").optional(),
+  // Only images Xiryn itself serves
+  avatarUrl: () =>
+    z
+      .string()
+      .trim()
+      .regex(/^\/api\/media\/(uploads|generated)\/[\w-]+\.\w+$/, "Upload an image first.")
+      .nullish(),
 }).omit({ id: true, workstationId: true, createdAt: true, updatedAt: true })
 
 export const squadInputSchema = createInsertSchema(squads, {

@@ -6,7 +6,7 @@ import { z } from "zod"
 
 import { db } from "@/db"
 import { agents, squads, threads } from "@/db/schema"
-import { loadMessages, stopRun } from "@/lib/agent/runtime"
+import { loadMessages, stopRun, stopRunAndWait } from "@/lib/agent/runtime"
 
 export async function createThread(owner: { agentId?: string; squadId?: string }) {
   if (owner.agentId) {
@@ -34,6 +34,21 @@ export async function createThread(owner: { agentId?: string; squadId?: string }
     .all()
   revalidatePath("/", "layout")
   return thread.id
+}
+
+// A new conversation with one bot. Its memory comes along: bot memory is
+// shared across all of a bot's threads.
+export async function createAgentThread(agentId: string) {
+  return createThread({ agentId: z.string().min(1).parse(agentId) })
+}
+
+// Settings → Data → Clear all threads. Agents and their memory stay.
+export async function clearAllThreads() {
+  const all = db.select({ id: threads.id }).from(threads).all()
+  await Promise.all(all.map((thread) => stopRunAndWait(thread.id)))
+  const removed = db.delete(threads).run().changes
+  revalidatePath("/", "layout")
+  return { removed }
 }
 
 // What's saved in a thread, for a page catching up with a turn that started

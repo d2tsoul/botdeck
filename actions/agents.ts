@@ -1,6 +1,7 @@
 "use server"
 
 import { eq, inArray, notExists, or } from "drizzle-orm"
+import { nanoid } from "nanoid"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 
@@ -8,12 +9,14 @@ import { db } from "@/db"
 import {
   agentInputSchema,
   agents,
+  messages,
   modelSpecSchema,
   squadMembers,
   squads,
   threads,
   type AgentInput,
 } from "@/db/schema"
+import { greetingText } from "@/lib/agent/instructions"
 import { stopRunAndWait } from "@/lib/agent/runtime"
 import { parseHarnessSpec } from "@/lib/harnesses/runner"
 import { engineSnapshot } from "@/lib/docker"
@@ -46,7 +49,7 @@ function normalize(values: AgentInput) {
 const DEFAULT_HARNESS_MODEL = "harness:claude"
 
 // A new agent runs on Claude Code unless told otherwise, and comes with
-// its one canonical session to talk to it in
+// its first thread, where it opens by asking what to work on
 export async function createAgent(values: AgentInput) {
   const data = normalize(values)
   const agent = db
@@ -55,19 +58,47 @@ export async function createAgent(values: AgentInput) {
     .returning()
     .get()
   const thread = ensureCanonicalAgentThread(agent.id)
+  const greeting = greetingText(agent.name)
+  db.insert(messages)
+    .values({
+      id: nanoid(),
+      threadId: thread.id,
+      role: "assistant",
+      parts: [{ type: "text", text: greeting }],
+      metadata: { agentId: agent.id },
+    })
+    .run()
+  db.update(threads).set({ preview: greeting }).where(eq(threads.id, thread.id)).run()
   revalidatePath("/", "layout")
   return { agent, threadId: thread.id }
 }
 
+const harnessOf = (model: string | null) => parseHarnessSpec(model)?.harness ?? null
+
 export async function updateAgent(agentId: string, values: AgentInput) {
   const data = normalize(values)
-  const [agent] = db
-    .update(agents)
-    .set({ ...data, updatedAt: new Date() })
+  const before = db
+    .select({ model: agents.model })
+    .from(agents)
     .where(eq(agents.id, agentId))
-    .returning()
-    .all()
-  if (!agent) throw new Error("Agent not found")
+    .get()
+  if (!before) throw new Error("Agent not found")
+  const agent = db.transaction((tx) => {
+    const row = tx
+      .update(agents)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(agents.id, agentId))
+      .returning()
+      .get()
+    // claude and agy can't resume each other's sessions
+    if (harnessOf(before.model) !== harnessOf(row.model)) {
+      tx.update(threads)
+        .set({ externalSessionId: null })
+        .where(eq(threads.agentId, agentId))
+        .run()
+    }
+    return row
+  })
   revalidatePath("/", "layout")
   return agent
 }
