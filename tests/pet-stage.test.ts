@@ -16,9 +16,12 @@ import {
   ELECTRON_QUICK_MENU_INSET_PX,
   getElectronQuickMenuRect,
   getPetQuickMenuLayout,
+  isOpaquePixel,
+  PET_HIT_ALPHA_THRESHOLD,
   PetStage,
   resolveNextPetId,
   resolvePetStageParams as resolvePetStageParamsFromComponent,
+  shouldIgnoreMouse,
 } from "@/components/pet/pet-stage"
 import {
   DEFAULT_PET_ID as LIB_DEFAULT_PET_ID,
@@ -196,12 +199,15 @@ describe("multi-monitor desktop roaming", () => {
     const y = 700
     for (let x = area.minX; x <= area.maxX - size.width; x += 97) {
       const next = clampPetToDisplays(x, y, size, displays)
+      // She may straddle the shared seam, but her center is always on a display
+      const centerX = next.x + size.width / 2
+      const centerY = next.y + size.height / 2
       const host = displays.find(
         (d) =>
-          next.x >= d.x &&
-          next.y >= d.y &&
-          next.x + size.width <= d.x + d.width &&
-          next.y + size.height <= d.y + d.height
+          centerX >= d.x &&
+          centerY >= d.y &&
+          centerX <= d.x + d.width &&
+          centerY <= d.y + d.height
       )
       expect(host).toBeDefined()
       expect(Math.abs(next.x - x)).toBeLessThanOrEqual(size.width / 2)
@@ -311,5 +317,45 @@ describe("parseDesktopPetState", () => {
     expect(parseDesktopPetState("visible")).toBeNull()
     expect(parseDesktopPetState({ visible: "yes", petId: "verdia" })).toBeNull()
     expect(parseDesktopPetState({ visible: true })).toBeNull()
+  })
+})
+
+describe("isOpaquePixel", () => {
+  it("treats alpha above 20 as her silhouette", () => {
+    expect(PET_HIT_ALPHA_THRESHOLD).toBe(20)
+    expect(isOpaquePixel(255)).toBe(true)
+    expect(isOpaquePixel(21)).toBe(true)
+    expect(isOpaquePixel(20)).toBe(false)
+    expect(isOpaquePixel(0)).toBe(false)
+  })
+
+  it("honours a custom threshold", () => {
+    expect(isOpaquePixel(100, 128)).toBe(false)
+    expect(isOpaquePixel(129, 128)).toBe(true)
+    expect(isOpaquePixel(1, 0)).toBe(true)
+  })
+
+  it("never treats invalid samples as opaque", () => {
+    expect(isOpaquePixel(NaN)).toBe(false)
+    expect(isOpaquePixel(Infinity)).toBe(false)
+    expect(isOpaquePixel(-1)).toBe(false)
+  })
+})
+
+describe("shouldIgnoreMouse click-through", () => {
+  const idle = { menuOpen: false, dragging: false, overCharacter: false }
+
+  it("lets clicks through transparent space when idle", () => {
+    expect(shouldIgnoreMouse(idle)).toBe(true)
+  })
+
+  it("captures the mouse over her silhouette", () => {
+    expect(shouldIgnoreMouse({ ...idle, overCharacter: true })).toBe(false)
+  })
+
+  it("always captures while dragging or with the quick menu open", () => {
+    expect(shouldIgnoreMouse({ ...idle, dragging: true })).toBe(false)
+    expect(shouldIgnoreMouse({ ...idle, menuOpen: true })).toBe(false)
+    expect(shouldIgnoreMouse({ menuOpen: true, dragging: true, overCharacter: false })).toBe(false)
   })
 })
