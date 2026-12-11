@@ -573,7 +573,8 @@ export const Sidebar = React.memo(function Sidebar({
       </nav>
 
       <div className="flex shrink-0 flex-col gap-3">
-        {/* Spotify NowPlaying card */}
+        {/* Spotify NowPlaying card: renders null until Spotify is connected, and
+            empty:hidden drops the wrapper (and its flex gap) so it takes 0px */}
         <div data-slot="sidebar-now-playing" className="w-full empty:hidden">
           <NowPlaying className="w-full" />
         </div>

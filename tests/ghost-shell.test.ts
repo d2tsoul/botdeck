@@ -523,22 +523,32 @@ describe("Monochrome Glyph (no blue anywhere)", () => {
 })
 
 describe("GHO-189 screen alignment", () => {
-  it("shows the full NowPlaying card with Play leading to Settings when not connected", () => {
+  it("renders NowPlaying as null when not connected and the full player when connected", async () => {
+    const { NowPlaying } = await import("@/components/ghost/now-playing")
+    // Before /api/spotify/state resolves there is no state: nothing renders
+    expect(renderToStaticMarkup(createElement(NowPlaying))).toBe("")
+
     const player = read("components/ghost/now-playing.tsx")
-    const offline = player.slice(
-      player.indexOf("if (!connected)"),
-      player.indexOf("const track =")
-    )
+    expect(player).toContain("if (!connected) return null")
+    expect(player).not.toContain("Connect in Settings")
+    expect(player).not.toContain('from "next/link"')
+
+    const online = player.slice(player.indexOf("if (!connected) return null"))
     for (const piece of [
-      "Connect in Settings",
+      'aria-label="Now playing"',
+      "track?.coverUrl",
       "RAIL_CLASS",
       'aria-label="Previous"',
-      'aria-label="Play"',
+      'isPlaying ? "Pause" : "Play"',
       'aria-label="Next"',
-      'href="/settings?section=music"',
     ]) {
-      expect(offline, piece).toContain(piece)
+      expect(online, piece).toContain(piece)
     }
+
+    const sidebar = read("components/workspace/sidebar.tsx")
+    expect(sidebar).toMatch(
+      /data-slot="sidebar-now-playing" className="w-full empty:hidden">\s*<NowPlaying className="w-full" \/>/
+    )
   })
 
   it("uses an 8px-corner Switch and no duplicate avatar in the desktop pet row", () => {
