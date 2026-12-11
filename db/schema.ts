@@ -86,6 +86,8 @@ export const threads = sqliteTable(
     preview: text(),
     // Native `claude` / `agy` session UUID, for `--resume`
     externalSessionId: text("external_session_id"),
+    // Swiped away from the Threads list; null while active
+    archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
     activeAt: timestamp(),
     createdAt: timestamp(),
   },

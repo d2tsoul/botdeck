@@ -2,9 +2,23 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { AlertCircleIcon, CheckIcon, PlayIcon, PlusIcon, XIcon } from "lucide-react"
+import {
+  AlertCircleIcon,
+  ArchiveIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  PlayIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react"
 
-import { createAgentThread } from "@/actions/threads"
+import {
+  archiveThread,
+  createAgentThread,
+  deleteThread,
+  unarchiveThread,
+} from "@/actions/threads"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -133,6 +147,7 @@ export type ThreadRowView = {
   title: string | null
   preview: string | null
   activeAt: string
+  archivedAt?: string | null
 }
 
 export function threadHref(agentId: string, threadId: string): string {
@@ -153,6 +168,56 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
   const days = Math.ceil((today - then) / 86_400_000)
   if (days < 7) return `${days}d`
   return new Date(then).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
+/* ───────────────────────── thread swipe helpers ─────────────────── */
+
+export type SwipeAction = "delete" | "archive"
+
+// Past this a released swipe commits its action
+export const SWIPE_COMMIT_PX = 96
+// Width of a revealed Delete / Archive tray
+export const SWIPE_TRAY_PX = 88
+// A horizontal drag shorter than this stays a normal click
+export const SWIPE_DRAG_SLOP_PX = 6
+
+// Swiping right (+x) exposes the left-side Delete tray; swiping left (−x)
+// exposes the right-side Archive tray
+export function resolveSwipeAction(
+  offsetX: number,
+  threshold: number = SWIPE_COMMIT_PX
+): SwipeAction | null {
+  if (offsetX >= threshold) return "delete"
+  if (offsetX <= -threshold) return "archive"
+  return null
+}
+
+// Where a released, uncommitted swipe rests: a tray stays open past halfway
+export function settleSwipeOffset(offsetX: number, tray: number = SWIPE_TRAY_PX): number {
+  if (offsetX >= tray / 2) return tray
+  if (offsetX <= -tray / 2) return -tray
+  return 0
+}
+
+// Active (shown under Threads) vs archived, both keeping newest-first order
+export function partitionThreads<T extends { archivedAt?: string | null }>(
+  threads: readonly T[]
+): { active: T[]; archived: T[] } {
+  const active: T[] = []
+  const archived: T[] = []
+  for (const thread of threads) (thread.archivedAt ? archived : active).push(thread)
+  return { active, archived }
+}
+
+// The thread to land on after removing `removedId`: the next one down, else the
+// one above, else none
+export function nextThreadId(
+  threads: readonly { id: string }[],
+  removedId: string
+): string | null {
+  const index = threads.findIndex((thread) => thread.id === removedId)
+  if (index === -1) return threads[0]?.id ?? null
+  return threads[index + 1]?.id ?? threads[index - 1]?.id ?? null
 }
 
 export function visibleRows<T>(rows: readonly T[], expanded: boolean, limit: number) {
@@ -285,6 +350,203 @@ function ThreadRow({
   )
 }
 
+const TRAY_BTN =
+  "flex h-full flex-col items-center justify-center gap-1 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ink)]"
+// Trackpad swipes have no "release": settle once the wheel goes quiet
+const WHEEL_SETTLE_MS = 140
+const SWIPE_MAX_PX = SWIPE_COMMIT_PX + 32
+
+// A thread row that slides sideways over two trays: drag or two-finger swipe
+// right to reveal Delete (left side), left to reveal Archive (right side)
+function SwipeableThreadRow({
+  children,
+  onAction,
+}: {
+  children: React.ReactNode
+  onAction: (action: SwipeAction) => void
+}) {
+  const [offset, setOffset] = React.useState(0)
+  const [dragging, setDragging] = React.useState(false)
+  const offsetRef = React.useRef(0)
+  const drag = React.useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    base: number
+    active: boolean
+  } | null>(null)
+  const suppressClick = React.useRef(false)
+  const wheelTimer = React.useRef<number | null>(null)
+
+  const move = React.useCallback((next: number) => {
+    const clamped = Math.max(-SWIPE_MAX_PX, Math.min(SWIPE_MAX_PX, next))
+    offsetRef.current = clamped
+    setOffset(clamped)
+  }, [])
+
+  const release = React.useCallback(() => {
+    setDragging(false)
+    const action = resolveSwipeAction(offsetRef.current)
+    if (action) {
+      move(0)
+      onAction(action)
+    } else {
+      move(settleSwipeOffset(offsetRef.current))
+    }
+  }, [move, onAction])
+
+  React.useEffect(
+    () => () => {
+      if (wheelTimer.current) window.clearTimeout(wheelTimer.current)
+    },
+    []
+  )
+
+  const trigger = (action: SwipeAction) => {
+    move(0)
+    onAction(action)
+  }
+
+  return (
+    <div
+      className="relative overflow-hidden rounded-[10px]"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && offsetRef.current !== 0) move(0)
+      }}
+    >
+      {/* Left side tray, revealed by swiping right */}
+      {offset > 0 && (
+        <div className="absolute inset-y-0 left-0 flex" style={{ width: SWIPE_TRAY_PX }}>
+          <button
+            type="button"
+            onClick={() => trigger("delete")}
+            className={cn(
+              TRAY_BTN,
+              "w-full bg-[#FF7A4D] text-[#141416] hover:bg-[#ff8c63]"
+            )}
+          >
+            <Trash2Icon className="size-4" />
+            Delete
+          </button>
+        </div>
+      )}
+      {/* Right side tray, revealed by swiping left */}
+      {offset < 0 && (
+        <div className="absolute inset-y-0 right-0 flex" style={{ width: SWIPE_TRAY_PX }}>
+          <button
+            type="button"
+            onClick={() => trigger("archive")}
+            className={cn(
+              TRAY_BTN,
+              "w-full bg-[#272729] text-[var(--ink)] hover:bg-[#303034]"
+            )}
+          >
+            <ArchiveIcon className="size-4" />
+            Archive
+          </button>
+        </div>
+      )}
+      <div
+        className={cn(
+          "relative touch-pan-y bg-[var(--ground)]",
+          !dragging &&
+            "transition-transform duration-200 ease-out motion-reduce:transition-none"
+        )}
+        style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          drag.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            base: offsetRef.current,
+            active: false,
+          }
+        }}
+        onPointerMove={(event) => {
+          const state = drag.current
+          if (!state || state.pointerId !== event.pointerId) return
+          const dx = event.clientX - state.startX
+          const dy = event.clientY - state.startY
+          if (!state.active) {
+            // Below the slop, or mostly vertical: still a click / a scroll
+            if (Math.abs(dx) <= SWIPE_DRAG_SLOP_PX || Math.abs(dx) <= Math.abs(dy)) return
+            state.active = true
+            setDragging(true)
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }
+          move(state.base + dx)
+        }}
+        onPointerUp={(event) => {
+          const state = drag.current
+          drag.current = null
+          if (!state?.active || state.pointerId !== event.pointerId) return
+          suppressClick.current = true
+          release()
+        }}
+        onPointerCancel={() => {
+          if (drag.current?.active) release()
+          drag.current = null
+        }}
+        onClickCapture={(event) => {
+          // The click that ends a drag must not open the thread
+          if (suppressClick.current) {
+            suppressClick.current = false
+            event.preventDefault()
+            event.stopPropagation()
+          } else if (offsetRef.current !== 0) {
+            // A tap on an open row closes its tray first
+            event.preventDefault()
+            event.stopPropagation()
+            move(0)
+          }
+        }}
+        onWheel={(event) => {
+          // macOS two-finger horizontal swipe; vertical wheel keeps scrolling
+          if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+          setDragging(true)
+          move(offsetRef.current - event.deltaX)
+          if (wheelTimer.current) window.clearTimeout(wheelTimer.current)
+          wheelTimer.current = window.setTimeout(() => {
+            wheelTimer.current = null
+            release()
+          }, WHEEL_SETTLE_MS)
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function ArchivedThreadRow({
+  thread,
+  onRestore,
+  onDelete,
+}: {
+  thread: ThreadRowView
+  onRestore: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div className="flex items-center gap-2 rounded-[10px] px-2.5 py-1.5">
+      <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ink-muted)]">
+        {thread.title?.trim() || "New chat"}
+      </span>
+      <button type="button" onClick={onRestore} className="gh-btn h-7 px-2.5 text-[12px]">
+        Restore
+      </button>
+      <button
+        type="button"
+        onClick={onDelete}
+        className="gh-btn h-7 px-2.5 text-[12px] text-[var(--down)]"
+      >
+        Delete
+      </button>
+    </div>
+  )
+}
+
 /* ─────────────────────────── ActivityPanel ──────────────────────── */
 
 export function workersCacheKey(agentId: string): string {
@@ -374,11 +636,64 @@ export const ActivityPanel = React.memo(function ActivityPanel({
   }, [agentId, refreshWorkers])
 
   const { working, finished } = React.useMemo(() => partitionWorkers(workers), [workers])
-  const threads = visibleRows(
-    agent?.threads ?? [],
-    threadsExpanded,
-    THREADS_PREVIEW_COUNT
+  // Rows already swiped away, hidden until the server list catches up
+  const [removedIds, setRemovedIds] = React.useState<ReadonlySet<string>>(() => new Set())
+  const [archivedOpen, setArchivedOpen] = React.useState(false)
+  const { active: activeThreads, archived: archivedThreads } = React.useMemo(
+    () =>
+      partitionThreads(
+        (agent?.threads ?? []).filter((thread) => !removedIds.has(thread.id))
+      ),
+    [agent?.threads, removedIds]
   )
+  const threads = visibleRows(activeThreads, threadsExpanded, THREADS_PREVIEW_COUNT)
+
+  const hideThread = (threadId: string, hidden: boolean) =>
+    setRemovedIds((current) => {
+      const next = new Set(current)
+      if (hidden) next.add(threadId)
+      else next.delete(threadId)
+      return next
+    })
+
+  const removeThread = async (threadId: string) => {
+    if (!agentId) return
+    hideThread(threadId, true)
+    try {
+      // Leave the active thread first so its page never renders deleted
+      if (threadId === activeThreadId) {
+        const next = nextThreadId(activeThreads, threadId)
+        router.push(
+          next ? threadHref(agentId, next) : `/a/${encodeURIComponent(agentId)}`
+        )
+      }
+      await deleteThread(threadId)
+    } catch (error) {
+      hideThread(threadId, false)
+      toast.add({
+        type: "error",
+        title: "Couldn't delete the thread",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const setThreadArchived = async (threadId: string, archived: boolean) => {
+    try {
+      if (archived) {
+        await archiveThread(threadId)
+        toast.add({ title: "Thread archived" })
+      } else {
+        await unarchiveThread(threadId)
+      }
+    } catch (error) {
+      toast.add({
+        type: "error",
+        title: archived ? "Couldn't archive the thread" : "Couldn't restore the thread",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 
   const handleSpawn = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -534,14 +849,22 @@ export const ActivityPanel = React.memo(function ActivityPanel({
           </button>
         </div>
         {threads.rows.map((thread) => (
-          <ThreadRow
+          <SwipeableThreadRow
             key={thread.id}
-            agentId={agent.id}
-            thread={thread}
-            active={!activeWorkerId && thread.id === activeThreadId}
-            onOpen={(href) => React.startTransition(() => router.push(href))}
-            onPrefetch={(href) => router.prefetch(href)}
-          />
+            onAction={(action) =>
+              void (action === "delete"
+                ? removeThread(thread.id)
+                : setThreadArchived(thread.id, true))
+            }
+          >
+            <ThreadRow
+              agentId={agent.id}
+              thread={thread}
+              active={!activeWorkerId && thread.id === activeThreadId}
+              onOpen={(href) => React.startTransition(() => router.push(href))}
+              onPrefetch={(href) => router.prefetch(href)}
+            />
+          </SwipeableThreadRow>
         ))}
         {threads.hasMore && (
           <button
@@ -551,6 +874,33 @@ export const ActivityPanel = React.memo(function ActivityPanel({
           >
             {threadsExpanded ? "Show less" : "Show more"}
           </button>
+        )}
+        {archivedThreads.length > 0 && (
+          <div className="mt-1">
+            <button
+              type="button"
+              aria-expanded={archivedOpen}
+              onClick={() => setArchivedOpen((value) => !value)}
+              className="flex h-8 items-center gap-1 px-2.5 text-[12px] text-[var(--ink-faint)] transition-colors hover:text-[var(--ink-muted)]"
+            >
+              <ChevronRightIcon
+                className={cn(
+                  "size-3.5 transition-transform",
+                  archivedOpen && "rotate-90"
+                )}
+              />
+              Archived ({archivedThreads.length})
+            </button>
+            {archivedOpen &&
+              archivedThreads.map((thread) => (
+                <ArchivedThreadRow
+                  key={thread.id}
+                  thread={thread}
+                  onRestore={() => void setThreadArchived(thread.id, false)}
+                  onDelete={() => void removeThread(thread.id)}
+                />
+              ))}
+          </div>
         )}
       </section>
 

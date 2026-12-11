@@ -1,11 +1,13 @@
 "use client"
 
 import * as React from "react"
+import { createPortal } from "react-dom"
 import {
   AlertTriangleIcon,
   CheckIcon,
   CopyIcon,
   BinaryIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   FolderIcon,
   ImageIcon,
@@ -17,7 +19,6 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useCachedFetch } from "@/lib/client-cache"
@@ -584,6 +585,26 @@ function relativeTime(iso?: string | null): string | null {
   return minutes < 2880 ? "Yesterday" : `${Math.floor(minutes / 1440)}d`
 }
 
+// What the preview modal shows: a workspace file (fetched) or a thread file (by URL)
+export type FilePreviewTarget =
+  { kind: "workspace"; path: string } | { kind: "thread"; file: ThreadFileView }
+
+export function isPreviewCloseKey(key: string): boolean {
+  return key === "Escape"
+}
+
+// "actions/machines.ts" → ["actions", "machines.ts"]
+export function previewBreadcrumb(target: FilePreviewTarget): string[] {
+  return target.kind === "workspace"
+    ? target.path.split("/").filter(Boolean)
+    : [target.file.name]
+}
+
+const PILL =
+  "rounded-full bg-[#222226] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)] uppercase"
+
+const subscribeNoop = () => () => {}
+
 const SECTION_HEAD =
   "flex h-9 shrink-0 items-center justify-between px-2.5 text-[12px] text-[var(--ink-muted)]"
 
@@ -651,8 +672,16 @@ export const FileViewer = React.memo(function FileViewer({
   const [query, setQuery] = React.useState<string>("")
   const [expandedDirs, setExpandedDirs] = React.useState<Set<string>>(() => new Set())
 
-  const [selectedPath, setSelectedPath] = React.useState<string | null>(
-    initialPath ?? null
+  const [preview, setPreview] = React.useState<FilePreviewTarget | null>(() =>
+    initialPath ? { kind: "workspace", path: initialPath } : null
+  )
+  const selectedPath = preview?.kind === "workspace" ? preview.path : null
+  const closeRef = React.useRef<HTMLButtonElement>(null)
+  // The modal portals into document.body, which only exists after hydration
+  const mounted = React.useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false
   )
   const [copied, setCopied] = React.useState<boolean>(false)
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -668,15 +697,15 @@ export const FileViewer = React.memo(function FileViewer({
       ? errorMessage(tree.error, "Failed to load workspace files")
       : null
 
-  const preview = useCachedFetch(
+  const content = useCachedFetch(
     selectedPath ? filesContentKey(selectedPath) : null,
     () => fetchFileContent(selectedPath!)
   )
-  const file = preview.data ?? null
-  const fileLoading = Boolean(selectedPath) && file === null && !preview.error
+  const file = content.data ?? null
+  const fileLoading = Boolean(selectedPath) && file === null && !content.error
   const fileError =
-    file === null && preview.error
-      ? errorMessage(preview.error, "Failed to read file")
+    file === null && content.error
+      ? errorMessage(content.error, "Failed to read file")
       : null
 
   React.useEffect(() => {
@@ -688,7 +717,7 @@ export const FileViewer = React.memo(function FileViewer({
   }, [])
 
   const { refresh: refreshTree } = tree
-  const { refresh: refreshFile } = preview
+  const { refresh: refreshFile } = content
   const triggerTreeReload = React.useCallback(() => {
     void refreshTree()
   }, [refreshTree])
@@ -697,10 +726,27 @@ export const FileViewer = React.memo(function FileViewer({
     (filePath: string) => {
       setCopied(false)
       if (filePath === selectedPath) void refreshFile()
-      else setSelectedPath(filePath)
+      else setPreview({ kind: "workspace", path: filePath })
     },
     [selectedPath, refreshFile]
   )
+
+  const closePreview = React.useCallback(() => {
+    setPreview(null)
+    setCopied(false)
+  }, [])
+
+  // Escape closes; focus starts on the top-right Close button
+  const previewOpen = preview !== null && mounted
+  React.useEffect(() => {
+    if (!previewOpen) return
+    closeRef.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (isPreviewCloseKey(event.key)) closePreview()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [previewOpen, closePreview])
 
   const handleRefresh = React.useCallback(() => {
     void refreshTree()
@@ -747,9 +793,10 @@ export const FileViewer = React.memo(function FileViewer({
   )
 
   const breadcrumbSegments = React.useMemo(
-    () => (selectedPath ? selectedPath.split("/").filter(Boolean) : []),
-    [selectedPath]
+    () => (preview ? previewBreadcrumb(preview) : []),
+    [preview]
   )
+  const previewName = breadcrumbSegments.at(-1) ?? ""
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col gap-2.5 p-3", className)}>
@@ -770,17 +817,15 @@ export const FileViewer = React.memo(function FileViewer({
               kind={item.kind}
               size={item.size}
               time={relativeTime(item.at)}
-              onClick={() => window.open(item.url, "_blank", "noopener")}
+              active={preview?.kind === "thread" && preview.file.id === item.id}
+              onClick={() => setPreview({ kind: "thread", file: item })}
             />
           ))
         )}
       </section>
 
       {/* Workspace */}
-      <section
-        aria-label="Workspace"
-        className={cn("flex min-h-0 flex-col", selectedPath ? "max-h-[45%]" : "flex-1")}
-      >
+      <section aria-label="Workspace" className="flex min-h-0 flex-1 flex-col">
         <div className={SECTION_HEAD}>
           <span className="truncate" title={rootName || undefined}>
             Workspace
@@ -940,183 +985,224 @@ export const FileViewer = React.memo(function FileViewer({
         </div>
       </section>
 
-      {/* Soft rounded-2xl file preview card */}
-      {selectedPath ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60 bg-elevated/70">
-          {/* Crisp header: breadcrumb + metadata + copy button */}
-          <div className="flex shrink-0 flex-col gap-2 border-b border-border/50 bg-surface/55 px-3.5 py-2.5">
-            <nav
-              aria-label="File path breadcrumb"
-              className="flex min-w-0 flex-wrap items-center gap-1 font-mono text-[11px]"
-            >
-              {breadcrumbSegments.map((segment, index) => {
-                const isLast = index === breadcrumbSegments.length - 1
-                return (
-                  <React.Fragment key={`${segment}-${index}`}>
-                    {index > 0 && <span className="text-faint">/</span>}
-                    <span
-                      className={cn(
-                        "truncate",
-                        isLast ? "font-medium text-foreground" : "text-muted-foreground"
-                      )}
-                    >
-                      {segment}
-                    </span>
-                  </React.Fragment>
-                )
-              })}
-            </nav>
-
-            {file && !fileLoading && !fileError && (
-              <div
-                key={file.path}
-                className="flex animate-panel-enter items-center justify-between gap-2"
-              >
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-rigel-soft px-2 py-0.5 font-mono text-[10px] font-medium text-rigel uppercase">
-                    {file.language}
-                  </span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                    {formatFileSize(file.size)}
-                  </span>
-                  {!file.binary && (
-                    <>
-                      <span className="text-faint">·</span>
-                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                        {file.lineCount} {file.lineCount === 1 ? "line" : "lines"}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                {!file.binary && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={handleCopyContent}
-                    aria-label="Copy file content"
-                    className="h-6 shrink-0 rounded-full border border-border/50 bg-elevated/80 px-2.5 font-mono text-[10.5px] text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/15 hover:bg-muted hover:text-foreground active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-                  >
-                    {copied ? (
-                      <>
-                        <CheckIcon className="size-3 text-ok" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <CopyIcon className="size-3" />
-                        Copy
-                      </>
-                    )}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Truncation notice */}
-          {file && !fileLoading && !fileError && file.truncated && (
+      {preview &&
+        mounted &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-[2px]"
+            onMouseDown={(event) => {
+              // Only a press on the scrim itself closes, not one inside the dialog
+              if (event.target === event.currentTarget) closePreview()
+            }}
+          >
             <div
-              role="status"
-              className="flex shrink-0 items-center gap-1.5 border-b border-border/50 bg-betelgeuse-soft px-3.5 py-2 text-[11.5px] text-betelgeuse"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Preview ${previewName}`}
+              className="flex max-h-[84vh] w-[90vw] max-w-[920px] animate-panel-enter flex-col overflow-hidden rounded-[24px] bg-[#141416] shadow-[var(--shadow-pop)]"
             >
-              <AlertTriangleIcon className="size-3.5 shrink-0" />
-              <span>
-                File exceeds preview limit ({formatFileSize(file.size)} total). Showing
-                the first portion only.
-              </span>
-            </div>
-          )}
-
-          {/* Body: loading, error, binary notice, or line-numbered code */}
-          <div className="min-h-0 flex-1 overflow-auto bg-background/35">
-            {fileLoading ? (
-              <div className="grid place-items-center p-8">
-                <Spinner className="text-muted-foreground" />
-              </div>
-            ) : fileError ? (
-              <div className="flex flex-col items-center gap-2 p-6 text-center">
-                <p className="text-[12px] text-destructive">{fileError}</p>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="rounded-xl transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-                  onClick={() => handleSelectFile(selectedPath)}
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : file?.binary ? (
-              <div
-                key={file.path}
-                role="status"
-                className="flex animate-panel-enter flex-col items-center gap-1.5 p-8 text-center"
-              >
-                <BinaryIcon className="size-6 text-muted-foreground" />
-                <p className="text-[12.5px] font-medium text-foreground">
-                  Binary file cannot be previewed
-                </p>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  {formatFileSize(file.size)}
-                </p>
-              </div>
-            ) : file && codeLines.length === 0 ? (
-              <div
-                key={file.path}
-                className="flex animate-panel-enter flex-col items-center gap-1 p-8 text-center"
-              >
-                <span className="font-mono text-[11px] text-faint">
-                  {"// empty file"}
-                </span>
-              </div>
-            ) : file ? (
-              <pre
-                key={file.path}
-                className="m-0 min-w-max animate-panel-enter py-2.5 font-mono text-[12px] leading-[1.6]"
-              >
-                <code>
-                  {codeLines.map((line, index) => {
-                    const tokens = tokenizeLine(line, file.language)
-                    return (
-                      <div
-                        key={index}
-                        className="flex px-2.5 transition-colors duration-100 hover:bg-accent/35"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="w-10 shrink-0 pr-3 text-right text-[11px] text-faint select-none"
-                        >
-                          {index + 1}
-                        </span>
-                        <span className="whitespace-pre">
-                          {tokens.map((token, tokenIdx) =>
-                            token.className ? (
-                              <span key={tokenIdx} className={token.className}>
-                                {token.text}
-                              </span>
-                            ) : (
-                              <React.Fragment key={tokenIdx}>{token.text}</React.Fragment>
-                            )
+              {/* Header: breadcrumb + metadata, Copy, and the top-right Close */}
+              <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <nav
+                    aria-label="File path breadcrumb"
+                    className="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-[12.5px]"
+                  >
+                    {breadcrumbSegments.map((segment, index) => {
+                      const isLast = index === breadcrumbSegments.length - 1
+                      return (
+                        <React.Fragment key={`${segment}-${index}`}>
+                          {index > 0 && (
+                            <span className="text-[var(--ink-faint)]">/</span>
                           )}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </code>
-              </pre>
-            ) : null}
-          </div>
-        </div>
-      ) : (
-        <div className="flex shrink-0 flex-col items-center gap-1 rounded-2xl border border-border/50 bg-elevated/45 px-4 py-5 text-center">
-          <span className="font-mono text-[11px] text-faint">{"// preview"}</span>
-          <p className="text-[12px] text-muted-foreground">
-            Select a file from the tree to inspect its contents.
-          </p>
-        </div>
-      )}
+                          <span
+                            className={cn(
+                              "truncate",
+                              isLast
+                                ? "font-medium text-[var(--ink)]"
+                                : "text-[var(--ink-muted)]"
+                            )}
+                          >
+                            {segment}
+                          </span>
+                        </React.Fragment>
+                      )
+                    })}
+                  </nav>
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--ink-muted)] tabular-nums">
+                    {preview.kind === "thread" ? (
+                      <>
+                        <span className={PILL}>{preview.file.kind}</span>
+                        {typeof preview.file.size === "number" && (
+                          <span>{formatFileSize(preview.file.size)}</span>
+                        )}
+                      </>
+                    ) : file && !fileLoading && !fileError ? (
+                      <>
+                        <span className={PILL}>{file.language}</span>
+                        <span>{formatFileSize(file.size)}</span>
+                        {!file.binary && (
+                          <>
+                            <span className="text-[var(--ink-faint)]">·</span>
+                            <span>
+                              {file.lineCount} {file.lineCount === 1 ? "line" : "lines"}
+                            </span>
+                          </>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {preview.kind === "workspace" && file && !file.binary && !fileError && (
+                    <button
+                      type="button"
+                      onClick={handleCopyContent}
+                      aria-label="Copy file content"
+                      className="gh-btn"
+                    >
+                      {copied ? (
+                        <CheckIcon className="size-3.5 text-ok" />
+                      ) : (
+                        <CopyIcon className="size-3.5" />
+                      )}
+                      {copied ? "Copied" : "Copy"}
+                    </button>
+                  )}
+                  {preview.kind === "thread" && (
+                    <a
+                      href={preview.file.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gh-btn"
+                    >
+                      <ExternalLinkIcon className="size-3.5" />
+                      Open
+                    </a>
+                  )}
+                  <button
+                    ref={closeRef}
+                    type="button"
+                    onClick={closePreview}
+                    aria-label="Close file preview"
+                    title="Close"
+                    className="gh-icon-btn gh-icon-btn-round size-8"
+                  >
+                    <XIcon className="size-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Truncation notice */}
+              {preview.kind === "workspace" &&
+                file &&
+                !fileLoading &&
+                !fileError &&
+                file.truncated && (
+                  <div
+                    role="status"
+                    className="mx-5 mb-2 flex shrink-0 items-center gap-1.5 rounded-[12px] bg-betelgeuse-soft px-3.5 py-2 text-[12px] text-betelgeuse"
+                  >
+                    <AlertTriangleIcon className="size-3.5 shrink-0" />
+                    <span>
+                      File exceeds preview limit ({formatFileSize(file.size)} total).
+                      Showing the first portion only.
+                    </span>
+                  </div>
+                )}
+
+              {/* Body: picture, loading, error, binary notice, or line-numbered code */}
+              <div className="min-h-0 flex-1 overflow-auto border-t border-[#232326]">
+                {preview.kind === "thread" ? (
+                  preview.file.kind === "Picture" ? (
+                    <div className="grid min-h-[240px] place-items-center p-6">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- local media URL */}
+                      <img
+                        src={preview.file.url}
+                        alt={preview.file.name}
+                        className="max-h-[68vh] max-w-full rounded-[12px] object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 p-10 text-center">
+                      <FileTextIcon className="size-6 text-[var(--ink-muted)]" />
+                      <p className="text-[13px] text-[var(--ink-muted)]">
+                        This file opens in a new tab.
+                      </p>
+                    </div>
+                  )
+                ) : fileLoading ? (
+                  <div className="grid place-items-center p-10">
+                    <Spinner className="text-[var(--ink-faint)]" />
+                  </div>
+                ) : fileError ? (
+                  <div className="flex flex-col items-center gap-2 p-8 text-center">
+                    <p className="text-[12.5px] text-[var(--down)]">{fileError}</p>
+                    <button
+                      type="button"
+                      className="gh-btn"
+                      onClick={() => void refreshFile()}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : file?.binary ? (
+                  <div
+                    role="status"
+                    className="flex flex-col items-center gap-1.5 p-10 text-center"
+                  >
+                    <BinaryIcon className="size-6 text-[var(--ink-muted)]" />
+                    <p className="text-[13px] font-medium text-[var(--ink)]">
+                      Binary file cannot be previewed
+                    </p>
+                    <p className="font-mono text-[12px] text-[var(--ink-muted)]">
+                      {formatFileSize(file.size)}
+                    </p>
+                  </div>
+                ) : file && codeLines.length === 0 ? (
+                  <div className="p-10 text-center font-mono text-[12px] text-[var(--ink-faint)]">
+                    {"// empty file"}
+                  </div>
+                ) : file ? (
+                  <pre className="m-0 min-w-max py-3 font-mono text-[13px] leading-[1.65]">
+                    <code>
+                      {codeLines.map((line, index) => {
+                        const tokens = tokenizeLine(line, file.language)
+                        return (
+                          <div
+                            key={index}
+                            className="flex px-3 transition-colors duration-100 hover:bg-[#1c1c1f]"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="w-12 shrink-0 pr-4 text-right text-[12px] text-[var(--ink-faint)] select-none"
+                            >
+                              {index + 1}
+                            </span>
+                            <span className="whitespace-pre">
+                              {tokens.map((token, tokenIdx) =>
+                                token.className ? (
+                                  <span key={tokenIdx} className={token.className}>
+                                    {token.text}
+                                  </span>
+                                ) : (
+                                  <React.Fragment key={tokenIdx}>
+                                    {token.text}
+                                  </React.Fragment>
+                                )
+                              )}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </code>
+                  </pre>
+                ) : null}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   )
 })

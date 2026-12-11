@@ -169,7 +169,7 @@ describe("New / Edit bot", () => {
   it("offers Claude and Gemini with their default models", () => {
     expect(BOT_MODEL_OPTIONS.map((o) => o.label)).toEqual(["Claude", "Gemini"])
     expect(botModelSpec("claude")).toBe("harness:claude/claude-opus-5-5")
-    expect(botModelSpec("agy")).toBe("harness:agy/gemini-4-neon-high")
+    expect(botModelSpec("agy")).toBe("harness:agy/gemini-4-neon-medium")
   })
 
   it("maps stored models to the picker", () => {
@@ -200,7 +200,7 @@ describe("New / Edit bot", () => {
     expect(input).toMatchObject({
       name: "Nova",
       role: DEFAULT_BOT_ROLE,
-      model: "harness:agy/gemini-4-neon-high",
+      model: "harness:agy/gemini-4-neon-medium",
       voice: "Female · Russian",
       avatarUrl: "/api/media/uploads/abc.png",
       keepOnDesktop: true,
@@ -240,7 +240,7 @@ describe("New / Edit bot", () => {
       },
       agent()
     )
-    expect(input.model).toBe("harness:agy/gemini-4-neon-high")
+    expect(input.model).toBe("harness:agy/gemini-4-neon-medium")
   })
 
   it("has no role field, templates, reroll or effort picker", () => {

@@ -103,7 +103,7 @@ describe("buildHarnessArgs", () => {
   })
 
   it("builds a fresh agy turn with the prompt as the value of -p", () => {
-    expect(DEFAULT_HARNESS_MODELS.agy).toBe("gemini-4-neon-high")
+    expect(DEFAULT_HARNESS_MODELS.agy).toBe("gemini-4-neon-medium")
     expect(buildHarnessArgs({ harness: "agy", prompt: "hi" })).toEqual([
       "--output-format",
       "stream-json",
@@ -111,7 +111,7 @@ describe("buildHarnessArgs", () => {
       "auto",
       "--dangerously-skip-permissions",
       "--model",
-      "gemini-4-neon-high",
+      "gemini-4-neon-medium",
       "-p",
       "hi",
     ])
