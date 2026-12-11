@@ -1,1091 +1,1269 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  ContainerIcon,
-  ExternalLinkIcon,
-  HammerIcon,
-  KeyRoundIcon,
-  PlayIcon,
-  PlugIcon,
-  RotateCcwIcon,
-  XIcon,
-} from "lucide-react"
+import { ChevronDownIcon, Trash2Icon } from "lucide-react"
 
-import { fetchProviderModels, saveSettings, testIntegration } from "@/actions/settings"
-import { buildWorkstationImage, dockerStatus, startDocker } from "@/actions/workstation"
-import { ModelPicker, ModelSightNote } from "@/components/model-picker"
-import { Button } from "@/components/ui/button"
-import { LocalModelsCard } from "@/components/settings/local-models"
-import { VaultPanel } from "@/components/settings/vault-panel"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
+  addMemory,
+  addSharedMemory,
+  deleteMemory,
+  deleteSharedMemory,
+  listMemories,
+  listSharedMemory,
+} from "@/actions/memory"
+import {
+  saveSettings,
+  type CallLanguageOption,
+  type DesktopBotOption,
+  type GhostLanguageOption,
+  type GhostSettings,
+  type GhostVoiceOption,
+} from "@/actions/settings"
+import { clearAllThreads } from "@/actions/threads"
+import { Confirm } from "@/components/confirm"
+import { BotAvatar } from "@/components/glyph"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
-import type { SettingView } from "@/lib/config"
 import { cn } from "@/lib/utils"
 import type { SettingsData } from "@/queries/workspace"
 
-/* ───────────────────────────── bits ────────────────────────────── */
+/* ──────────────────────────── constants ─────────────────────────── */
 
-function SourceBadge({
-  setting,
-  unset = "unset",
-}: {
-  setting: SettingView
-  unset?: string
-}) {
-  if (!setting.source)
-    return <span className="font-mono text-[10px] text-faint">{unset}</span>
-  const tone =
-    setting.source === "local"
-      ? "border-rigel/30 text-rigel"
-      : setting.source === "env"
-        ? "border-ok/30 text-ok"
-        : "text-faint"
-  const label =
-    setting.source === "local"
-      ? "saved here"
-      : setting.source === "env"
-        ? ".env"
-        : "default"
-  return (
-    <span
-      title={setting.env ? `Environment variable: ${setting.env}` : undefined}
-      className={cn("rounded-sm border px-1.5 py-px font-mono text-[10px]", tone)}
-    >
-      {label}
-    </span>
-  )
+export const SETTINGS_SECTIONS = [
+  { id: "general", label: "General" },
+  { id: "bots", label: "Bots" },
+  { id: "voice", label: "Voice" },
+  { id: "music", label: "Music" },
+  { id: "usage", label: "Usage" },
+  { id: "shortcuts", label: "Shortcuts" },
+  { id: "about", label: "About" },
+] as const
+
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"]
+
+export const DESKTOP_BOT_OPTIONS: readonly DesktopBotOption[] = ["Verdia", "GPT-chan"]
+export const GHOST_LANGUAGES: readonly GhostLanguageOption[] = ["English", "Russian"]
+export const VOICE_OPTIONS: readonly GhostVoiceOption[] = [
+  "Female · English",
+  "Female · Russian",
+  "Male · English",
+  "Male · Russian",
+]
+export const CALL_LANGUAGE_OPTIONS: readonly CallLanguageOption[] = [
+  "Auto",
+  "English",
+  "Russian",
+]
+
+export const GHOST_SHORTCUTS: ReadonlyArray<{
+  label: string
+  description: string
+  keys: string
+}> = [
+  {
+    label: "Command palette",
+    description: "Jump to any bot, thread, or setting.",
+    keys: "⌘ K",
+  },
+  {
+    label: "Send message",
+    description: "Send the current prompt in chat.",
+    keys: "Return",
+  },
+  {
+    label: "New line",
+    description: "Insert a line break while typing.",
+    keys: "Shift + Return",
+  },
+  {
+    label: "New bot",
+    description: "Open the new bot modal.",
+    keys: "⌘ N",
+  },
+  {
+    label: "Open settings",
+    description: "Open the full-page Ghost settings.",
+    keys: "⌘ ,",
+  },
+  {
+    label: "Toggle right panel",
+    description: "Show or hide Activity and Files.",
+    keys: "⌘ .",
+  },
+]
+
+type MemoryRow = {
+  id: string
+  content: string
+  createdAt: Date | string | number
 }
 
-function Section({
-  id,
-  kicker,
+/* ─────────────────────────── primitives ─────────────────────────── */
+
+const ACTION_BTN =
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
+
+const INPUT_CLASS =
+  "h-8 min-w-0 flex-1 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] hover:bg-[#303034] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+
+function SettingsGroup({
   title,
-  description,
   children,
 }: {
-  id: string
-  kicker: string
   title: string
-  description: React.ReactNode
   children: React.ReactNode
 }) {
   return (
-    <section id={id} className="flex scroll-mt-6 flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <span className="label-mono">{kicker}</span>
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          {description}
-        </p>
+    <section aria-label={title} className="flex flex-col">
+      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
+        {title}
+      </h2>
+      <div className="flex flex-col gap-[2px] overflow-hidden rounded-[16px]">
+        {children}
       </div>
-      {children}
     </section>
   )
 }
 
-function SecretInput({
-  setting,
-  value,
-  onChange,
-  placeholder,
+function SettingsRow({
+  title,
+  subtitle,
+  children,
 }: {
-  setting: SettingView
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
+  title: string
+  subtitle?: string
+  children: React.ReactNode
 }) {
   return (
-    <div className="relative">
-      <KeyRoundIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-      <input
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={
-          setting.value
-            ? `${setting.value}  (leave empty to keep)`
-            : (placeholder ?? "Paste key")
-        }
-        className="h-8 w-full rounded-lg border border-input bg-transparent pr-2.5 pl-8 font-mono text-[12px] outline-none placeholder:text-faint focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
-      />
+    <div className="flex min-h-[56px] items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px]">
+      <span className="flex min-w-0 flex-col">
+        <span className="text-[13px] font-medium text-[#F2F2F3]">{title}</span>
+        {subtitle && <span className="text-[12px] text-[#9A9AA0]">{subtitle}</span>}
+      </span>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
   )
 }
 
-function TextInput({
-  value,
+function SettingsToggle({
+  label,
+  checked,
+  disabled,
   onChange,
-  placeholder,
-  mono = true,
 }: {
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  mono?: boolean
+  label: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (next: boolean) => void
 }) {
   return (
-    <input
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      placeholder={placeholder}
-      spellCheck={false}
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
       className={cn(
-        "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-[12px] outline-none placeholder:text-faint focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30",
-        mono && "font-mono"
-      )}
-    />
-  )
-}
-
-function useSave() {
-  const router = useRouter()
-  const [pending, setPending] = React.useState(false)
-  const save = async (values: Record<string, string | null>, message = "Saved") => {
-    setPending(true)
-    try {
-      await saveSettings(values)
-      toast.add({ type: "success", title: message })
-      router.refresh()
-      return true
-    } catch (error) {
-      toast.add({
-        type: "error",
-        title: "Couldn't save",
-        description: error instanceof Error ? error.message : String(error),
-      })
-      return false
-    } finally {
-      setPending(false)
-    }
-  }
-  return { save, pending }
-}
-
-type TestResult = { ok: true; detail: string } | { ok: false; error: string } | null
-
-function TestLine({ result }: { result: TestResult }) {
-  if (!result) return null
-  return (
-    <p
-      className={cn(
-        "flex items-start gap-1.5 font-mono text-[11px]",
-        result.ok ? "text-ok" : "text-destructive"
+        "flex h-[22px] w-[36px] shrink-0 items-center rounded-full p-[2px] transition-colors",
+        checked
+          ? "justify-end bg-[#F2F2F3]"
+          : "justify-start bg-[#303034] hover:bg-[#3D3D3F]"
       )}
     >
-      {result.ok ? (
-        <CheckIcon className="mt-px size-3.5 shrink-0" />
-      ) : (
-        <XIcon className="mt-px size-3.5 shrink-0" />
-      )}
-      <span className="break-all">{result.ok ? result.detail : result.error}</span>
-    </p>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-[18px] rounded-full transition-colors",
+          checked ? "bg-[#0E0E10]" : "bg-[#8F8F91]"
+        )}
+      />
+    </button>
   )
 }
 
-/* ─────────────────────────── providers ─────────────────────────── */
-
-function ProviderRow({ provider }: { provider: SettingsData["providers"][number] }) {
-  const { save, pending } = useSave()
-  const [key, setKey] = React.useState("")
-  const [baseUrl, setBaseUrl] = React.useState(
-    provider.baseUrl.source === "local" ? (provider.baseUrl.value ?? "") : ""
+function SettingsDropdown<T extends string>({
+  label,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: readonly T[]
+  disabled?: boolean
+  onChange: (next: T) => void
+}) {
+  return (
+    <span className="relative inline-flex shrink-0 items-center">
+      <select
+        aria-label={`${label}: ${value}`}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as T)}
+        className="h-8 cursor-pointer appearance-none rounded-[8px] bg-[#272729] pr-7 pl-3 text-[12px] text-[#F2F2F3] transition-colors outline-none hover:bg-[#303034] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+      >
+        {options.map((option) => (
+          <option key={option} value={option} className="bg-[#1A1A1D] text-[#F2F2F3]">
+            {option}
+          </option>
+        ))}
+      </select>
+      <ChevronDownIcon
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2 size-4 text-[#9A9AA0]"
+      />
+    </span>
   )
-  const [testing, setTesting] = React.useState(false)
-  const [result, setResult] = React.useState<TestResult>(null)
-  const configured = provider.local
-    ? provider.baseUrl.source === "local" || provider.baseUrl.source === "env"
-    : provider.requiresBaseUrl
-      ? provider.baseUrl.set
-      : provider.apiKey.set
-  const showsKey = provider.keyEnv !== null
+}
 
-  const test = async () => {
-    setTesting(true)
-    const response = await fetchProviderModels(provider.id)
-    setResult(
-      response.ok
-        ? { ok: true, detail: `${response.models.length} models available` }
-        : { ok: false, error: response.error }
-    )
-    setTesting(false)
+/* ──────────────────────────── sections ──────────────────────────── */
+
+function GeneralSection({
+  ghost,
+  onUpdate,
+  savingKey,
+}: {
+  ghost: GhostSettings
+  onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
+  savingKey: string | null
+}) {
+  const router = useRouter()
+  const { status } = useWorkspace()
+  const [clearing, setClearing] = React.useState(false)
+
+  const handleToggle = (key: string, next: boolean) => {
+    void onUpdate({ [key]: next ? "on" : "off" })
   }
 
   return (
-    <Collapsible className="group/provider">
-      <CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/30">
-        <span
-          className={cn("size-1.5 rounded-full", configured ? "bg-ok" : "bg-faint/50")}
-        />
-        <span className="text-[13.5px] font-medium">{provider.name}</span>
-        {provider.local && (
-          <span className="rounded-sm border px-1.5 py-px font-mono text-[10px] text-muted-foreground">
-            local
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          {showsKey && provider.apiKey.set && (
-            <span className="hidden font-mono text-[11px] text-muted-foreground sm:inline">
-              {provider.apiKey.value}
-            </span>
-          )}
-          {showsKey ? (
-            <SourceBadge setting={provider.apiKey} />
-          ) : (
-            <SourceBadge setting={provider.baseUrl} />
-          )}
-          <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-data-open/provider:rotate-90" />
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="flex flex-col gap-3 border-t bg-background/40 px-4 py-4">
-          {showsKey && (
-            <label className="flex flex-col gap-1.5">
-              <span className="flex items-center justify-between">
-                <span className="label-mono">API key</span>
-                <span className="font-mono text-[10px] text-faint">
-                  {provider.keyEnv}
-                </span>
-              </span>
-              <SecretInput setting={provider.apiKey} value={key} onChange={setKey} />
-            </label>
-          )}
-          <label className="flex flex-col gap-1.5">
-            <span className="flex items-center justify-between">
-              <span className="label-mono">
-                Endpoint{provider.requiresBaseUrl || provider.local ? "" : " (optional)"}
-              </span>
-              <span className="font-mono text-[10px] text-faint">
-                {provider.baseUrlEnv}
-              </span>
-            </span>
-            <TextInput
-              value={baseUrl}
-              onChange={setBaseUrl}
-              placeholder={
-                provider.baseUrl.source === "env"
-                  ? `${provider.baseUrl.value} (from .env)`
-                  : provider.defaultBaseUrl || "https://your-endpoint/v1"
-              }
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={
-                pending ||
-                (!key.trim() &&
-                  baseUrl ===
-                    (provider.baseUrl.source === "local" ? provider.baseUrl.value : ""))
-              }
-              onClick={async () => {
-                const values: Record<string, string | null> = {
-                  [`provider.${provider.id}.baseUrl`]: baseUrl.trim() || null,
-                }
-                if (key.trim()) values[`provider.${provider.id}.apiKey`] = key.trim()
-                if (await save(values, `${provider.name} saved`)) setKey("")
-              }}
-            >
-              {pending && <Spinner data-icon="inline-start" />}
-              Save
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={testing || !configured}
-              onClick={test}
-            >
-              {testing ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <PlugIcon data-icon="inline-start" />
-              )}
-              Test connection
-            </Button>
-            {provider.apiKey.source === "local" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-muted-foreground"
-                onClick={() =>
-                  save({ [`provider.${provider.id}.apiKey`]: null }, "Saved key removed")
-                }
-              >
-                <RotateCcwIcon data-icon="inline-start" />
-                Forget saved key
-              </Button>
-            )}
-            {provider.keysUrl && (
-              <a
-                href={provider.keysUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="ml-auto inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-              >
-                get a key <ExternalLinkIcon className="size-3" />
-              </a>
-            )}
-          </div>
-          <TestLine result={result} />
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
-  )
-}
-
-/* ────────────────────────── integrations ───────────────────────── */
-
-function IntegrationCard({
-  name,
-  kind,
-  description,
-  href,
-  fields,
-}: {
-  name: string
-  kind: "firecrawl"
-  description: string
-  href: string
-  fields: {
-    key: string
-    label: string
-    setting: SettingView
-    secret?: boolean
-    placeholder?: string
-  }[]
-}) {
-  const { save, pending } = useSave()
-  const [values, setValues] = React.useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      fields.map((field) => [
-        field.key,
-        !field.secret && field.setting.source === "local"
-          ? (field.setting.value ?? "")
-          : "",
-      ])
-    )
-  )
-  const [testing, setTesting] = React.useState(false)
-  const [result, setResult] = React.useState<TestResult>(null)
-  const keyField = fields.find((field) => field.secret)!
-  // A Firecrawl server of your own may run without a key
-  const { status } = useWorkspace()
-  const connected = keyField.setting.set || status.web
-
-  return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-surface/50 p-4">
-      <div className="flex items-start gap-3">
-        <span
-          className={cn(
-            "mt-1.5 size-1.5 shrink-0 rounded-full",
-            connected ? "bg-ok" : "bg-faint/50"
-          )}
-        />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[14px] font-semibold">{name}</span>
-            <SourceBadge setting={keyField.setting} />
-          </div>
-          <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-            {description}
-          </p>
-        </div>
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="App">
+        <SettingsRow title="Open Ghost at login">
+          <SettingsToggle
+            label="Open Ghost at login"
+            checked={ghost.general.openAtLogin}
+            disabled={savingKey === "ghost.open_at_login"}
+            onChange={(next) => handleToggle("ghost.open_at_login", next)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title="Keep a bot on your desktop"
+          subtitle="It stays above your other windows."
         >
-          get a key <ExternalLinkIcon className="size-3" />
-        </a>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {fields.map((field) => (
-          <label
-            key={field.key}
-            className={cn("flex flex-col gap-1.5", field.secret && "sm:col-span-2")}
+          <SettingsToggle
+            label="Keep a bot on your desktop"
+            checked={ghost.general.keepBotOnDesktop}
+            disabled={savingKey === "ghost.keep_bot_on_desktop"}
+            onChange={(next) => handleToggle("ghost.keep_bot_on_desktop", next)}
+          />
+        </SettingsRow>
+        <SettingsRow title="Desktop bot">
+          <SettingsDropdown
+            label="Desktop bot"
+            value={ghost.general.desktopBot}
+            options={DESKTOP_BOT_OPTIONS}
+            disabled={savingKey === "ghost.desktop_bot"}
+            onChange={(next) => void onUpdate({ "ghost.desktop_bot": next })}
+          />
+        </SettingsRow>
+        <SettingsRow title="Language">
+          <SettingsDropdown
+            label="Language"
+            value={ghost.general.language}
+            options={GHOST_LANGUAGES}
+            disabled={savingKey === "ghost.language"}
+            onChange={(next) => void onUpdate({ "ghost.language": next })}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Chat">
+        <SettingsRow
+          title="Return sends the message"
+          subtitle="Shift + Return adds a new line."
+        >
+          <SettingsToggle
+            label="Return sends the message"
+            checked={ghost.general.returnSends}
+            disabled={savingKey === "ghost.return_sends"}
+            onChange={(next) => handleToggle("ghost.return_sends", next)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title="Show the to-do list"
+          subtitle="See the bot's plan while it works."
+        >
+          <SettingsToggle
+            label="Show the to-do list"
+            checked={ghost.general.showTodoList}
+            disabled={savingKey === "ghost.show_todo_list"}
+            onChange={(next) => handleToggle("ghost.show_todo_list", next)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title="Compact the context automatically"
+          subtitle="When it is nearly full."
+        >
+          <SettingsToggle
+            label="Compact the context automatically"
+            checked={ghost.general.autoCompact}
+            disabled={savingKey === "ghost.auto_compact"}
+            onChange={(next) => handleToggle("ghost.auto_compact", next)}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Connections">
+        <SettingsRow
+          title="Claude Code"
+          subtitle={status.harnesses.claude ? "Connected" : "Not connected"}
+        >
+          <button
+            type="button"
+            className={ACTION_BTN}
+            onClick={() => {
+              router.refresh()
+              toast.add({
+                type: "info",
+                title: status.harnesses.claude
+                  ? "Claude Code CLI is connected"
+                  : "Install or sign in to the claude CLI",
+              })
+            }}
           >
-            <span className="flex items-center justify-between">
-              <span className="label-mono">{field.label}</span>
-              <span className="font-mono text-[10px] text-faint">
-                {field.setting.env}
-              </span>
-            </span>
-            {field.secret ? (
-              <SecretInput
-                setting={field.setting}
-                value={values[field.key]}
-                onChange={(value) =>
-                  setValues((current) => ({ ...current, [field.key]: value }))
-                }
-              />
-            ) : (
-              <TextInput
-                value={values[field.key]}
-                onChange={(value) =>
-                  setValues((current) => ({ ...current, [field.key]: value }))
-                }
-                placeholder={
-                  field.setting.value ? `${field.setting.value}` : field.placeholder
-                }
-              />
-            )}
-          </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={pending}
-          onClick={async () => {
-            const payload: Record<string, string | null> = {}
-            for (const field of fields) {
-              const value = values[field.key].trim()
-              if (field.secret) {
-                if (value) payload[field.key] = value
-              } else {
-                payload[field.key] = value || null
-              }
-            }
-            if (await save(payload, `${name} saved`)) {
-              setValues((current) => ({ ...current, [keyField.key]: "" }))
-            }
-          }}
+            Reconnect
+          </button>
+        </SettingsRow>
+        <SettingsRow
+          title="Antigravity (Gemini)"
+          subtitle={status.harnesses.agy ? "Connected" : "Not connected"}
         >
-          {pending && <Spinner data-icon="inline-start" />}
-          Save
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={testing || !connected}
-          onClick={async () => {
-            setTesting(true)
-            setResult(await testIntegration(kind))
-            setTesting(false)
-          }}
-        >
-          {testing ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <PlugIcon data-icon="inline-start" />
-          )}
-          Test connection
-        </Button>
-        {keyField.setting.source === "local" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground"
-            onClick={() => save({ [keyField.key]: null }, "Saved key removed")}
+          <button
+            type="button"
+            className={ACTION_BTN}
+            onClick={() => {
+              router.refresh()
+              toast.add({
+                type: "info",
+                title: status.harnesses.agy
+                  ? "Antigravity CLI is connected"
+                  : "Install or sign in to the agy CLI",
+              })
+            }}
           >
-            <RotateCcwIcon data-icon="inline-start" />
-            Forget saved key
-          </Button>
-        )}
-      </div>
-      <TestLine result={result} />
+            Reconnect
+          </button>
+        </SettingsRow>
+        <SettingsRow
+          title="Spotify"
+          subtitle={ghost.music.spotifyConnected ? "Connected" : "Not connected"}
+        >
+          <button
+            type="button"
+            className={ACTION_BTN}
+            disabled={savingKey === "ghost.spotify_connected"}
+            onClick={() =>
+              void onUpdate(
+                {
+                  "ghost.spotify_connected": ghost.music.spotifyConnected ? "off" : "on",
+                },
+                ghost.music.spotifyConnected
+                  ? "Spotify disconnected"
+                  : "Spotify connected"
+              )
+            }
+          >
+            {ghost.music.spotifyConnected ? "Disconnect" : "Connect"}
+          </button>
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Data">
+        <SettingsRow
+          title="Clear all threads"
+          subtitle="Deletes every conversation with every bot. This cannot be undone."
+        >
+          <Confirm
+            trigger={
+              <button type="button" disabled={clearing} className={ACTION_BTN}>
+                {clearing && <Spinner className="size-3" />}
+                Clear
+              </button>
+            }
+            title="Clear all threads?"
+            description="Every conversation with every bot is deleted. Bots and their memory stay."
+            action="Clear all threads"
+            onConfirm={async () => {
+              setClearing(true)
+              try {
+                const { removed } = await clearAllThreads()
+                toast.add({
+                  type: "success",
+                  title:
+                    removed === 1 ? "Cleared 1 thread" : `Cleared ${removed} threads`,
+                })
+                router.refresh()
+              } catch (err) {
+                toast.add({
+                  type: "error",
+                  title: "Couldn't clear threads",
+                  description: err instanceof Error ? err.message : undefined,
+                })
+              } finally {
+                setClearing(false)
+              }
+            }}
+          />
+        </SettingsRow>
+      </SettingsGroup>
     </div>
   )
 }
 
-/* ────────────────────────── workstations ───────────────────────── */
+function BotsSection() {
+  const { nav, openAgentDialog } = useWorkspace()
+  const [selectedBotId, setSelectedBotId] = React.useState<string>(
+    nav.agents[0]?.id ?? ""
+  )
+  const [sharedMemories, setSharedMemories] = React.useState<MemoryRow[]>([])
+  const [botMemories, setBotMemories] = React.useState<MemoryRow[]>([])
+  const [sharedDraft, setSharedDraft] = React.useState("")
+  const [botDraft, setBotDraft] = React.useState("")
+  const [loadingMemory, setLoadingMemory] = React.useState(true)
+  const [savingShared, setSavingShared] = React.useState(false)
+  const [savingBot, setSavingBot] = React.useState(false)
 
-type DockerView = Awaited<ReturnType<typeof dockerStatus>>
+  const activeBotId = nav.agents.some((a) => a.id === selectedBotId)
+    ? selectedBotId
+    : (nav.agents[0]?.id ?? "")
 
-const INSTALL: Record<string, { command: string; href: string }> = {
-  win32: {
-    command: "winget install -e --id Docker.DockerDesktop",
-    href: "https://docs.docker.com/desktop/setup/install/windows-install/",
-  },
-  darwin: {
-    command: "brew install --cask docker-desktop",
-    href: "https://docs.docker.com/desktop/setup/install/mac-install/",
-  },
-  linux: {
-    command: "curl -fsSL https://get.docker.com | sudo sh",
-    href: "https://docs.docker.com/engine/install/",
-  },
-}
-
-function gib(bytes: number) {
-  return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GiB`
-}
-
-function elapsed(since: number) {
-  const seconds = Math.max(0, Math.round((Date.now() - since) / 1000))
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
-}
-
-function WorkstationCard({ data }: { data: SettingsData }) {
-  const router = useRouter()
-  const { save, pending } = useSave()
-  const [docker, setDocker] = React.useState<DockerView | null>(null)
-  const [busy, setBusy] = React.useState<"start" | "build" | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
-  const settings = data.workstation
-  const local = (setting: SettingView) =>
-    setting.source === "local" ? (setting.value ?? "") : ""
-  const [values, setValues] = React.useState(() => ({
-    cpus: local(settings.cpus),
-    memory: local(settings.memory),
-    autoStop: local(settings.autoStop),
-    autoDelete: local(settings.autoDelete),
-  }))
-  const [phoneLinks, setPhoneLinks] = React.useState(settings.phoneLinks.value !== "off")
-
-  const refresh = React.useCallback(async () => {
-    try {
-      setDocker(await dockerStatus())
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+  React.useEffect(() => {
+    let cancelled = false
+    async function loadShared() {
+      try {
+        const rows = await listSharedMemory()
+        if (!cancelled) setSharedMemories(rows)
+      } catch {
+        // Ignore transient load error
+      } finally {
+        if (!cancelled) setLoadingMemory(false)
+      }
+    }
+    void loadShared()
+    return () => {
+      cancelled = true
     }
   }, [])
 
   React.useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh()
-  }, [refresh])
+    if (!activeBotId) return
+    let cancelled = false
+    async function loadBot() {
+      try {
+        const rows = await listMemories(activeBotId)
+        if (!cancelled) setBotMemories(rows)
+      } catch {
+        // Ignore transient load error
+      }
+    }
+    void loadBot()
+    return () => {
+      cancelled = true
+    }
+  }, [activeBotId])
 
-  // Follow a build while it runs
-  const building = docker?.image?.state === "building"
-  React.useEffect(() => {
-    if (!building) return
-    const timer = setInterval(refresh, 2000)
-    return () => clearInterval(timer)
-  }, [building, refresh])
+  const displayedBotMemories = activeBotId ? botMemories : []
 
-  const engine = docker?.engine
-  const image = docker?.image
-  const ready = engine?.state === "ready" && image?.state === "ready"
-  const install = INSTALL[docker?.platform ?? "linux"] ?? INSTALL.linux
-  const log = image && "log" in image ? image.log.slice(-8) : []
+  const handleAddShared = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const content = sharedDraft.trim()
+    if (!content || savingShared) return
+    setSavingShared(true)
+    try {
+      const updated = await addSharedMemory(content)
+      setSharedMemories(updated)
+      setSharedDraft("")
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "Couldn't save shared memory",
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setSavingShared(false)
+    }
+  }
 
-  const field = (
-    key: keyof typeof values,
-    label: string,
-    setting: SettingView,
-    placeholder?: string
-  ) => (
-    <label className="flex flex-col gap-1.5">
-      <span className="flex items-center justify-between">
-        <span className="label-mono">{label}</span>
-        <span className="font-mono text-[10px] text-faint">{setting.env}</span>
-      </span>
-      <TextInput
-        value={values[key]}
-        onChange={(value) => setValues((current) => ({ ...current, [key]: value }))}
-        placeholder={setting.value ?? placeholder}
-      />
-    </label>
-  )
+  const handleAddBot = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const content = botDraft.trim()
+    if (!activeBotId || !content || savingBot) return
+    setSavingBot(true)
+    try {
+      const updated = await addMemory(activeBotId, content)
+      setBotMemories(updated)
+      setBotDraft("")
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "Couldn't save bot memory",
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setSavingBot(false)
+    }
+  }
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-surface/50 p-4">
-      <div className="flex items-start gap-3">
-        <span
-          className={cn(
-            "mt-1.5 size-1.5 shrink-0 rounded-full",
-            ready
-              ? "bg-ok"
-              : building || busy
-                ? "animate-pulse-dot bg-rigel text-rigel"
-                : engine
-                  ? "bg-warn"
-                  : "bg-faint/50"
-          )}
-        />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-[14px] font-semibold">Workstations</span>
-          <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-            One Docker container per agent, on this computer: a Linux desktop with a
-            browser, a shell and a home folder that persists. It browses from your own
-            connection and never touches your files.
-          </p>
-        </div>
-        <a
-          href="https://docs.docker.com/get-started/get-docker/"
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-        >
-          docker <ExternalLinkIcon className="size-3" />
-        </a>
-      </div>
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="Your bots">
+        {nav.agents.length === 0 ? (
+          <SettingsRow
+            title="No bots yet"
+            subtitle="Create your first bot to start chatting."
+          >
+            <button
+              type="button"
+              className={ACTION_BTN}
+              onClick={() => openAgentDialog()}
+            >
+              New bot
+            </button>
+          </SettingsRow>
+        ) : (
+          <>
+            {nav.agents.map((agent) => (
+              <div
+                key={agent.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => openAgentDialog({ agent })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    openAgentDialog({ agent })
+                  }
+                }}
+                className="flex min-h-[56px] cursor-pointer items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px] transition-colors hover:bg-[#222226]"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <BotAvatar
+                    name={agent.name}
+                    glyph={agent.glyph}
+                    avatarUrl={agent.avatarUrl}
+                  />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-[13px] font-medium text-[#F2F2F3]">
+                      {agent.name}
+                    </span>
+                    <span className="truncate text-[12px] text-[#9A9AA0]">
+                      {agent.role || "Personal assistant"} · {agent.voice}
+                    </span>
+                  </span>
+                </span>
+                <span className="text-[12px] text-[#9A9AA0]">Edit</span>
+              </div>
+            ))}
+            <SettingsRow title="Create another bot">
+              <button
+                type="button"
+                className={ACTION_BTN}
+                onClick={() => openAgentDialog()}
+              >
+                New bot
+              </button>
+            </SettingsRow>
+          </>
+        )}
+      </SettingsGroup>
 
-      <div className="flex flex-col divide-y rounded-lg border">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-          <ContainerIcon className="size-3.5 text-muted-foreground" />
-          <span className="font-mono text-[12px]">
-            {!engine
-              ? "checking docker…"
-              : engine.state === "ready"
-                ? `docker ${engine.version} · ${engine.cpus} cpu · ${gib(engine.memoryBytes)}`
-                : engine.state === "stopped"
-                  ? "docker isn't running"
-                  : "docker isn't installed"}
-          </span>
-          {engine?.state === "stopped" && engine.canStart && (
-            <Button
-              size="xs"
-              variant="secondary"
-              className="ml-auto"
-              disabled={!!busy}
+      <SettingsGroup title="Ghost-shared memory">
+        <div className="flex flex-col gap-3 bg-[#1A1A1D] px-4 py-3">
+          <p className="m-0 text-[12px] text-[#9A9AA0]">
+            Shared notes seen by every bot in Ghost.
+          </p>
+          <form onSubmit={handleAddShared} className="flex items-center gap-2">
+            <input
+              value={sharedDraft}
+              onChange={(e) => setSharedDraft(e.target.value)}
+              placeholder="Add a note for all bots"
+              aria-label="Add shared memory"
+              className={INPUT_CLASS}
+            />
+            <button
+              type="submit"
+              disabled={!sharedDraft.trim() || savingShared}
+              className={ACTION_BTN}
+            >
+              {savingShared && <Spinner className="size-3" />}
+              Add
+            </button>
+          </form>
+        </div>
+        {loadingMemory ? (
+          <div className="flex min-h-[56px] items-center justify-center bg-[#1A1A1D] px-4">
+            <Spinner className="size-4" />
+          </div>
+        ) : sharedMemories.length === 0 ? (
+          <div className="flex min-h-[56px] items-center bg-[#1A1A1D] px-4 text-[12px] text-[#9A9AA0]">
+            No shared memories yet.
+          </div>
+        ) : (
+          sharedMemories.map((item) => (
+            <div
+              key={item.id}
+              className="flex min-h-[48px] items-center justify-between gap-3 bg-[#1A1A1D] px-4 py-2"
+            >
+              <span className="min-w-0 flex-1 text-[13px] text-[#F2F2F3]">
+                {item.content}
+              </span>
+              <button
+                type="button"
+                aria-label="Delete shared memory"
+                className="gh-icon-btn"
+                onClick={async () => {
+                  const updated = await deleteSharedMemory(item.id)
+                  setSharedMemories(updated)
+                }}
+              >
+                <Trash2Icon className="size-3.5" />
+              </button>
+            </div>
+          ))
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup title="Bot-private memory">
+        <SettingsRow
+          title="Bot"
+          subtitle="Private notes seen only by this bot across its threads."
+        >
+          {nav.agents.length > 0 ? (
+            <span className="relative inline-flex shrink-0 items-center">
+              <select
+                aria-label="Select bot for private memory"
+                value={activeBotId}
+                onChange={(e) => setSelectedBotId(e.target.value)}
+                className="h-8 cursor-pointer appearance-none rounded-[8px] bg-[#272729] pr-7 pl-3 text-[12px] text-[#F2F2F3] outline-none hover:bg-[#303034]"
+              >
+                {nav.agents.map((agent) => (
+                  <option
+                    key={agent.id}
+                    value={agent.id}
+                    className="bg-[#1A1A1D] text-[#F2F2F3]"
+                  >
+                    {agent.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 size-4 text-[#9A9AA0]"
+              />
+            </span>
+          ) : (
+            <span className="text-[12px] text-[#9A9AA0]">No bots</span>
+          )}
+        </SettingsRow>
+        {activeBotId && (
+          <>
+            <div className="bg-[#1A1A1D] px-4 py-3">
+              <form onSubmit={handleAddBot} className="flex items-center gap-2">
+                <input
+                  value={botDraft}
+                  onChange={(e) => setBotDraft(e.target.value)}
+                  placeholder="Add a private note for this bot"
+                  aria-label="Add bot-private memory"
+                  className={INPUT_CLASS}
+                />
+                <button
+                  type="submit"
+                  disabled={!botDraft.trim() || savingBot}
+                  className={ACTION_BTN}
+                >
+                  {savingBot && <Spinner className="size-3" />}
+                  Add
+                </button>
+              </form>
+            </div>
+            {displayedBotMemories.length === 0 ? (
+              <div className="flex min-h-[56px] items-center bg-[#1A1A1D] px-4 text-[12px] text-[#9A9AA0]">
+                No private memories for this bot yet.
+              </div>
+            ) : (
+              displayedBotMemories.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex min-h-[48px] items-center justify-between gap-3 bg-[#1A1A1D] px-4 py-2"
+                >
+                  <span className="min-w-0 flex-1 text-[13px] text-[#F2F2F3]">
+                    {item.content}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Delete bot memory"
+                    className="gh-icon-btn"
+                    onClick={async () => {
+                      const updated = await deleteMemory(activeBotId, item.id)
+                      setBotMemories(updated)
+                    }}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </>
+        )}
+      </SettingsGroup>
+    </div>
+  )
+}
+
+function VoiceSection({
+  ghost,
+  onUpdate,
+  savingKey,
+}: {
+  ghost: GhostSettings
+  onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
+  savingKey: string | null
+}) {
+  const [apiKey, setApiKey] = React.useState("")
+  const [voiceId, setVoiceId] = React.useState(ghost.voice.elevenLabsVoiceId)
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="ElevenLabs">
+        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-[#F2F2F3]">
+              ElevenLabs API key
+            </span>
+            <span className="text-[12px] text-[#9A9AA0]">
+              {ghost.voice.elevenLabsApiKey.set
+                ? `Saved (${ghost.voice.elevenLabsApiKey.masked})`
+                : "Not set"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="ElevenLabs API key"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={
+                ghost.voice.elevenLabsApiKey.masked
+                  ? `${ghost.voice.elevenLabsApiKey.masked} (leave empty to keep)`
+                  : "sk_..."
+              }
+              className={INPUT_CLASS}
+            />
+            <button
+              type="button"
+              className={ACTION_BTN}
+              disabled={!apiKey.trim() || savingKey === "elevenlabs_api_key"}
               onClick={async () => {
-                setBusy("start")
-                const result = await startDocker()
-                setBusy(null)
-                if (!result.ok) setError(result.error)
-                await refresh()
-                router.refresh()
+                if (
+                  await onUpdate(
+                    { elevenlabs_api_key: apiKey.trim() },
+                    "ElevenLabs API key saved"
+                  )
+                ) {
+                  setApiKey("")
+                }
               }}
             >
-              {busy === "start" ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <PlayIcon data-icon="inline-start" />
-              )}
-              Start Docker
-            </Button>
-          )}
+              Save
+            </button>
+            {ghost.voice.elevenLabsApiKey.set && (
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={savingKey === "elevenlabs_api_key"}
+                onClick={() =>
+                  void onUpdate(
+                    { elevenlabs_api_key: null },
+                    "ElevenLabs API key cleared"
+                  )
+                }
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
-        {engine?.state === "missing" && (
-          <div className="flex flex-col gap-2 px-3 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
-            <p>
-              Install Docker, then restart Xiryn. In a terminal in the Xiryn folder,{" "}
-              <code className="rounded-sm bg-muted px-1 font-mono text-[11.5px]">
-                npm run setup
-              </code>{" "}
-              does it for you — or run:
-            </p>
-            <code className="rounded-md border bg-background/60 px-2.5 py-1.5 font-mono text-[11.5px] text-foreground">
-              {install.command}
-            </code>
-            <a
-              href={install.href}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex w-fit items-center gap-1 font-mono text-[11px] hover:text-foreground"
+        <SettingsRow title="Default voice">
+          <SettingsDropdown
+            label="Default voice"
+            value={ghost.voice.defaultVoice}
+            options={VOICE_OPTIONS}
+            disabled={savingKey === "ghost.default_voice"}
+            onChange={(next) =>
+              void onUpdate({ "ghost.default_voice": next }, "Default voice updated")
+            }
+          />
+        </SettingsRow>
+
+        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex flex-col">
+            <span className="text-[13px] font-medium text-[#F2F2F3]">
+              Custom ElevenLabs voice ID
+            </span>
+            <span className="text-[12px] text-[#9A9AA0]">
+              Optional override for your own cloned or library voice.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Custom ElevenLabs voice ID"
+              value={voiceId}
+              onChange={(e) => setVoiceId(e.target.value)}
+              placeholder="21m00Tcm4TlvDq8ikWAM"
+              className={INPUT_CLASS}
+            />
+            <button
+              type="button"
+              className={ACTION_BTN}
+              disabled={savingKey === "elevenlabs_voice_id"}
+              onClick={() =>
+                void onUpdate(
+                  { elevenlabs_voice_id: voiceId.trim() || null },
+                  "Custom voice ID saved"
+                )
+              }
             >
-              installation guide <ExternalLinkIcon className="size-3" />
-            </a>
+              Save
+            </button>
           </div>
-        )}
+        </div>
 
-        {engine?.state === "stopped" && !engine.canStart && (
-          <p className="px-3 py-2.5 font-mono text-[11.5px] text-muted-foreground">
-            sudo systemctl start docker
-          </p>
-        )}
-
-        {engine?.state === "ready" && image && (
-          <div className="flex flex-col gap-2 px-3 py-2.5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <HammerIcon className="size-3.5 text-muted-foreground" />
-              <span className="min-w-0 truncate font-mono text-[12px]">
-                {image.state === "ready"
-                  ? `image ready · ${image.tag.split(":")[1]} · ${gib(image.sizeBytes)}`
-                  : image.state === "building"
-                    ? `building image · ${elapsed(image.startedAt)}`
-                    : image.state === "failed"
-                      ? "image build failed"
-                      : "image not built yet"}
-              </span>
-              {(image.state === "absent" || image.state === "failed") && (
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  className="ml-auto"
-                  disabled={!!busy}
-                  onClick={async () => {
-                    setBusy("build")
-                    setDocker(await buildWorkstationImage())
-                    setBusy(null)
-                  }}
-                >
-                  <HammerIcon data-icon="inline-start" />
-                  {image.state === "failed" ? "Try again" : "Build now"}
-                </Button>
-              )}
-              {image.state === "building" && <Spinner className="ml-auto size-3.5" />}
-            </div>
-            {image.state === "absent" && (
-              <p className="text-[12px] text-muted-foreground">
-                Built once on this computer (a few minutes), or automatically the first
-                time an agent needs its machine.
-              </p>
-            )}
-            {image.state === "building" && image.step && (
-              <p className="truncate font-mono text-[11px] text-rigel">
-                step {image.step}
-              </p>
-            )}
-            {image.state === "failed" && (
-              <p className="font-mono text-[11px] break-all text-destructive">
-                {image.error}
-              </p>
-            )}
-            {log.length > 0 && (
-              <pre className="max-h-40 overflow-auto rounded-md bg-background/60 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
-                {log.join("\n")}
-              </pre>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        {field("cpus", "CPUs per agent", settings.cpus, "2")}
-        {field("memory", "Memory per agent (GB)", settings.memory, "4")}
-        {field("autoStop", "Auto-stop when idle (minutes)", settings.autoStop, "15")}
-        {field(
-          "autoDelete",
-          "Auto-delete after stop (minutes)",
-          settings.autoDelete,
-          "never — keep files"
-        )}
-      </div>
-      <label className="flex items-start gap-2.5">
-        <Checkbox
-          checked={phoneLinks}
-          onCheckedChange={(checked) => setPhoneLinks(checked)}
-          className="mt-0.5"
-        />
-        <span className="flex flex-col gap-0.5">
-          <span className="text-[13px] font-medium">Phone take-over links</span>
-          <span className="text-[12px] leading-relaxed text-muted-foreground">
-            Telegram hand-offs include a link to the agent&apos;s live desktop that works
-            from your phone, through a temporary Cloudflare quick tunnel that closes after
-            30 minutes. The link carries the desktop&apos;s password.
-          </span>
-        </span>
-      </label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={pending}
-          onClick={() =>
-            save(
-              {
-                "workstation.cpus": values.cpus.trim() || null,
-                "workstation.memory": values.memory.trim() || null,
-                "workstation.autoStop": values.autoStop.trim() || null,
-                "workstation.autoDelete": values.autoDelete.trim() || null,
-                "workstation.phoneLinks": phoneLinks ? null : "off",
-              },
-              "Workstation settings saved"
-            )
-          }
-        >
-          {pending && <Spinner data-icon="inline-start" />}
-          Save
-        </Button>
-        <span className="text-[11.5px] text-faint">
-          CPU and memory apply to machines created after saving.
-        </span>
-      </div>
-      <TestLine result={error ? { ok: false, error } : null} />
+        <SettingsRow title="Call language">
+          <SettingsDropdown
+            label="Call language"
+            value={ghost.voice.callLanguage}
+            options={CALL_LANGUAGE_OPTIONS}
+            disabled={savingKey === "ghost.call_language"}
+            onChange={(next) =>
+              void onUpdate({ "ghost.call_language": next }, "Call language updated")
+            }
+          />
+        </SettingsRow>
+      </SettingsGroup>
     </div>
   )
 }
 
-/* ──────────────────────────── model ────────────────────────────── */
+function MusicSection({
+  ghost,
+  onUpdate,
+  savingKey,
+}: {
+  ghost: GhostSettings
+  onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
+  savingKey: string | null
+}) {
+  const [clientId, setClientId] = React.useState(ghost.music.spotifyClientId)
 
-function ModelSection({ data }: { data: SettingsData }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="Spotify">
+        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex flex-col">
+            <span className="text-[13px] font-medium text-[#F2F2F3]">
+              Spotify Client ID
+            </span>
+            <span className="text-[12px] text-[#9A9AA0]">
+              Used for PKCE OAuth with the Ghost sidebar player.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Spotify Client ID"
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder="Enter Spotify Client ID"
+              className={INPUT_CLASS}
+            />
+            <button
+              type="button"
+              className={ACTION_BTN}
+              disabled={savingKey === "spotify_client_id"}
+              onClick={() =>
+                void onUpdate(
+                  { spotify_client_id: clientId.trim() || null },
+                  "Spotify Client ID saved"
+                )
+              }
+            >
+              Save
+            </button>
+          </div>
+        </div>
+
+        <SettingsRow
+          title="Spotify"
+          subtitle={ghost.music.spotifyConnected ? "Connected" : "Not connected"}
+        >
+          <button
+            type="button"
+            className={ACTION_BTN}
+            disabled={savingKey === "ghost.spotify_connected"}
+            onClick={() =>
+              void onUpdate(
+                {
+                  "ghost.spotify_connected": ghost.music.spotifyConnected ? "off" : "on",
+                },
+                ghost.music.spotifyConnected
+                  ? "Spotify disconnected"
+                  : "Spotify connected"
+              )
+            }
+          >
+            {ghost.music.spotifyConnected ? "Disconnect" : "Connect"}
+          </button>
+        </SettingsRow>
+      </SettingsGroup>
+    </div>
+  )
+}
+
+function UsageSection({
+  data,
+  ghost,
+  onUpdate,
+  savingKey,
+}: {
+  data: SettingsData
+  ghost: GhostSettings
+  onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
+  savingKey: string | null
+}) {
+  const { openPlansDialog } = useWorkspace()
+  const [apiKey, setApiKey] = React.useState("")
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="OpenRouter">
+        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-[#F2F2F3]">
+              OpenRouter API key
+            </span>
+            <span className="text-[12px] text-[#9A9AA0]">
+              {ghost.usage.openRouterApiKey.set
+                ? `Saved (${ghost.usage.openRouterApiKey.masked})`
+                : "Not set"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="OpenRouter API key"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={
+                ghost.usage.openRouterApiKey.masked
+                  ? `${ghost.usage.openRouterApiKey.masked} (leave empty to keep)`
+                  : "sk-or-v1-..."
+              }
+              className={INPUT_CLASS}
+            />
+            <button
+              type="button"
+              className={ACTION_BTN}
+              disabled={!apiKey.trim() || savingKey === "openrouter_api_key"}
+              onClick={async () => {
+                if (
+                  await onUpdate(
+                    { openrouter_api_key: apiKey.trim() },
+                    "OpenRouter API key saved"
+                  )
+                ) {
+                  setApiKey("")
+                }
+              }}
+            >
+              Save
+            </button>
+            {ghost.usage.openRouterApiKey.set && (
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={savingKey === "openrouter_api_key"}
+                onClick={() =>
+                  void onUpdate(
+                    { openrouter_api_key: null },
+                    "OpenRouter API key cleared"
+                  )
+                }
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="Plan">
+        <SettingsRow
+          title="Free plan"
+          subtitle={`${data.counts.agents} bots · ${data.counts.threads} threads · ${data.counts.messages} messages`}
+        >
+          <button type="button" className={ACTION_BTN} onClick={() => openPlansDialog()}>
+            Manage plan
+          </button>
+        </SettingsRow>
+      </SettingsGroup>
+    </div>
+  )
+}
+
+function ShortcutsSection() {
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="Keyboard shortcuts">
+        {GHOST_SHORTCUTS.map((shortcut) => (
+          <SettingsRow
+            key={shortcut.label}
+            title={shortcut.label}
+            subtitle={shortcut.description}
+          >
+            <kbd className="inline-flex h-7 items-center rounded-[6px] bg-[#272729] px-2.5 font-sans text-[12px] text-[#C8C8CC]">
+              {shortcut.keys}
+            </kbd>
+          </SettingsRow>
+        ))}
+      </SettingsGroup>
+    </div>
+  )
+}
+
+function AboutSection({ data }: { data: SettingsData }) {
   const { status } = useWorkspace()
-  const { save, pending } = useSave()
-  const [model, setModel] = React.useState(
-    data.defaultModel.source === "local" ? (data.defaultModel.value ?? "") : ""
-  )
-  const [steps, setSteps] = React.useState(
-    data.maxSteps.source === "local" ? (data.maxSteps.value ?? "") : ""
-  )
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-surface/50 p-4">
-      <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
-        <label className="flex flex-col gap-1.5">
-          <span className="flex items-center justify-between">
-            <span className="label-mono">Default model</span>
-            <SourceBadge setting={data.defaultModel} unset="auto" />
+    <div className="flex flex-col gap-4">
+      <SettingsGroup title="Ghost">
+        <SettingsRow title="Version" subtitle="Desktop app for talking to AI bots.">
+          <span className="text-[12px] text-[#9A9AA0] tabular-nums">
+            v{status.version}
           </span>
-          <ModelPicker
-            value={model}
-            onChange={setModel}
-            providers={status.providerOptions}
-            allowDefault={data.defaultModel.source === "env" || !data.defaultModel.set}
-            defaultSpec={
-              data.defaultModel.source === "env"
-                ? data.defaultModel.value
-                : data.resolvedDefaultModel
-            }
-          />
-          <ModelSightNote
-            spec={
-              model ||
-              (data.defaultModel.source === "env"
-                ? data.defaultModel.value
-                : data.resolvedDefaultModel)
-            }
-          />
-          <span className="text-[11.5px] text-muted-foreground">
-            Used by every agent that doesn&apos;t pick its own.
-            {data.defaultModel.source === "env" &&
-              " Currently set by XIRYN_DEFAULT_MODEL in .env."}
-          </span>
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className="flex items-center justify-between">
-            <span className="label-mono">Max steps</span>
-            <SourceBadge setting={data.maxSteps} />
-          </span>
-          <TextInput
-            value={steps}
-            onChange={setSteps}
-            placeholder={data.maxSteps.value ?? "40"}
-          />
-          <span className="text-[11.5px] text-muted-foreground">
-            Per turn, before it stops.
-          </span>
-        </label>
-      </div>
-      <div>
-        <Button
-          size="sm"
-          disabled={pending}
-          onClick={() =>
-            save({ "model.default": model || null, "agent.maxSteps": steps || null })
-          }
+        </SettingsRow>
+        <SettingsRow
+          title="Local database"
+          subtitle="All threads, issues, and memories live on this computer."
         >
-          {pending && <Spinner data-icon="inline-start" />}
-          Save
-        </Button>
-      </div>
+          <span className="max-w-[280px] truncate font-mono text-[11px] text-[#9A9AA0]">
+            {data.dbPath}
+          </span>
+        </SettingsRow>
+        <SettingsRow
+          title="Design"
+          subtitle="A · Quiet — dark neutral grey, zero blue, local-first."
+        >
+          <span className="text-[12px] text-[#9A9AA0]">Helvetica Neue</span>
+        </SettingsRow>
+      </SettingsGroup>
     </div>
   )
 }
 
-/* ─────────────────────────── updates ───────────────────────────── */
-
-function UpdateCheck({ enabled }: { enabled: boolean }) {
-  const { save, pending } = useSave()
-  return (
-    <label className="flex items-start gap-2.5 rounded-xl border bg-surface/50 p-4">
-      <Checkbox
-        checked={enabled}
-        disabled={pending}
-        onCheckedChange={(checked) =>
-          save(
-            { "updates.check": checked ? null : "off" },
-            checked ? "Update check on" : "Update check off"
-          )
-        }
-        className="mt-0.5"
-      />
-      <span className="flex flex-col gap-0.5">
-        <span className="text-[13px] font-medium">Check GitHub for updates</span>
-        <span className="text-[12px] leading-relaxed text-muted-foreground">
-          When you open it, Xiryn asks GitHub&apos;s public API whether a newer version is
-          out and how many stars the project has, to show an Update button. It&apos;s the
-          only request Xiryn makes on its own, and it sends nothing about you.
-        </span>
-      </span>
-    </label>
-  )
-}
-
-function DesktopNotify({ enabled }: { enabled: boolean }) {
-  const { save, pending } = useSave()
-  return (
-    <label className="flex items-start gap-2.5 rounded-xl border bg-surface/50 p-4">
-      <Checkbox
-        checked={enabled}
-        disabled={pending}
-        onCheckedChange={(checked) =>
-          save(
-            { "notify.desktop": checked ? null : "off" },
-            checked ? "Desktop notifications on" : "Desktop notifications off"
-          )
-        }
-        className="mt-0.5"
-      />
-      <span className="flex flex-col gap-0.5">
-        <span className="text-[13px] font-medium">
-          Desktop notifications in the background
-        </span>
-        <span className="text-[12px] leading-relaxed text-muted-foreground">
-          When no Xiryn tab is open — a routine finishing overnight, an agent that needs
-          you while Xiryn runs in the background — your computer shows the notification
-          itself.
-        </span>
-      </span>
-    </label>
-  )
-}
-
-/* ──────────────────────────── page ─────────────────────────────── */
+/* ─────────────────────────── main shell ─────────────────────────── */
 
 export function SettingsForm({
   data,
-  telegram,
+  ghost: initialGhost,
 }: {
   data: SettingsData
-  telegram: React.ReactNode
+  ghost: GhostSettings
 }) {
-  const nav = [
-    ["model", "Model"],
-    ["local", "Local models"],
-    ["providers", "Providers"],
-    ["integrations", "Integrations"],
-    ["vault", "Vault"],
-    ["remote", "Remote access"],
-    ["system", "System"],
-  ]
+  const router = useRouter()
+  const { status } = useWorkspace()
+  const [section, setSection] = React.useState<SettingsSectionId>("general")
+  const [prevInitial, setPrevInitial] = React.useState<GhostSettings>(initialGhost)
+  const [ghost, setGhost] = React.useState<GhostSettings>(initialGhost)
+  const [savingKey, setSavingKey] = React.useState<string | null>(null)
+
+  if (initialGhost !== prevInitial) {
+    setPrevInitial(initialGhost)
+    setGhost(initialGhost)
+  }
+
+  const updateSettings = async (
+    patch: Record<string, string | null>,
+    message?: string
+  ): Promise<boolean> => {
+    const firstKey = Object.keys(patch)[0] ?? null
+    setSavingKey(firstKey)
+
+    // Optimistic state update for toggles and dropdowns
+    setGhost((current) => {
+      const next = structuredClone(current)
+      for (const [key, value] of Object.entries(patch)) {
+        if (key === "ghost.open_at_login") next.general.openAtLogin = value === "on"
+        else if (key === "ghost.keep_bot_on_desktop")
+          next.general.keepBotOnDesktop = value === "on"
+        else if (key === "ghost.desktop_bot" && value)
+          next.general.desktopBot = value as DesktopBotOption
+        else if (key === "ghost.language" && value)
+          next.general.language = value as GhostLanguageOption
+        else if (key === "ghost.return_sends") next.general.returnSends = value === "on"
+        else if (key === "ghost.show_todo_list")
+          next.general.showTodoList = value === "on"
+        else if (key === "ghost.auto_compact") next.general.autoCompact = value === "on"
+        else if (key === "ghost.default_voice" && value)
+          next.voice.defaultVoice = value as GhostVoiceOption
+        else if (key === "elevenlabs_voice_id") next.voice.elevenLabsVoiceId = value ?? ""
+        else if (key === "ghost.call_language" && value)
+          next.voice.callLanguage = value as CallLanguageOption
+        else if (key === "spotify_client_id") next.music.spotifyClientId = value ?? ""
+        else if (key === "ghost.spotify_connected")
+          next.music.spotifyConnected = value === "on"
+      }
+      return next
+    })
+
+    try {
+      await saveSettings(patch)
+      if (message) toast.add({ type: "success", title: message })
+      router.refresh()
+      return true
+    } catch (error) {
+      setGhost(initialGhost)
+      toast.add({
+        type: "error",
+        title: "Couldn't save setting",
+        description: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    } finally {
+      setSavingKey(null)
+    }
+  }
+
+  const activeLabel =
+    SETTINGS_SECTIONS.find((item) => item.id === section)?.label ?? "General"
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-10 px-6 py-12 lg:grid-cols-[180px_1fr]">
-      <nav className="hidden flex-col gap-0.5 lg:sticky lg:top-12 lg:flex lg:self-start">
-        <span className="label-mono mb-2 px-2">{"// settings"}</span>
-        {nav.map(([id, label]) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            className="rounded-md px-2 py-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+    <div className="gh fixed inset-0 z-30 flex bg-[#0E0E10] text-[#F2F2F3]">
+      <nav
+        aria-label="Settings"
+        className="flex w-[232px] shrink-0 flex-col gap-6 bg-[#141416] p-3"
+      >
+        <div className="flex h-8 items-center gap-[10px]">
+          <Link
+            href="/"
+            aria-label="Back to chat"
+            className="flex size-8 items-center justify-center rounded-full bg-[#222226] text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
           >
-            {label}
-          </a>
-        ))}
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M13 8H3M7 4L3 8l4 4" />
+            </svg>
+          </Link>
+          <span className="text-[15px] font-medium text-[#F2F2F3]">Settings</span>
+        </div>
+
+        <div className="flex flex-col gap-[2px]">
+          {SETTINGS_SECTIONS.map((item) => {
+            const active = section === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setSection(item.id)}
+                className={cn(
+                  "flex h-[36px] items-center rounded-[8px] px-[10px] text-left text-[13px] transition-colors",
+                  active
+                    ? "bg-[#222226] font-medium text-[#F2F2F3]"
+                    : "text-[#C8C8CC] hover:bg-[#1A1A1D] hover:text-[#F2F2F3]"
+                )}
+              >
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="mt-auto px-2 pb-1">
+          <span className="gh-status" data-state={status.ready ? "on" : "off"}>
+            {status.ready ? "Connected" : "Not connected"}
+          </span>
+        </div>
       </nav>
 
-      <div className="flex min-w-0 flex-col gap-12">
-        <header className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-          <p className="max-w-2xl text-[13.5px] leading-relaxed text-muted-foreground">
-            Keys can live in{" "}
-            <code className="rounded-sm bg-muted px-1 font-mono text-[12px]">.env</code>{" "}
-            or be saved here. Values saved here take precedence and are stored only in
-            your local database — the browser only ever sees masked versions.
-          </p>
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <header className="flex h-[56px] shrink-0 items-center px-6">
+          <div className="mx-auto w-full max-w-[680px]">
+            <h1 className="m-0 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
+              {activeLabel}
+            </h1>
+          </div>
         </header>
 
-        <Section
-          id="model"
-          kicker="01 · model"
-          title="Default model"
-          description="Agents think with this model unless they're configured with their own. Any provider/model pair works, including local models."
-        >
-          <ModelSection data={data} />
-        </Section>
-
-        <Section
-          id="local"
-          kicker="02 · local models"
-          title="Local models"
-          description="Run agents for free on this computer. Download a model with one click and make it the default."
-        >
-          <LocalModelsCard />
-        </Section>
-
-        <Section
-          id="providers"
-          kicker="03 · providers"
-          title="Model providers"
-          description="Bring your own keys. Configure as many providers as you like and mix them across agents. Local runtimes (Ollama, LM Studio) need only an endpoint."
-        >
-          <div className="divide-y overflow-hidden rounded-xl border bg-surface/50">
-            {data.providers.map((provider) => (
-              <ProviderRow key={provider.id} provider={provider} />
-            ))}
+        <div className="flex flex-1 flex-col items-center px-6 pb-8">
+          <div className="w-full max-w-[680px]">
+            {section === "general" && (
+              <GeneralSection
+                ghost={ghost}
+                onUpdate={updateSettings}
+                savingKey={savingKey}
+              />
+            )}
+            {section === "bots" && <BotsSection />}
+            {section === "voice" && (
+              <VoiceSection
+                ghost={ghost}
+                onUpdate={updateSettings}
+                savingKey={savingKey}
+              />
+            )}
+            {section === "music" && (
+              <MusicSection
+                ghost={ghost}
+                onUpdate={updateSettings}
+                savingKey={savingKey}
+              />
+            )}
+            {section === "usage" && (
+              <UsageSection
+                data={data}
+                ghost={ghost}
+                onUpdate={updateSettings}
+                savingKey={savingKey}
+              />
+            )}
+            {section === "shortcuts" && <ShortcutsSection />}
+            {section === "about" && <AboutSection data={data} />}
           </div>
-        </Section>
-
-        <Section
-          id="integrations"
-          kicker="04 · integrations"
-          title="Workstations & web"
-          description="Agents' machines run in Docker on this computer. Firecrawl is optional: without it agents search and read the web only by browsing."
-        >
-          <WorkstationCard data={data} />
-          <IntegrationCard
-            name="Firecrawl"
-            kind="firecrawl"
-            href="https://www.firecrawl.dev/app/api-keys"
-            description="Web search and clean page extraction for every agent. For a Firecrawl server of your own, set its API URL; the key is then optional."
-            fields={[
-              {
-                key: "firecrawl.apiKey",
-                label: "API key",
-                setting: data.firecrawl.apiKey,
-                secret: true,
-              },
-              {
-                key: "firecrawl.apiUrl",
-                label: "API URL",
-                setting: data.firecrawl.apiUrl,
-              },
-            ]}
-          />
-        </Section>
-
-        <Section
-          id="vault"
-          kicker="05 · vault"
-          title="Vault"
-          description="What agents may use on your behalf — encrypted here, never shown to them."
-        >
-          <VaultPanel />
-        </Section>
-
-        <Section
-          id="remote"
-          kicker="06 · remote access"
-          title="Telegram"
-          description="Talk to your agents from anywhere. Xiryn polls Telegram from this machine — no public URL, no port forwarding, no tunnel."
-        >
-          {telegram}
-        </Section>
-
-        <Section
-          id="system"
-          kicker="07 · system"
-          title="System"
-          description="Where your data lives and what Xiryn is running on."
-        >
-          <div className="divide-y rounded-xl border bg-surface/50 font-mono text-[12px]">
-            {[
-              ["database", data.dbPath],
-              ["agents", data.counts.agents],
-              ["squads", data.counts.squads],
-              ["threads", data.counts.threads],
-              ["messages", data.counts.messages],
-              ["memories", data.counts.memories],
-              ["allowed hosts", data.allowedHosts ?? "localhost only"],
-            ].map(([label, value]) => (
-              <div
-                key={String(label)}
-                className="flex items-baseline justify-between gap-4 px-4 py-2"
-              >
-                <span className="text-muted-foreground">{label}</span>
-                <span className="min-w-0 truncate text-right">{String(value)}</span>
-              </div>
-            ))}
-          </div>
-          <DesktopNotify enabled={data.desktopNotify} />
-          <UpdateCheck enabled={data.updateChecks} />
-        </Section>
+        </div>
       </div>
     </div>
   )

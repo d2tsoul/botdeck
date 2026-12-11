@@ -1,8 +1,11 @@
 "use server"
 
+import { eq } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 
-import { isWritableSetting, setSetting } from "@/lib/config"
+import { db } from "@/db"
+import { settings } from "@/db/schema"
+import { describeSetting, isWritableSetting, maskSecret, setSetting } from "@/lib/config"
 import { modelSight } from "@/lib/providers/capabilities"
 import { getProviderMeta, parseModelSpec, type ProviderId } from "@/lib/providers/catalog"
 import { discoverModels } from "@/lib/providers/discover"
@@ -12,10 +15,182 @@ function reason(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
+const GHOST_TOGGLE_KEYS = new Set([
+  "ghost.open_at_login",
+  "ghost.keep_bot_on_desktop",
+  "ghost.return_sends",
+  "ghost.show_todo_list",
+  "ghost.auto_compact",
+  "ghost.spotify_connected",
+])
+
+const GHOST_ENUM_VALUES: Record<string, readonly string[]> = {
+  "ghost.desktop_bot": ["Verdia", "GPT-chan"],
+  "ghost.language": ["English", "Russian"],
+  "ghost.default_voice": [
+    "Female · English",
+    "Female · Russian",
+    "Male · English",
+    "Male · Russian",
+  ],
+  "ghost.call_language": ["Auto", "English", "Russian"],
+}
+
+const GHOST_STRING_KEYS = new Set([
+  "elevenlabs_api_key",
+  "elevenlabs_voice_id",
+  "spotify_client_id",
+  "openrouter_api_key",
+])
+
+function isGhostSettingKey(key: string): boolean {
+  return (
+    GHOST_TOGGLE_KEYS.has(key) || key in GHOST_ENUM_VALUES || GHOST_STRING_KEYS.has(key)
+  )
+}
+
+function readRawSetting(key: string): string | undefined {
+  const row = db.select().from(settings).where(eq(settings.key, key)).get()
+  return row?.value || undefined
+}
+
+function writeRawSetting(key: string, value: string | null) {
+  const trimmed = value?.trim()
+  if (!trimmed) {
+    db.delete(settings).where(eq(settings.key, key)).run()
+    return
+  }
+  db.insert(settings)
+    .values({ key, value: trimmed, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: trimmed, updatedAt: new Date() },
+    })
+    .run()
+}
+
+export type SecretFieldView = {
+  set: boolean
+  masked: string | null
+}
+
+export type DesktopBotOption = "Verdia" | "GPT-chan"
+export type GhostLanguageOption = "English" | "Russian"
+export type GhostVoiceOption =
+  "Female · English" | "Female · Russian" | "Male · English" | "Male · Russian"
+export type CallLanguageOption = "Auto" | "English" | "Russian"
+
+export type GhostSettings = {
+  general: {
+    openAtLogin: boolean
+    keepBotOnDesktop: boolean
+    desktopBot: DesktopBotOption
+    language: GhostLanguageOption
+    returnSends: boolean
+    showTodoList: boolean
+    autoCompact: boolean
+  }
+  voice: {
+    elevenLabsApiKey: SecretFieldView
+    defaultVoice: GhostVoiceOption
+    elevenLabsVoiceId: string
+    callLanguage: CallLanguageOption
+  }
+  music: {
+    spotifyClientId: string
+    spotifyConnected: boolean
+  }
+  usage: {
+    openRouterApiKey: SecretFieldView
+  }
+}
+
+function readToggle(key: string, fallback: boolean): boolean {
+  const raw = readRawSetting(key)
+  if (raw === "on") return true
+  if (raw === "off") return false
+  return fallback
+}
+
+function readEnum<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  const raw = readRawSetting(key)
+  return raw && allowed.includes(raw as T) ? (raw as T) : fallback
+}
+
+// Secrets are always masked before leaving the server
+export async function getGhostSettings(): Promise<GhostSettings> {
+  const elevenLabsRaw = readRawSetting("elevenlabs_api_key")
+  const openRouterRaw = readRawSetting("openrouter_api_key")
+  const providerOpenRouter = describeSetting("provider.openrouter.apiKey")
+
+  return {
+    general: {
+      openAtLogin: readToggle("ghost.open_at_login", true),
+      keepBotOnDesktop: readToggle("ghost.keep_bot_on_desktop", true),
+      desktopBot: readEnum(
+        "ghost.desktop_bot",
+        ["Verdia", "GPT-chan"] as const,
+        "GPT-chan"
+      ),
+      language: readEnum("ghost.language", ["English", "Russian"] as const, "English"),
+      returnSends: readToggle("ghost.return_sends", true),
+      showTodoList: readToggle("ghost.show_todo_list", true),
+      autoCompact: readToggle("ghost.auto_compact", false),
+    },
+    voice: {
+      elevenLabsApiKey: {
+        set: Boolean(elevenLabsRaw),
+        masked: maskSecret(elevenLabsRaw),
+      },
+      defaultVoice: readEnum(
+        "ghost.default_voice",
+        [
+          "Female · English",
+          "Female · Russian",
+          "Male · English",
+          "Male · Russian",
+        ] as const,
+        "Female · English"
+      ),
+      elevenLabsVoiceId: readRawSetting("elevenlabs_voice_id") ?? "",
+      callLanguage: readEnum(
+        "ghost.call_language",
+        ["Auto", "English", "Russian"] as const,
+        "Auto"
+      ),
+    },
+    music: {
+      spotifyClientId: readRawSetting("spotify_client_id") ?? "",
+      spotifyConnected: readToggle("ghost.spotify_connected", false),
+    },
+    usage: {
+      openRouterApiKey: openRouterRaw
+        ? { set: true, masked: maskSecret(openRouterRaw) }
+        : { set: providerOpenRouter.set, masked: providerOpenRouter.value },
+    },
+  }
+}
+
 // Values are only ever written here and read on the server; the browser
 // only ever sees masked versions of secrets
 export async function saveSettings(values: Record<string, string | null>) {
   for (const [key, value] of Object.entries(values)) {
+    if (isGhostSettingKey(key)) {
+      const trimmed = value?.trim() ?? null
+      if (GHOST_TOGGLE_KEYS.has(key) && trimmed && !/^(on|off)$/.test(trimmed)) {
+        throw new Error(`${key} must be either on or off.`)
+      }
+      const allowed = GHOST_ENUM_VALUES[key]
+      if (allowed && trimmed && !allowed.includes(trimmed)) {
+        throw new Error(`Invalid value for ${key}.`)
+      }
+      writeRawSetting(key, trimmed)
+      if (key === "openrouter_api_key") {
+        setSetting("provider.openrouter.apiKey", trimmed)
+      }
+      continue
+    }
+
     if (!isWritableSetting(key)) throw new Error(`Unknown setting: ${key}`)
     if (key === "model.default" && value && !parseModelSpec(value.trim())) {
       throw new Error(
