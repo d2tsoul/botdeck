@@ -3,10 +3,9 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { formatDistanceToNowStrict } from "date-fns"
 import {
+  ActivityIcon,
   ArrowUpIcon,
-  BotIcon,
   ChevronDownIcon,
   FolderTreeIcon,
   LayoutGridIcon,
@@ -19,9 +18,7 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { createThread } from "@/actions/threads"
 import { Glyph } from "@/components/glyph"
-import { StarterTeamButton } from "@/components/home/actions"
 import { IssueView } from "@/components/issues/issue-view"
 import { FloatingPetHost } from "@/components/pet/desktop-pet-launcher"
 import { AnimatedTabs, type AnimatedTabItem } from "@/components/ui/animated-tabs"
@@ -37,17 +34,19 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { Spinner } from "@/components/ui/spinner"
-import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { BotInfoPanel } from "@/components/workbench/bot-info-panel"
+import {
+  ActivityPanel,
+  workerSessionHref,
+  type WorkerView,
+} from "@/components/workbench/activity-panel"
 import { FileViewer } from "@/components/workbench/file-viewer"
 import { useWorkspace } from "@/components/workspace/context"
 import { cn } from "@/lib/utils"
 
 type MiddleMode = "chat" | "issues"
 
-type RightTab = "info" | "files"
+type RightTab = "activity" | "files"
 
 const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
   { id: "chat", label: "Chat", icon: <MessageSquareIcon className="size-3.5" /> },
@@ -55,7 +54,7 @@ const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
 ]
 
 const RIGHT_TABS: ReadonlyArray<AnimatedTabItem<RightTab>> = [
-  { id: "info", label: "Info", icon: <BotIcon className="size-3.5" /> },
+  { id: "activity", label: "Activity", icon: <ActivityIcon className="size-3.5" /> },
   { id: "files", label: "Files", icon: <FolderTreeIcon className="size-3.5" /> },
 ]
 
@@ -103,16 +102,18 @@ function CornerButton({
 
 function RightSidebar({
   agentId,
+  onSelectWorker,
   onOpenIssues,
   onEditBot,
   onClose,
 }: {
   agentId: string | null
+  onSelectWorker: (worker: WorkerView) => void
   onOpenIssues: () => void
   onEditBot?: () => void
   onClose: () => void
 }) {
-  const [tab, setTab] = React.useState<RightTab>("info")
+  const [tab, setTab] = React.useState<RightTab>("activity")
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface/40">
@@ -137,11 +138,19 @@ function RightSidebar({
           <XIcon />
         </CornerButton>
       </div>
-      {/* Panels stay mounted so open files and state survive tab switches */}
+      {/* Panels stay mounted so open files and worker polling survive tab switches */}
       <div
-        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "info" && "hidden")}
+        className={cn(
+          "min-h-0 flex-1 animate-panel-enter",
+          tab !== "activity" && "hidden"
+        )}
       >
-        <BotInfoPanel agentId={agentId} onOpenIssues={onOpenIssues} />
+        <ActivityPanel
+          agentId={agentId}
+          onSelectWorker={onSelectWorker}
+          onOpenIssues={onOpenIssues}
+          onEditBot={onEditBot}
+        />
       </div>
       <div
         className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "files" && "hidden")}
@@ -171,7 +180,6 @@ export function BotDeckHome({
     () => nav.agents[0]?.id ?? null
   )
   const [rightOpen, setRightOpen] = React.useState(workbenchOpen)
-  const [startingAgentId, setStartingAgentId] = React.useState<string | null>(null)
   const [draft, setDraft] = React.useState("")
 
   const activeAgent =
@@ -199,37 +207,19 @@ export function BotDeckHome({
     ? () => openAgentDialog({ agent: activeAgent })
     : undefined
 
-  // Opens the bot's latest thread, or starts one carrying what was typed
-  // as an unsent draft so the composer picks it up on arrival
-  const startChat = async (agentId: string, draft: string) => {
-    const agent = nav.agents.find((candidate) => candidate.id === agentId)
-    if (!draft && agent?.latestThreadId) {
-      router.push(`/a/${agentId}/${agent.latestThreadId}`)
-      return
+  // 1 Agent = 1 Session: open /a/<agentId> directly, carrying any typed draft
+  const openAgentChat = (agent: (typeof nav.agents)[number], text: string) => {
+    if (text && agent.latestThreadId) {
+      try {
+        sessionStorage.setItem(`xiryn:draft:${agent.latestThreadId}`, text)
+      } catch {}
     }
-    setStartingAgentId(agentId)
-    try {
-      const id = await createThread({ agentId })
-      if (draft) {
-        try {
-          sessionStorage.setItem(`xiryn:draft:${id}`, draft)
-        } catch {}
-      }
-      router.push(`/a/${agentId}/${id}`)
-    } catch (error) {
-      toast.add({
-        type: "error",
-        title: "Couldn't start a new thread",
-        description: error instanceof Error ? error.message : String(error),
-      })
-      setStartingAgentId(null)
-    }
+    router.push(`/a/${agent.id}`)
   }
 
-  const recentThreads = activeAgent
-    ? nav.threads.filter((thread) => thread.agentId === activeAgent.id).slice(0, 4)
-    : []
-  const starting = !!activeAgent && startingAgentId === activeAgent.id
+  const openWorkerDialogue = (worker: WorkerView) => {
+    router.push(workerSessionHref(worker))
+  }
 
   const chatPane = (
     <div className="h-full min-h-0 overflow-y-auto">
@@ -242,12 +232,20 @@ export function BotDeckHome({
           <div className="flex flex-col gap-1">
             <h1 className="flex items-center justify-center gap-1.5 text-xl font-semibold tracking-tight">
               {activeAgent.name}
-              {activeAgent.busy && (
+              {activeAgent.workingCount > 0 ? (
+                <span
+                  title={`${activeAgent.workingCount} active worker${activeAgent.workingCount === 1 ? "" : "s"}`}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-500 tabular-nums"
+                >
+                  <span className="size-1.5 animate-pulse-dot rounded-full bg-emerald-400" />
+                  {activeAgent.workingCount}
+                </span>
+              ) : activeAgent.busy ? (
                 <span
                   title="Working"
                   className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel"
                 />
-              )}
+              ) : null}
             </h1>
             <p className="line-clamp-1 text-[13px] text-muted-foreground">
               {activeAgent.role}
@@ -256,45 +254,34 @@ export function BotDeckHome({
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              void startChat(activeAgent.id, draft.trim())
+              openAgentChat(activeAgent, draft.trim())
             }}
             className="flex w-full items-center gap-2 rounded-[26px] border border-border/80 bg-elevated/90 py-2 pr-2 pl-4 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.45)] transition-colors focus-within:border-input"
           >
             <input
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={`Start a chat with ${activeAgent.name}`}
-              aria-label={`Start a chat with ${activeAgent.name}`}
+              placeholder={`Message ${activeAgent.name}…`}
+              aria-label={`Message ${activeAgent.name}`}
               className="h-8 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
             />
             <button
               type="submit"
-              disabled={starting}
-              aria-label={`Start a chat with ${activeAgent.name}`}
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground text-background transition-[transform,opacity] duration-150 ease-out hover:scale-105 active:scale-95 disabled:opacity-40 motion-reduce:transition-none"
+              aria-label={`Open ${activeAgent.name} session`}
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground text-background transition-[transform,opacity] duration-150 ease-out hover:scale-105 active:scale-95 motion-reduce:transition-none"
             >
-              {starting ? <Spinner /> : <ArrowUpIcon className="size-4" />}
+              <ArrowUpIcon className="size-4" />
             </button>
           </form>
-          {recentThreads.length > 0 && (
-            <div className="flex flex-wrap justify-center gap-2">
-              {recentThreads.map((thread) => (
-                <Link
-                  key={thread.id}
-                  href={`/a/${activeAgent.id}/${thread.id}`}
-                  title={thread.preview ?? undefined}
-                  className="inline-flex max-w-60 items-center gap-1.5 rounded-full border border-border/70 bg-surface/50 px-3 py-1 text-[12px] text-muted-foreground transition-colors hover:border-input hover:text-foreground"
-                >
-                  <MessageSquareIcon className="size-3 shrink-0" />
-                  <span className="truncate">{thread.title ?? "New thread"}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-faint">
-                    {formatDistanceToNowStrict(new Date(thread.activeAt))}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          )}
           <div className="flex items-center gap-3 text-[12px] text-faint">
+            <Link
+              href={`/a/${activeAgent.id}`}
+              className="inline-flex items-center gap-1 text-foreground/80 transition-colors hover:text-foreground"
+            >
+              <MessageSquareIcon className="size-3.5" />
+              Open session
+            </Link>
+            <span aria-hidden="true">·</span>
             <button
               type="button"
               onClick={() => openAgentDialog()}
@@ -327,17 +314,14 @@ export function BotDeckHome({
       ) : (
         <div className="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-6 py-10">
           <div className="flex w-full flex-col items-center gap-4 rounded-2xl border border-border/70 bg-surface/50 p-6 text-center">
-            <span className="text-[15px] font-semibold">Start with a team</span>
+            <span className="text-[15px] font-semibold">Create your first bot</span>
             <span className="text-[12.5px] leading-relaxed text-muted-foreground">
-              Atlas (browser and desktop), Vega (research), Rigel (code) and Lyra (data),
-              together in one squad. Ask the squad anything and they hand it to whoever
-              fits.
+              Each bot has one persistent session and spawns parallel Claude Code or
+              Antigravity workers for every task.
             </span>
-            <StarterTeamButton className="rounded-full" />
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
-                variant="ghost"
                 className="rounded-full"
                 onClick={() => openAgentDialog()}
               >
@@ -367,6 +351,7 @@ export function BotDeckHome({
           activeAgentId={activeAgentId}
           agents={issueAgents}
           defaultScope="all"
+          onOpenWorker={openWorkerDialogue}
         />
       )}
     </div>
@@ -438,6 +423,7 @@ export function BotDeckHome({
           <ResizablePanel id="home-right" defaultSize="36%" minSize="24%" maxSize="58%">
             <RightSidebar
               agentId={activeAgentId}
+              onSelectWorker={openWorkerDialogue}
               onOpenIssues={() => setMode("issues")}
               onEditBot={editActiveAgent}
               onClose={toggleRightSidebar}
