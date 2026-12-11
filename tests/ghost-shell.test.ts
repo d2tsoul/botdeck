@@ -402,7 +402,7 @@ describe("Templates, Routines and Feedback are gone", () => {
     "components/workspace/sidebar.tsx",
     "components/workspace/command-palette.tsx",
     "components/workspace/mobile-nav.tsx",
-    "components/workspace/botdeck-home.tsx",
+    "components/workspace/empty-workspace.tsx",
     "app/(workspace)/layout.tsx",
   ]
 
