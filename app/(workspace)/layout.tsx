@@ -1,8 +1,9 @@
-import { headers } from "next/headers"
+import { Suspense } from "react"
 
 import { AgentDialog } from "@/components/dialogs/agent-dialog"
 import { PlansDialog } from "@/components/dialogs/plans-dialog"
 import { SquadDialog } from "@/components/dialogs/squad-dialog"
+import { PersistentRightPanel } from "@/components/workbench/persistent-right-panel"
 import { CommandPalette } from "@/components/workspace/command-palette"
 import { WorkspaceProvider } from "@/components/workspace/context"
 import { MobileNav } from "@/components/workspace/mobile-nav"
@@ -10,13 +11,11 @@ import { NotificationsProvider } from "@/components/workspace/notifier"
 import { Sidebar } from "@/components/workspace/sidebar"
 import { getNavigation, getSystemStatus } from "@/queries/workspace"
 
-export default async function WorkspaceLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   const nav = getNavigation()
-  const status = { ...getSystemStatus(), host: (await headers()).get("host") }
+  // No request headers here: reading them forced a dynamic layout render on
+  // every navigation. Host-aware UI falls back to the local host client-side.
+  const status = { ...getSystemStatus(), host: null }
 
   return (
     <WorkspaceProvider nav={nav} status={status}>
@@ -36,6 +35,10 @@ export default async function WorkspaceLayout({
             <MobileNav />
             {children}
           </main>
+          {/* Persistent shell: survives bot / thread / Chat <-> Issues switches */}
+          <Suspense fallback={null}>
+            <PersistentRightPanel />
+          </Suspense>
         </div>
         <CommandPalette />
         <AgentDialog />

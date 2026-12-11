@@ -8,6 +8,7 @@ import { createAgentThread } from "@/actions/threads"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useCachedFetch } from "@/lib/client-cache"
 import { useWorkspace } from "@/components/workspace/context"
 import { cn } from "@/lib/utils"
 
@@ -249,17 +250,22 @@ function ThreadRow({
   thread,
   active,
   onOpen,
+  onPrefetch,
 }: {
   agentId: string
   thread: ThreadRowView
   active: boolean
   onOpen: (href: string) => void
+  onPrefetch?: (href: string) => void
 }) {
+  const href = threadHref(agentId, thread.id)
   return (
     <button
       type="button"
       aria-current={active ? "page" : undefined}
-      onClick={() => onOpen(threadHref(agentId, thread.id))}
+      onClick={() => onOpen(href)}
+      onMouseEnter={() => onPrefetch?.(href)}
+      onFocus={() => onPrefetch?.(href)}
       className={cn(ROW, "flex-col items-stretch gap-0.5", active && "bg-[#222226]")}
     >
       <span className="flex items-center gap-2">
@@ -281,7 +287,24 @@ function ThreadRow({
 
 /* ─────────────────────────── ActivityPanel ──────────────────────── */
 
-export function ActivityPanel({
+export function workersCacheKey(agentId: string): string {
+  return `workers:${agentId}`
+}
+
+const NO_WORKERS: WorkerView[] = []
+
+async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> {
+  const res = await fetch(`/api/workers?agentId=${encodeURIComponent(agentId)}`, {
+    cache: "no-store",
+  })
+  if (!res.ok) throw new Error(`Couldn't load workers (${res.status})`)
+  const data = (await res.json()) as WorkersApiPayload
+  return Array.isArray(data.workers) ? data.workers : []
+}
+
+// Memoized + cache-backed: switching bots shows that bot's cached workers
+// immediately while a background revalidation runs
+export const ActivityPanel = React.memo(function ActivityPanel({
   agentId,
   activeWorkerId = null,
   activeThreadId = null,
@@ -301,9 +324,14 @@ export function ActivityPanel({
   const { nav, status } = useWorkspace()
   const agent = agentId ? (nav.agents.find((a) => a.id === agentId) ?? null) : null
 
-  const [workers, setWorkers] = React.useState<WorkerView[]>([])
-  const [loading, setLoading] = React.useState(Boolean(agentId))
-  const [localTick, setLocalTick] = React.useState(0)
+  const workersQuery = useCachedFetch(
+    agentId ? workersCacheKey(agentId) : null,
+    () => fetchAgentWorkers(agentId!),
+    { staleTimeMs: POLL_INTERVAL_MS }
+  )
+  const workers = workersQuery.data ?? NO_WORKERS
+  const loading = workersQuery.data === undefined && !workersQuery.error
+  const { refresh: refreshWorkers, mutate: setWorkers } = workersQuery
   const [threadsExpanded, setThreadsExpanded] = React.useState(false)
   const [creatingThread, setCreatingThread] = React.useState(false)
 
@@ -321,39 +349,29 @@ export function ActivityPanel({
     return () => window.removeEventListener(SPAWN_WORKER_EVENT, open)
   }, [])
 
+  // Explicit refresh requests (turn finished, worker marked done)
+  const lastRefreshKey = React.useRef(refreshKey)
+  React.useEffect(() => {
+    if (refreshKey === lastRefreshKey.current) return
+    lastRefreshKey.current = refreshKey
+    void refreshWorkers()
+  }, [refreshKey, refreshWorkers])
+
+  // Background polling, only while the tab is visible
   React.useEffect(() => {
     if (!agentId) return
-
-    let cancelled = false
-    let controller = new AbortController()
-
-    const fetchActivity = async () => {
-      controller.abort()
-      controller = new AbortController()
-      try {
-        const res = await fetch(`/api/workers?agentId=${encodeURIComponent(agentId)}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        })
-        if (!res.ok) return
-        const data = (await res.json()) as WorkersApiPayload
-        if (!cancelled && Array.isArray(data.workers)) setWorkers(data.workers)
-      } catch {
-        // Ignore abort / transient polling failures
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshWorkers()
+    }, POLL_INTERVAL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshWorkers()
     }
-
-    void fetchActivity()
-    const timer = window.setInterval(() => void fetchActivity(), POLL_INTERVAL_MS)
-
+    document.addEventListener("visibilitychange", onVisible)
     return () => {
-      cancelled = true
-      controller.abort()
       window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
     }
-  }, [agentId, refreshKey, localTick])
+  }, [agentId, refreshWorkers])
 
   const { working, finished } = React.useMemo(() => partitionWorkers(workers), [workers])
   const threads = visibleRows(
@@ -378,8 +396,8 @@ export function ActivityPanel({
       const data = (await res.json()) as { worker: WorkerView }
       setSpawnTitle("")
       setSpawnOpen(false)
-      setWorkers((current) => [data.worker, ...current])
-      setLocalTick((n) => n + 1)
+      setWorkers((current = NO_WORKERS) => [data.worker, ...current])
+      void refreshWorkers()
       onSelectWorker(data.worker)
     } catch (error) {
       toast.add({
@@ -419,10 +437,7 @@ export function ActivityPanel({
   }
 
   return (
-    <div
-      key={agent.id}
-      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-2 py-3"
-    >
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-2 py-3">
       <section aria-label="Working">
         <div className={SECTION_HEAD}>
           <span>Working</span>
@@ -524,7 +539,8 @@ export function ActivityPanel({
             agentId={agent.id}
             thread={thread}
             active={!activeWorkerId && thread.id === activeThreadId}
-            onOpen={(href) => router.push(href)}
+            onOpen={(href) => React.startTransition(() => router.push(href))}
+            onPrefetch={(href) => router.prefetch(href)}
           />
         ))}
         {threads.hasMore && (
@@ -559,4 +575,4 @@ export function ActivityPanel({
       </section>
     </div>
   )
-}
+})
