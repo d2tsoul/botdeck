@@ -17,6 +17,11 @@ import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
 import { ImageCard } from "@/components/ghost/image-card"
+import {
+  MetricCard,
+  parseMetricCard,
+  type MetricItem,
+} from "@/components/ghost/metric-card"
 import { PriceCard } from "@/components/ghost/price-card"
 import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
 import { Glyph } from "@/components/glyph"
@@ -120,13 +125,27 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 
 /* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
 
+// Bot prose sits flat on the ground; only structured output gets a card
 export const BOT_BUBBLE_CLASS =
-  "max-w-[78%] rounded-[20px] bg-[#1A1A1D] px-4 py-3 text-[17px] leading-[1.5] text-[#F2F2F3]"
+  "w-full max-w-[92%] text-[17px] leading-[1.55] text-[#F2F2F3]"
 export const USER_BUBBLE_CLASS =
   "max-w-[78%] rounded-[22px] bg-[#303034] px-4 py-2.5 text-[17px] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]"
 
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+]
 
 function sameDay(a: Date, b: Date) {
   return (
@@ -243,8 +262,14 @@ export function ChatFileCard({
 // A local file the browser can't load: `file://…` or an absolute disk path
 // (`/Users/…`, `C:\…`); app-served `/api/…` URLs stay
 const LOCAL_TARGET = String.raw`(?:file:\/\/[^)\s>]+|\/(?!api\/|\/)[^)\s>]+|[A-Za-z]:\\[^)\s>]+)`
-const LOCAL_MD_IMAGE = new RegExp(String.raw`!\[[^\]]*\]\(\s*<?${LOCAL_TARGET}>?\s*\)`, "g")
-const LOCAL_MD_LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*<?file:\/\/[^)\s>]+>?\s*\)`, "g")
+const LOCAL_MD_IMAGE = new RegExp(
+  String.raw`!\[[^\]]*\]\(\s*<?${LOCAL_TARGET}>?\s*\)`,
+  "g"
+)
+const LOCAL_MD_LINK = new RegExp(
+  String.raw`\[([^\]]*)\]\(\s*<?file:\/\/[^)\s>]+>?\s*\)`,
+  "g"
+)
 const BARE_FILE_URL = /file:\/\/[^\s"'()<>\]]+\.(?:png|jpe?g|webp|gif)/gi
 
 // Older turns may hold agy's raw `![a](/Users/…/x.jpg)` / `[x](file:///…)`
@@ -275,8 +300,8 @@ function FilePart({ part }: { part: Extract<Part, { type: "file" }> }) {
   if (part.mediaType.startsWith("image/")) {
     return <ImageCard src={part.url} alt={part.filename ?? "Generated picture"} />
   }
-  const size = (part.providerMetadata as { file?: { size?: unknown } } | undefined)
-    ?.file?.size
+  const size = (part.providerMetadata as { file?: { size?: unknown } } | undefined)?.file
+    ?.size
   return (
     <ChatFileCard
       url={part.url}
@@ -363,9 +388,10 @@ export type TranscriptTextSegment =
       window?: MarketWindow
       initialData?: MarketSnapshot | null
     }
+  | { kind: "metric-card"; title?: string; items: MetricItem[] }
 
 const PRICE_CARD_MARKER_RE =
-  /```price-?card\s*\n([\s\S]*?)```|\[price-?card:([a-zA-Z0-9$/-]+)(?::(1H|4H|1D))?\]/gi
+  /```price-?card\s*\n([\s\S]*?)```|\[price-?card:([a-zA-Z0-9$/-]+)(?::(1H|4H|1D))?\]|```metric-?card\s*\n([\s\S]*?)```/gi
 
 const LIVE_PRICE_REPLY_RE =
   /\b(Bitcoin|BTC|Ethereum|ETH|Solana|SOL|Dogecoin|DOGE|XRP|Toncoin|TON)\b[^.\n]{0,48}\$[0-9][0-9,]*(?:\.[0-9]+)?/i
@@ -443,10 +469,11 @@ function parsePriceCardBlock(raw: string): {
   return asset ? { symbol: asset.symbol } : null
 }
 
-// Splits assistant markdown into prose and inline <PriceCard /> markers.
-// Supports fenced ```price-card JSON blocks, [price-card:BTC] tags, and
-// assistant replies quoting a live crypto price.
-export function splitTextWithPriceCards(text: string): TranscriptTextSegment[] {
+// Splits assistant markdown into prose, inline <PriceCard /> and <MetricCard />
+// markers. Supports fenced ```price-card / ```metric-card JSON blocks,
+// [price-card:BTC] tags, and assistant replies quoting a live crypto price.
+// A block that doesn't parse stays in the prose as plain Markdown.
+export function splitRichAssistantText(text: string): TranscriptTextSegment[] {
   const out: TranscriptTextSegment[] = []
   let lastIndex = 0
   let explicitCount = 0
@@ -474,6 +501,11 @@ export function splitTextWithPriceCards(text: string): TranscriptTextSegment[] {
       } else {
         out.push({ kind: "markdown", text: match[0] })
       }
+    } else if (match[4] !== undefined) {
+      const metric = parseMetricCard(match[4])
+      out.push(
+        metric ? { kind: "metric-card", ...metric } : { kind: "markdown", text: match[0] }
+      )
     }
 
     lastIndex = match.index + match[0].length
@@ -494,6 +526,9 @@ export function splitTextWithPriceCards(text: string): TranscriptTextSegment[] {
 
   return out
 }
+
+/** @deprecated kept for existing callers: same as `splitRichAssistantText` */
+export const splitTextWithPriceCards = splitRichAssistantText
 
 function Parts({
   parts,
@@ -525,7 +560,7 @@ function Parts({
   )
 
   return (
-    <div className="flex min-w-0 flex-col items-start gap-2.5">
+    <div className="flex min-w-0 flex-col items-start gap-3">
       {blocks.map((block, i) => {
         const isLast = i === blocks.length - 1
         if (block.kind === "tools") {
@@ -573,7 +608,7 @@ function Parts({
         if (part.type === "text") {
           const text = stripLocalImageMarkdown(part.text)
           if (!text) return null
-          const textSegments = splitTextWithPriceCards(text)
+          const textSegments = splitRichAssistantText(text)
           if (textSegments.length === 0) return null
           return (
             <React.Fragment key={index}>
@@ -581,11 +616,19 @@ function Parts({
                 seg.kind === "markdown" ? (
                   <div key={`${index}-md-${segIdx}`} className={BOT_BUBBLE_CLASS}>
                     <Markdown
-                      streaming={streaming && isLast && segIdx === textSegments.length - 1}
+                      streaming={
+                        streaming && isLast && segIdx === textSegments.length - 1
+                      }
                     >
                       {seg.text}
                     </Markdown>
                   </div>
+                ) : seg.kind === "metric-card" ? (
+                  <MetricCard
+                    key={`${index}-metric-${segIdx}`}
+                    title={seg.title}
+                    items={seg.items}
+                  />
                 ) : (
                   <PriceCard
                     key={`${index}-price-${segIdx}-${seg.symbol}`}
@@ -614,7 +657,11 @@ function Parts({
               key={index}
               forming={live}
               src={url}
-              alt={imageForming.prompt ? imageForming.prompt.slice(0, 120) : "Generated picture"}
+              alt={
+                imageForming.prompt
+                  ? imageForming.prompt.slice(0, 120)
+                  : "Generated picture"
+              }
             />
           )
         }

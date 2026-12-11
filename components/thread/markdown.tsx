@@ -1,12 +1,10 @@
 "use client"
 
 import { memo } from "react"
-import { createCodePlugin } from "@streamdown/code"
 import { Streamdown } from "streamdown"
 
+import { ghostMarkdownComponents } from "@/components/ghost/markdown-cards"
 import { cn } from "@/lib/utils"
-
-const code = createCodePlugin({ themes: ["github-light", "github-dark-dimmed"] })
 
 export const Markdown = memo(function Markdown({
   children,
@@ -20,7 +18,8 @@ export const Markdown = memo(function Markdown({
   return (
     <Streamdown
       className={cn("prose-xiryn min-w-0", className)}
-      plugins={{ code }}
+      components={ghostMarkdownComponents}
+      controls={false}
       isAnimating={streaming}
       parseIncompleteMarkdown
     >

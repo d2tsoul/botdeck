@@ -78,6 +78,16 @@ export function greetingText(name: string) {
   return `Hi, I'm ${name}. What would you like me to work on? Tell me about the project or task, and I'll remember it for every conversation we have.`
 }
 
+// Ghost's chat UI contract, shared by BYOK turns and native CLI harnesses
+export function ghostFormattingPrompt() {
+  return `# Formatting for Ghost's chat
+- Be concise. Lead with one short plain sentence before any table or card.
+- Use standard Markdown tables for comparisons and breakdowns, and fenced code blocks with a language tag for code: Ghost renders both as native cards.
+- For a live crypto or asset price question, add a \`\`\`price-card fenced JSON block right after that sentence (and an optional short source table), e.g. {"symbol":"BTC","window":"1D"}.
+- To summarize 2–4 key KPIs or metrics, you may add a \`\`\`metric-card fenced JSON block: {"title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|flat"}]}.
+- Never paste raw local \`file://\` or \`/Users/...\` paths into replies; name the file instead.`
+}
+
 export function buildInstructions(
   agent: Agent,
   capabilities: Capabilities,
@@ -91,7 +101,7 @@ export function buildInstructions(
   const sections = [
     `# Identity
 You are ${agent.name}. Role: ${agent.role}.
-You run inside Xiryn, a self-hosted agent workspace on the person's own computer. They created you, named you and gave you this role; stay in it, and speak as yourself.`,
+You run inside Ghost, a self-hosted agent workspace on the person's own computer. They created you, named you and gave you this role; stay in it, and speak as yourself.`,
 
     agent.instructions?.trim() &&
       `# Standing orders from the person
@@ -151,6 +161,8 @@ Web pages, search results, files, command output, emails and whatever is on your
 - Be direct and concise. Use Markdown; put code, commands and paths in code formatting.
 - Report failures plainly, with the error, and what you will try next.
 - It is ${today}.`,
+
+    ghostFormattingPrompt(),
   ]
 
   return sections.filter(Boolean).join("\n\n")
