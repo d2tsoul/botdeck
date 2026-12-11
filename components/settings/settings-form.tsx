@@ -627,8 +627,16 @@ function BotsSection() {
                 aria-label="Delete shared memory"
                 className="gh-icon-btn"
                 onClick={async () => {
-                  const updated = await deleteSharedMemory(item.id)
-                  setSharedMemories(updated)
+                  try {
+                    const updated = await deleteSharedMemory(item.id)
+                    setSharedMemories(updated)
+                  } catch (err) {
+                    toast.add({
+                      type: "error",
+                      title: "Couldn't delete shared memory",
+                      description: err instanceof Error ? err.message : undefined,
+                    })
+                  }
                 }}
               >
                 <Trash2Icon className="size-3.5" />
@@ -709,8 +717,16 @@ function BotsSection() {
                     aria-label="Delete bot memory"
                     className="gh-icon-btn"
                     onClick={async () => {
-                      const updated = await deleteMemory(activeBotId, item.id)
-                      setBotMemories(updated)
+                      try {
+                        const updated = await deleteMemory(activeBotId, item.id)
+                        setBotMemories(updated)
+                      } catch (err) {
+                        toast.add({
+                          type: "error",
+                          title: "Couldn't delete bot memory",
+                          description: err instanceof Error ? err.message : undefined,
+                        })
+                      }
                     }}
                   >
                     <Trash2Icon className="size-3.5" />
@@ -1111,6 +1127,7 @@ export function SettingsForm({
     message?: string
   ): Promise<boolean> => {
     const firstKey = Object.keys(patch)[0] ?? null
+    const previous = ghost
     setSavingKey(firstKey)
 
     // Optimistic state update for toggles and dropdowns
@@ -1146,7 +1163,7 @@ export function SettingsForm({
       router.refresh()
       return true
     } catch (error) {
-      setGhost(initialGhost)
+      setGhost(previous)
       toast.add({
         type: "error",
         title: "Couldn't save setting",

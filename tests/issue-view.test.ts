@@ -10,6 +10,7 @@ import {
   GHOST_ISSUE_GROUPS,
   ghostGroupForStatus,
   groupIssuesByStatus,
+  nextStatusForGroup,
   resolveInitialIssueScope,
   resolveWorkerAgentId,
 } from "@/components/issues/issue-view"
@@ -66,6 +67,12 @@ describe("Ghost issue grouping", () => {
     expect(ghostGroupForStatus("backlog")).toBe("todo")
     expect(ghostGroupForStatus("triage")).toBe("todo")
     expect(ghostGroupForStatus("done")).toBe("done")
+  })
+
+  it("cycles Ghost group statuses cleanly: To do -> In progress -> Done -> To do", () => {
+    expect(nextStatusForGroup("todo")).toBe("in_progress")
+    expect(nextStatusForGroup("in_progress")).toBe("done")
+    expect(nextStatusForGroup("done")).toBe("backlog")
   })
 
   it("buckets issues into the three Ghost groups preserving input order", () => {
@@ -188,6 +195,17 @@ describe("Ghost Issues view & dialog markup", () => {
     expect(view).toContain("Spawn worker")
     expect(view).toContain('fetch("/api/workers"')
     expect(view).toContain("issueId: issue.id")
+  })
+
+  it("supports bot/all scope toggle, search filter, and inline status cycling", () => {
+    expect(view).toContain("This bot")
+    expect(view).toContain("All bots")
+    expect(view).toContain("Filter issues")
+    expect(view).toContain(
+      "groupIssuesByStatus(issues, { agentId: filterAgentId, search })"
+    )
+    expect(view).toContain("nextStatusForGroup(groupKey)")
+    expect(view).toContain('method: "PATCH"')
   })
 
   it("renders 3 equal #141416 board columns with #1A1A1D cards and 44px list rows", () => {

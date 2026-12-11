@@ -37,6 +37,12 @@ export function ghostGroupForStatus(status: IssueStatus): GhostIssueGroupKey {
   return "todo"
 }
 
+export function nextStatusForGroup(group: GhostIssueGroupKey): IssueStatus {
+  if (group === "todo") return "in_progress"
+  if (group === "in_progress") return "done"
+  return "backlog"
+}
+
 export interface IssueGroupFilter {
   // Only keep issues assigned to this bot; null/undefined keeps every issue
   agentId?: string | null
@@ -249,13 +255,26 @@ export function IssueView({
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [layout, setLayout] = React.useState<IssueLayout>("list")
+  const [searchOpen, setSearchOpen] = React.useState(false)
+  const [search, setSearch] = React.useState("")
   const [spawningId, setSpawningId] = React.useState<string | null>(null)
+  const [updatingId, setUpdatingId] = React.useState<string | null>(null)
   const [dialog, setDialog] = React.useState<{
     issue: IssueRecord | null
     status?: IssueStatus
   } | null>(null)
 
-  const scope = resolveInitialIssueScope(activeAgentId, defaultScope)
+  const initialScope = resolveInitialIssueScope(activeAgentId, defaultScope)
+  const [prevScopeKey, setPrevScopeKey] = React.useState(
+    `${activeAgentId ?? ""}:${defaultScope ?? ""}`
+  )
+  const [scope, setScope] = React.useState<IssueScope>(initialScope)
+  const scopeKey = `${activeAgentId ?? ""}:${defaultScope ?? ""}`
+  if (scopeKey !== prevScopeKey) {
+    setPrevScopeKey(scopeKey)
+    setScope(initialScope)
+  }
+
   const workersByIssue = React.useMemo(() => indexWorkersByIssue(workers), [workers])
   const workerNumbers = React.useMemo(
     () => new Map(workers.map((worker, idx) => [worker.id, idx + 1])),
@@ -306,16 +325,19 @@ export function IssueView({
     setReloadTick((n) => n + 1)
   }
 
-  const scopedIssues = React.useMemo(
-    () =>
-      activeAgentId && scope === "bot"
-        ? issues.filter((issue) => issue.agentId === activeAgentId)
-        : issues,
-    [issues, activeAgentId, scope]
-  )
+  const filterAgentId = activeAgentId && scope === "bot" ? activeAgentId : null
 
-  const groups = React.useMemo(() => groupIssuesByStatus(scopedIssues), [scopedIssues])
-  const openCount = React.useMemo(() => countOpenIssues(scopedIssues), [scopedIssues])
+  const groups = React.useMemo(
+    () => groupIssuesByStatus(issues, { agentId: filterAgentId, search }),
+    [issues, filterAgentId, search]
+  )
+  const openCount = React.useMemo(
+    () =>
+      countOpenIssues(
+        filterAgentId ? issues.filter((issue) => issue.agentId === filterAgentId) : issues
+      ),
+    [issues, filterAgentId]
+  )
 
   const upsert = (issue: IssueRecord) =>
     setIssues((current) =>
@@ -323,6 +345,39 @@ export function IssueView({
         ? current.map((item) => (item.id === issue.id ? issue : item))
         : [issue, ...current]
     )
+
+  const handleCycleStatus = async (
+    event: React.MouseEvent,
+    issue: IssueRecord,
+    groupKey: GhostIssueGroupKey
+  ) => {
+    event.stopPropagation()
+    if (updatingId) return
+
+    const nextStatus = nextStatusForGroup(groupKey)
+    const previous = issue
+    setUpdatingId(issue.id)
+    upsert({ ...issue, status: nextStatus })
+
+    try {
+      const res = await fetch(`/api/issues/${issue.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      const data = await readIssueResponse<{ issue: IssueRecord }>(res)
+      upsert(data.issue)
+    } catch (err) {
+      upsert(previous)
+      toast.add({
+        type: "error",
+        title: `Couldn't update ${issue.identifier}`,
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setUpdatingId(null)
+    }
+  }
 
   const handleSpawnWorker = async (event: React.MouseEvent, issue: IssueRecord) => {
     event.stopPropagation()
@@ -369,13 +424,66 @@ export function IssueView({
 
   const headerBar = (
     <div className="flex h-10 shrink-0 items-center justify-between gap-4">
-      <h1 className="m-0 flex items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
-        Issues
-        <span className="text-[13px] font-normal tracking-normal text-[#9A9AA0] tabular-nums">
-          {openCount} open
-        </span>
-      </h1>
+      <div className="flex items-baseline gap-3">
+        <h1 className="m-0 flex items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
+          Issues
+          <span className="text-[13px] font-normal tracking-normal text-[#9A9AA0] tabular-nums">
+            {openCount} open
+          </span>
+        </h1>
+        {activeAgentId && (
+          <button
+            type="button"
+            aria-pressed={scope === "all"}
+            onClick={() => setScope((current) => (current === "bot" ? "all" : "bot"))}
+            className="text-[12px] text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+          >
+            {scope === "bot" ? "This bot" : "All bots"}
+          </button>
+        )}
+      </div>
       <div className="flex items-center gap-3">
+        {searchOpen ? (
+          <input
+            type="search"
+            aria-label="Filter issues"
+            value={search}
+            autoFocus
+            placeholder="Filter issues"
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearch("")
+                setSearchOpen(false)
+              }
+            }}
+            onBlur={() => {
+              if (!search.trim()) setSearchOpen(false)
+            }}
+            className="h-8 w-40 rounded-[8px] bg-[#1A1A1D] px-2.5 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+          />
+        ) : (
+          <button
+            type="button"
+            aria-label="Filter issues"
+            onClick={() => setSearchOpen(true)}
+            className="flex size-8 items-center justify-center rounded-full bg-[#222226] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3] active:bg-[#303034]"
+          >
+            <svg
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            >
+              <circle cx="7.6" cy="7.6" r="5.4" />
+              <path d="M11.6 11.6 15.4 15.4" />
+            </svg>
+          </button>
+        )}
         <div className="gh-switch" role="group" aria-label="Layout">
           <button
             type="button"
@@ -438,7 +546,15 @@ export function IssueView({
           }}
           className="group/row flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-[10px] px-[10px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
         >
-          <IssueStatusMark state={groupKey} />
+          <button
+            type="button"
+            aria-label={`Change status for ${issue.identifier}`}
+            disabled={updatingId === issue.id}
+            onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
+            className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          >
+            <IssueStatusMark state={groupKey} />
+          </button>
           <span className="w-[44px] shrink-0 text-[12px] text-[#9A9AA0] tabular-nums">
             {issue.identifier}
           </span>
@@ -501,7 +617,15 @@ export function IssueView({
           className="group/card flex w-full cursor-pointer flex-col gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
         >
           <span className="flex items-center gap-2">
-            <IssueStatusMark state={groupKey} />
+            <button
+              type="button"
+              aria-label={`Change status for ${issue.identifier}`}
+              disabled={updatingId === issue.id}
+              onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
+              className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+            >
+              <IssueStatusMark state={groupKey} />
+            </button>
             <span className="flex-1 text-[12px] text-[#9A9AA0] tabular-nums">
               {issue.identifier}
             </span>
