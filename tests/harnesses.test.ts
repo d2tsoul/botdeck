@@ -285,7 +285,7 @@ describe("createWorker", () => {
       harness: "claude",
       status: "working",
       externalSessionId: SESSION,
-      issueIdentifier: "BOT-1",
+      issueIdentifier: "GH-1",
       issueTitle: "Ship login",
       issueStatus: "in_progress",
       finishedAt: null,

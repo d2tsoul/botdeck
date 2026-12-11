@@ -72,7 +72,7 @@ describe("POST /api/issues", () => {
     expect(res.status).toBe(201)
     const body = await res.json()
     expect(body.issue).toMatchObject({
-      identifier: "BOT-1",
+      identifier: "GH-1",
       title: "Fix login",
       description: null,
       status: "backlog",
@@ -96,7 +96,7 @@ describe("POST /api/issues", () => {
     expect(res.status).toBe(201)
     const { issue } = await res.json()
     expect(issue).toMatchObject({
-      identifier: "BOT-1",
+      identifier: "GH-1",
       title: "Ship API",
       description: "Expose CRUD endpoints",
       status: "in_progress",

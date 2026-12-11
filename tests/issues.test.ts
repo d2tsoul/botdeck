@@ -36,7 +36,7 @@ describe("issues", () => {
   it("creates an issue with defaults", () => {
     const issue = createIssue({ title: "  Fix login  " }, db)
     expect(issue).toMatchObject({
-      identifier: "BOT-1",
+      identifier: "GH-1",
       title: "Fix login",
       description: null,
       status: "backlog",
@@ -51,10 +51,22 @@ describe("issues", () => {
   it("numbers identifiers sequentially from the highest existing number", () => {
     const first = createIssue({ title: "One" }, db)
     const second = createIssue({ title: "Two" }, db)
-    expect([first.identifier, second.identifier]).toEqual(["BOT-1", "BOT-2"])
+    expect([first.identifier, second.identifier]).toEqual(["GH-1", "GH-2"])
 
     deleteIssue(first.id, db)
-    expect(createIssue({ title: "Three" }, db).identifier).toBe("BOT-3")
+    expect(createIssue({ title: "Three" }, db).identifier).toBe("GH-3")
+  })
+
+  it("keeps legacy BOT- issues readable and numbers GH- issues after them", () => {
+    const legacy = db
+      .insert(schema.issues)
+      .values({ identifier: "BOT-7", title: "Old one" })
+      .returning()
+      .get()
+    expect(getIssueById(legacy.id, db)?.identifier).toBe("BOT-7")
+    expect(listIssues({ search: "bot-7" }, db).map((i) => i.title)).toEqual(["Old one"])
+    expect(createIssue({ title: "New one" }, db).identifier).toBe("GH-8")
+    expect(createIssue({ title: "Next one" }, db).identifier).toBe("GH-9")
   })
 
   it("rejects invalid input", () => {
@@ -87,7 +99,7 @@ describe("issues", () => {
     expect(ids(listIssues({ priority: "low" }, db))).toEqual([b.id])
     expect(ids(listIssues({ search: "CRAWL" }, db))).toEqual([a.id])
     expect(ids(listIssues({ search: "100%" }, db))).toEqual([b.id])
-    expect(ids(listIssues({ search: "bot-3" }, db))).toEqual([c.id])
+    expect(ids(listIssues({ search: "gh-3" }, db))).toEqual([c.id])
     expect(listIssues({ search: "50%" }, db)).toEqual([])
     expect(ids(listIssues({ agentId, status: "done" }, db))).toEqual([c.id])
   })
@@ -95,7 +107,7 @@ describe("issues", () => {
   it("lists newest first", () => {
     createIssue({ title: "One" }, db)
     createIssue({ title: "Two" }, db)
-    expect(listIssues({}, db).map((i) => i.identifier)).toEqual(["BOT-2", "BOT-1"])
+    expect(listIssues({}, db).map((i) => i.identifier)).toEqual(["GH-2", "GH-1"])
   })
 
   it("updates an issue and bumps updatedAt", () => {

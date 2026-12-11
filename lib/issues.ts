@@ -14,8 +14,11 @@ import {
 export { ISSUE_PRIORITIES, ISSUE_STATUSES }
 export type { Issue, IssuePriority, IssueStatus }
 
-// Every issue is numbered BOT-1, BOT-2, … in the order it was created
-export const ISSUE_PREFIX = "BOT"
+// New issues are numbered GH-1, GH-2, … in the order they were created.
+// Issues made before the switch keep their BOT-n identifiers, and the
+// numbering carries on after them so no number is ever reused.
+export const ISSUE_PREFIX = "GH"
+export const LEGACY_ISSUE_PREFIXES = ["BOT"] as const
 
 const issueFields = {
   title: z
@@ -82,15 +85,20 @@ export function createIssue(input: CreateIssueInput, db: DB = defaultDb): Issue 
   const values = createIssueSchema.parse(input)
   // Numbering and insert in one transaction so two creates can't share a number
   return db.transaction((tx) => {
-    const offset = ISSUE_PREFIX.length + 2
+    const prefixes = [ISSUE_PREFIX, ...LEGACY_ISSUE_PREFIXES]
     const row = tx
       .select({
         last: sql<
           number | null
-        >`max(cast(substr(${issues.identifier}, ${offset}) as integer))`,
+        >`max(cast(substr(${issues.identifier}, instr(${issues.identifier}, '-') + 1) as integer))`,
       })
       .from(issues)
-      .where(sql`${issues.identifier} like ${`${ISSUE_PREFIX}-%`}`)
+      .where(
+        sql`substr(${issues.identifier}, 1, instr(${issues.identifier}, '-') - 1) in (${sql.join(
+          prefixes.map((prefix) => sql`${prefix}`),
+          sql`, `
+        )})`
+      )
       .get()
     const identifier = `${ISSUE_PREFIX}-${(row?.last ?? 0) + 1}`
     return tx

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
   buildHarnessArgs,
+  DEFAULT_HARNESS_MODELS,
   harnessSpecString,
   parseHarnessSpec,
   parseHarnessStreamLine,
@@ -57,7 +58,8 @@ describe("parseHarnessSpec", () => {
 })
 
 describe("buildHarnessArgs", () => {
-  it("builds a fresh claude turn", () => {
+  it("builds a fresh claude turn on claude-opus-5-5 at medium effort", () => {
+    expect(DEFAULT_HARNESS_MODELS.claude).toBe("claude-opus-5-5")
     expect(
       buildHarnessArgs({ harness: "claude", prompt: "hi", systemPrompt: "Be brief." })
     ).toEqual([
@@ -65,6 +67,10 @@ describe("buildHarnessArgs", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--model",
+      "claude-opus-5-5",
+      "--effort",
+      "medium",
       "--append-system-prompt",
       "Be brief.",
       "--",
@@ -72,7 +78,7 @@ describe("buildHarnessArgs", () => {
     ])
   })
 
-  it("resumes a claude session on a model", () => {
+  it("resumes a claude session on a chosen model", () => {
     expect(
       buildHarnessArgs({
         harness: "claude",
@@ -89,41 +95,57 @@ describe("buildHarnessArgs", () => {
       SESSION,
       "--model",
       "opus",
+      "--effort",
+      "medium",
       "--",
       "next",
     ])
   })
 
-  it("builds a fresh agy turn without claude-only flags", () => {
-    expect(
-      buildHarnessArgs({ harness: "agy", prompt: "hi", systemPrompt: "ignored" })
-    ).toEqual(["-p", "--output-format", "stream-json", "--", "hi"])
+  it("builds a fresh agy turn with the prompt as the value of -p", () => {
+    expect(DEFAULT_HARNESS_MODELS.agy).toBe("gemini-4-neon-high")
+    expect(buildHarnessArgs({ harness: "agy", prompt: "hi" })).toEqual([
+      "--output-format",
+      "stream-json",
+      "--mode",
+      "auto",
+      "--dangerously-skip-permissions",
+      "--model",
+      "gemini-4-neon-high",
+      "-p",
+      "hi",
+    ])
   })
 
-  it("resumes an agy session on a model", () => {
+  it("resumes an agy session on a chosen model and leads with the system prompt", () => {
     expect(
       buildHarnessArgs({
         harness: "agy",
         prompt: "next",
+        systemPrompt: "Memory here.",
         externalSessionId: SESSION,
         model: "gemini-3-pro",
       })
     ).toEqual([
-      "-p",
       "--output-format",
       "stream-json",
+      "--mode",
+      "auto",
+      "--dangerously-skip-permissions",
       "--resume",
       SESSION,
       "--model",
       "gemini-3-pro",
-      "--",
-      "next",
+      "-p",
+      "<system>\nMemory here.\n</system>\n\nnext",
     ])
   })
 
-  it("keeps a prompt that looks like a flag after --", () => {
-    const args = buildHarnessArgs({ harness: "claude", prompt: "--dangerously-skip" })
-    expect(args.slice(-2)).toEqual(["--", "--dangerously-skip"])
+  it("keeps a prompt that looks like a flag out of flag position", () => {
+    const claude = buildHarnessArgs({ harness: "claude", prompt: "--dangerously-skip" })
+    expect(claude.slice(-2)).toEqual(["--", "--dangerously-skip"])
+    const agy = buildHarnessArgs({ harness: "agy", prompt: "--output-format" })
+    expect(agy.slice(-2)).toEqual(["-p", "--output-format"])
   })
 })
 
@@ -190,46 +212,98 @@ describe("parseHarnessStreamLine", () => {
     expect(parseHarnessStreamLine("claude", user)).toEqual([])
   })
 
-  it("parses agy's init, message deltas and result lines", () => {
+  // Real agy 1.5.29 NDJSON
+  const CONV = "547cc79c-ce3e-4a6d-9298-20591712e223"
+  const agy = (event: object) => parseHarnessStreamLine("agy", JSON.stringify(event))
+
+  it("parses agy 1.5.29 init, step_update and result lines", () => {
     expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "init", session_id: SESSION, model: "gemini-3-pro" })
-      )
-    ).toEqual([{ type: "session", sessionId: SESSION }])
+      agy({ event: "init", conversation_id: CONV, init: { cwd: "/tmp", tools: ["x"] } })
+    ).toEqual([{ type: "session", sessionId: CONV }])
     expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "message", role: "assistant", content: "Hi", delta: true })
-      )
-    ).toEqual([{ type: "text", delta: "Hi" }])
-    expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "message", role: "user", content: "prompt" })
-      )
+      agy({
+        event: "step_update",
+        step_update: {
+          conversation_id: CONV,
+          step_index: 0,
+          state: "DONE",
+          step_type: "user_input",
+        },
+      })
     ).toEqual([])
     expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "result", status: "success", stats: { total_tokens: 4 } })
-      )
-    ).toEqual([{ type: "result", text: "", sessionId: null }])
+      agy({
+        event: "step_update",
+        step_update: {
+          conversation_id: CONV,
+          step_index: 1,
+          state: "ACTIVE",
+          step_type: "agent_response",
+          text_delta: "hi",
+        },
+      })
+    ).toEqual([{ type: "text", delta: "hi" }])
+    expect(
+      agy({
+        event: "result",
+        result: {
+          conversation_id: CONV,
+          status: "SUCCESS",
+          response: "hi\n",
+          num_turns: 1,
+        },
+      })
+    ).toEqual([{ type: "result", text: "hi\n", sessionId: CONV }])
   })
 
   it("reports agy errors", () => {
     expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "result", status: "error", error: { message: "quota" } })
-      )
+      agy({
+        event: "result",
+        result: { conversation_id: CONV, status: "ERROR", error: { message: "quota" } },
+      })
     ).toEqual([{ type: "error", message: "quota" }])
+    expect(agy({ event: "result", result: { status: "CANCELLED" } })).toEqual([
+      { type: "error", message: "agy ended with cancelled" },
+    ])
+    expect(agy({ event: "error", error: { message: "boom" } })).toEqual([
+      { type: "error", message: "boom" },
+    ])
+  })
+
+  it("captures generate_image (Nano Banana) output paths, once each", () => {
+    const image = "/Users/me/.gemini/antigravity/brain/abc/cat_1.png"
     expect(
-      parseHarnessStreamLine(
-        "agy",
-        JSON.stringify({ type: "error", severity: "error", message: "boom" })
-      )
-    ).toEqual([{ type: "error", message: "boom" }])
+      agy({
+        event: "step_update",
+        step_update: {
+          conversation_id: CONV,
+          state: "DONE",
+          step_type: "tool_call",
+          tool_call: { name: "generate_image", args: { prompt: "a cat" } },
+          tool_output: `Generated image saved to ${image}`,
+          artifacts: [{ path: image }],
+        },
+      })
+    ).toEqual([{ type: "image", path: image }])
+  })
+
+  it("ignores image paths from other tools and from the reply text", () => {
+    expect(
+      agy({
+        event: "step_update",
+        step_update: {
+          step_type: "tool_call",
+          tool_call: { name: "view_file", args: { path: "/tmp/photo.png" } },
+        },
+      })
+    ).toEqual([])
+    expect(
+      agy({
+        event: "step_update",
+        step_update: { step_type: "agent_response", text_delta: "see /tmp/a.png" },
+      })
+    ).toEqual([{ type: "text", delta: "see /tmp/a.png" }])
   })
 
   it("skips blank, non-JSON and malformed lines", () => {
@@ -290,6 +364,7 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
       sessionId: SESSION,
       exitCode: 0,
       error: null,
+      images: [],
     })
   })
 

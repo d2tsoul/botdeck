@@ -1,12 +1,13 @@
-import { asc, eq } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 
-import { db } from "@/db"
-import { memories, type Agent, type Squad } from "@/db/schema"
+import { db, type DB } from "@/db"
+import { memories, type Agent, type Memory, type Squad } from "@/db/schema"
 
 // The system prompt is assembled fresh for every turn (and again when a
 // squad delegates), so edits to an agent and new memories apply at once.
 
 const MEMORY_BUDGET = 12_000
+const SHARED_MEMORY_BUDGET = 6_000
 
 export type Capabilities = {
   workstation: boolean
@@ -19,24 +20,34 @@ export type Capabilities = {
   sight?: boolean
 }
 
-function memoryBlock(agentId: string) {
-  const notes = db
-    .select({ id: memories.id, content: memories.content, createdAt: memories.createdAt })
+// Level 1: one bot's private notes, shared across all of its threads
+export function listBotMemories(agentId: string, database: DB = db): Memory[] {
+  return database
+    .select()
     .from(memories)
-    .where(eq(memories.agentId, agentId))
-    .orderBy(asc(memories.createdAt))
+    .where(and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)))
+    .orderBy(asc(memories.createdAt), asc(sql`rowid`))
     .all()
+}
 
-  if (notes.length === 0) {
-    return "Your memory is empty. Nothing has been saved yet."
-  }
+// Level 2: notes every bot in this app sees
+export function listSharedMemories(database: DB = db): Memory[] {
+  return database
+    .select()
+    .from(memories)
+    .where(eq(memories.scope, "shared"))
+    .orderBy(asc(memories.createdAt), asc(sql`rowid`))
+    .all()
+}
 
-  // Newest notes win when the budget runs out
+// Newest notes win when the budget runs out
+function notesBlock(notes: Memory[], budget: number, empty: string) {
+  if (notes.length === 0) return empty
   const lines: string[] = []
   let used = 0
   for (const note of [...notes].reverse()) {
     const line = `- [${note.id}] ${note.content}`
-    if (used + line.length > MEMORY_BUDGET) break
+    if (used + line.length > budget) break
     lines.unshift(line)
     used += line.length
   }
@@ -47,6 +58,24 @@ function memoryBlock(agentId: string) {
   ]
     .filter(Boolean)
     .join("\n")
+}
+
+// Both memory levels, for SDK and CLI harness turns alike. Kept only in
+// Xiryn's database, never in ~/.claude or ~/.gemini.
+export function memoryPrompt(agentId: string, database: DB = db) {
+  return `# Memory
+These are the notes saved so far. They are already loaded — no tool call needed to read them.
+
+## Your memory (private to you, shared across all your threads)
+${notesBlock(listBotMemories(agentId, database), MEMORY_BUDGET, "Your memory is empty. Nothing has been saved yet.")}
+
+## Shared memory (seen by every bot in this app)
+${notesBlock(listSharedMemories(database), SHARED_MEMORY_BUDGET, "Shared memory is empty.")}`
+}
+
+// The first message a new bot sends, so it starts by asking what to do
+export function greetingText(name: string) {
+  return `Hi, I'm ${name}. What would you like me to work on? Tell me about the project or task, and I'll remember it for every conversation we have.`
 }
 
 export function buildInstructions(
@@ -80,12 +109,10 @@ ${[
     : capabilities.workstation
       ? "- **Web through your browser.** There are no web search tools (Firecrawl isn't configured), so search and read pages with Chromium on your desktop, or `curl` from the shell for plain pages and APIs."
       : "- **No web access.** Firecrawl is not configured; work from what you know and say when something may be out of date.",
-  "- **Memory.** Notes you save with `memory_write` persist across every thread you are part of. Remove stale ones with `memory_forget`.",
+  '- **Memory.** Notes you save with `memory_write` persist across every thread you are part of; pass `scope: "shared"` for facts every bot in this app should know. Remove stale ones with `memory_forget`.',
 ].join("\n")}`,
 
-    `# Memory
-These are the notes you have saved. They are already loaded — no tool call needed to read them.
-${memoryBlock(agent.id)}
+    `${memoryPrompt(agent.id)}
 
 Save a note in the same turn you learn something worth knowing later (who the person is, what they are working on, preferences, decisions, standing instructions), and always when they ask you to remember something. Saying you will remember is not the same as saving. Skip small talk and details that only matter right now.`,
 
