@@ -23,7 +23,12 @@ import { threadMessages } from "@/actions/threads"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
 import type { CreateActionId } from "@/components/ghost/create-menu"
-import { Composer } from "@/components/thread/composer"
+import { VoiceCallBar, type VoiceCallResult } from "@/components/ghost/voice-call-bar"
+import {
+  Composer,
+  VOICE_CALL_EVENT,
+  type VoiceCallDetail,
+} from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
 import { Transcript, type AgentLite } from "@/components/thread/transcript"
 import {
@@ -569,6 +574,39 @@ function ChatSession({
     setTimeout(() => router.refresh(), 400)
   }
 
+  // The floating voice call bar, opened by the composer's voice wave button
+  const [call, setCall] = React.useState<{ agentId: string; name: string } | null>(null)
+  React.useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<VoiceCallDetail>).detail
+      if (!detail?.agentId || (detail.threadId && detail.threadId !== threadId)) return
+      const bot = members.find((member) => member.id === detail.agentId)
+      setCall(
+        (current) => current ?? { agentId: detail.agentId!, name: bot?.name ?? "Bot" }
+      )
+    }
+    window.addEventListener(VOICE_CALL_EVENT, open)
+    return () => window.removeEventListener(VOICE_CALL_EVENT, open)
+  }, [threadId, members])
+
+  const closeCall = React.useCallback(
+    (_result: VoiceCallResult, failure?: string) => {
+      setCall(null)
+      if (failure)
+        toast.add({
+          type: "error",
+          title: "The call brief wasn't saved",
+          description: failure,
+        })
+      // Show the "Voice chat · MM:SS" marker and the brief the call saved
+      void threadMessages(threadId)
+        .then((saved) => setMessages(saved as XirynMessage[]))
+        .catch(() => {})
+        .finally(() => router.refresh())
+    },
+    [threadId, setMessages, router]
+  )
+
   const takeoverControl = React.useMemo(
     () => ({ available: false, active: false, start: () => {}, send: answer }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -626,6 +664,15 @@ function ChatSession({
           onAddresseeChange={setAddresseeId}
           modelSpec={modelSpec}
         />
+        {call && (
+          <VoiceCallBar
+            key={call.agentId}
+            agentId={call.agentId}
+            threadId={threadId}
+            agentName={call.name}
+            onClose={closeCall}
+          />
+        )}
       </div>
     </TakeoverContext>
   )
