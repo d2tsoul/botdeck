@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import {
+  AlertCircleIcon,
+  CheckCircle2Icon,
   ChevronDownIcon,
   CircleDashedIcon,
   KanbanIcon,
@@ -32,8 +34,14 @@ import {
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import {
+  indexWorkersByIssue,
+  type WorkerView,
+} from "@/components/workbench/activity-panel"
 import type { IssuePriority, IssueStatus } from "@/lib/issues"
 import { cn } from "@/lib/utils"
+
+export type WorkerSummary = WorkerView
 
 export interface IssueGroupFilter {
   // Only keep issues assigned to this bot; null/undefined keeps every issue
@@ -121,6 +129,72 @@ function LabelPills({ labels }: { labels: string[] }) {
   ))
 }
 
+function WorkerBadge({
+  worker,
+  onOpen,
+}: {
+  worker: WorkerSummary
+  onOpen?: (worker: WorkerSummary) => void
+}) {
+  const isWorking = worker.status === "working"
+  const isFailed = worker.status === "failed"
+  const statusLabel = isWorking ? "Working" : isFailed ? "Failed" : "Finished"
+
+  const content = (
+    <>
+      {isWorking ? (
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-emerald-400 text-emerald-400"
+        />
+      ) : isFailed ? (
+        <AlertCircleIcon
+          aria-hidden="true"
+          className="size-3 shrink-0 text-destructive"
+        />
+      ) : (
+        <CheckCircle2Icon
+          aria-hidden="true"
+          className="size-3 shrink-0 text-emerald-500"
+        />
+      )}
+      <span className="shrink-0 font-medium">{statusLabel}</span>
+      <span className="max-w-28 truncate opacity-80">· {worker.title}</span>
+    </>
+  )
+
+  const badgeClass = cn(
+    "inline-flex max-w-48 shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[11px] transition-colors",
+    isWorking
+      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+      : isFailed
+        ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
+        : "border-border/70 bg-muted/70 text-muted-foreground hover:border-foreground/20 hover:text-foreground"
+  )
+
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        title={`Open worker: ${worker.title}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          onOpen(worker)
+        }}
+        className={cn(badgeClass, "cursor-pointer")}
+      >
+        {content}
+      </button>
+    )
+  }
+
+  return (
+    <span title={`${statusLabel}: ${worker.title}`} className={badgeClass}>
+      {content}
+    </span>
+  )
+}
+
 function AssigneePill({ agent }: { agent?: IssueAgent }) {
   if (!agent) {
     return (
@@ -200,12 +274,15 @@ export function IssueView({
   activeAgentId = null,
   agents,
   defaultScope,
+  onOpenWorker,
 }: {
   activeAgentId?: string | null
   agents: IssueAgent[]
   defaultScope?: IssueScope
+  onOpenWorker?: (worker: WorkerSummary) => void
 }) {
   const [issues, setIssues] = React.useState<IssueRecord[]>([])
+  const [workers, setWorkers] = React.useState<WorkerSummary[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [layout, setLayout] = React.useState<Layout>("list")
@@ -223,11 +300,27 @@ export function IssueView({
     [agents]
   )
 
+  const workersByIssue = React.useMemo(() => indexWorkersByIssue(workers), [workers])
+
   const [reloadTick, setReloadTick] = React.useState(0)
 
   React.useEffect(() => {
     const controller = new AbortController()
-    async function fetchIssues() {
+    async function fetchAll() {
+      const workersPromise = fetch("/api/workers", {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { workers?: WorkerSummary[] } | null) => {
+          if (!controller.signal.aborted && Array.isArray(data?.workers)) {
+            setWorkers(data.workers)
+          }
+        })
+        .catch(() => {
+          // Gracefully ignore worker fetch failures so issues still load cleanly
+        })
+
       try {
         const res = await fetch("/api/issues", {
           cache: "no-store",
@@ -240,9 +333,10 @@ export function IssueView({
         if (controller.signal.aborted) return
         setError(err instanceof Error ? err.message : "Couldn't load issues.")
       }
-      setLoading(false)
+      await workersPromise
+      if (!controller.signal.aborted) setLoading(false)
     }
-    void fetchIssues()
+    void fetchAll()
     return () => controller.abort()
   }, [reloadTick])
 
@@ -299,49 +393,55 @@ export function IssueView({
     }
   }
 
-  const renderIssue = (issue: IssueRecord, compact: boolean) => (
-    <div
-      key={issue.id}
-      role="button"
-      tabIndex={0}
-      onClick={() => setDialog({ issue })}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault()
-          setDialog({ issue })
-        }
-      }}
-      className={cn(
-        "group/issue flex cursor-pointer gap-2 outline-none focus-visible:bg-accent/40",
-        compact
-          ? "interactive-card flex-col rounded-2xl border border-border/70 bg-elevated/70 p-3"
-          : "interactive-row items-center rounded-2xl px-3 py-2 hover:bg-elevated/60"
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground transition-colors duration-150 group-hover/issue:text-foreground/80">
-          {issue.identifier}
-        </span>
-        <span className="truncate text-[13px] transition-colors duration-150 group-hover/issue:text-foreground">
-          {issue.title}
-        </span>
-      </div>
+  const renderIssue = (issue: IssueRecord, compact: boolean) => {
+    const boundWorker = workersByIssue.get(issue.id)
+    return (
       <div
+        key={issue.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => setDialog({ issue })}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault()
+            setDialog({ issue })
+          }
+        }}
         className={cn(
-          "flex min-w-0 flex-wrap items-center gap-1.5",
-          !compact && "ml-auto flex-nowrap"
+          "group/issue flex cursor-pointer gap-2 outline-none focus-visible:bg-accent/40",
+          compact
+            ? "interactive-card flex-col rounded-2xl border border-border/70 bg-elevated/70 p-3"
+            : "interactive-row items-center rounded-2xl px-3 py-2 hover:bg-elevated/60"
         )}
       >
-        <PriorityBadge priority={issue.priority} />
-        <LabelPills labels={issue.labels} />
-        <AssigneePill agent={issue.agentId ? agentsById.get(issue.agentId) : undefined} />
-        <StatusMenu
-          status={issue.status}
-          onChange={(next) => changeStatus(issue, next)}
-        />
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground transition-colors duration-150 group-hover/issue:text-foreground/80">
+            {issue.identifier}
+          </span>
+          <span className="truncate text-[13px] transition-colors duration-150 group-hover/issue:text-foreground">
+            {issue.title}
+          </span>
+        </div>
+        <div
+          className={cn(
+            "flex min-w-0 flex-wrap items-center gap-1.5",
+            !compact && "ml-auto flex-nowrap"
+          )}
+        >
+          {boundWorker && <WorkerBadge worker={boundWorker} onOpen={onOpenWorker} />}
+          <PriorityBadge priority={issue.priority} />
+          <LabelPills labels={issue.labels} />
+          <AssigneePill
+            agent={issue.agentId ? agentsById.get(issue.agentId) : undefined}
+          />
+          <StatusMenu
+            status={issue.status}
+            onChange={(next) => changeStatus(issue, next)}
+          />
+        </div>
       </div>
-    </div>
-  )
+    )
+  }
 
   const groupHeader = (group: IssueGroup<IssueRecord>) => (
     <div className="flex items-center gap-2 px-3 py-2">

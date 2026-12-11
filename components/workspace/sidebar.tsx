@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import {
   ActivityIcon,
   AlarmClockIcon,
@@ -19,17 +19,13 @@ import {
   SparklesIcon,
   StarIcon,
   SunIcon,
-  Trash2Icon,
-  UsersIcon,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 
-import { deleteThread } from "@/actions/threads"
 import { checkForUpdates } from "@/actions/updates"
 import { LogoMark } from "@/components/brand"
-import { Confirm } from "@/components/confirm"
 import { useFeedbackContext } from "@/components/feedback/feedback-prompt"
-import { Glyph, SquadGlyph } from "@/components/glyph"
+import { Glyph } from "@/components/glyph"
 import {
   COMPANION_PET_IDS,
   getPetDisplayMeta,
@@ -40,7 +36,6 @@ import { useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
-import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { feedbackMailto } from "@/lib/feedback"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
@@ -225,6 +220,7 @@ function BotRow({
   title,
   subtitle,
   busy,
+  workingCount = 0,
   onNavigate,
 }: {
   href: string
@@ -233,6 +229,7 @@ function BotRow({
   title: string
   subtitle?: string | null
   busy?: boolean
+  workingCount?: number
   onNavigate?: () => void
 }) {
   return (
@@ -256,12 +253,20 @@ function BotRow({
           <span className="truncate text-[12px] text-muted-foreground">{subtitle}</span>
         )}
       </span>
-      {busy && (
+      {workingCount > 0 ? (
+        <span
+          title={`${workingCount} active worker${workingCount === 1 ? "" : "s"}`}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-500 tabular-nums"
+        >
+          <span className="size-1.5 animate-pulse-dot rounded-full bg-emerald-400 text-emerald-400" />
+          {workingCount}
+        </span>
+      ) : busy ? (
         <span
           title="Working"
           className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-rigel text-rigel"
         />
-      )}
+      ) : null}
     </Link>
   )
 }
@@ -310,7 +315,7 @@ function WorkspaceMenu({
   compact: boolean
   onNavigate?: () => void
 }) {
-  const { status, openSquadDialog } = useWorkspace()
+  const { status } = useWorkspace()
   const pathname = usePathname()
   const { resolvedTheme, setTheme } = useTheme()
   const updates = useUpdates(status.updates)
@@ -334,9 +339,11 @@ function WorkspaceMenu({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         aria-label="Workspace menu"
-        title={status.ready ? "BotDeck · all systems ready" : "BotDeck · setup incomplete"}
+        title={
+          status.ready ? "BotDeck · all systems ready" : "BotDeck · setup incomplete"
+        }
         className={cn(
-          "relative flex shrink-0 items-center gap-2 rounded-full transition-[background-color,transform] duration-150 hover:bg-accent active:scale-95 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none",
+          "relative flex shrink-0 items-center gap-2 rounded-full transition-[background-color,transform] duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none active:scale-95 motion-reduce:transition-none",
           compact ? "size-10 justify-center" : "h-9 min-w-0 flex-1 pr-2.5 pl-1"
         )}
       >
@@ -360,9 +367,7 @@ function WorkspaceMenu({
             )}
           />
         </span>
-        {!compact && (
-          <span className="truncate text-[13px] font-semibold">BotDeck</span>
-        )}
+        {!compact && <span className="truncate text-[13px] font-semibold">BotDeck</span>}
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-64 gap-1 rounded-2xl p-1.5">
         <div className="flex items-center gap-2 px-2 pt-1 pb-1.5">
@@ -412,17 +417,6 @@ function WorkspaceMenu({
             </Link>
           )
         })}
-        <button
-          type="button"
-          className={MENU_ITEM_CLASS}
-          onClick={() => {
-            close()
-            openSquadDialog()
-          }}
-        >
-          <UsersIcon className="size-4 text-muted-foreground" />
-          New squad
-        </button>
         <a href={feedbackMailto(feedback)} onClick={close} className={MENU_ITEM_CLASS}>
           <MailIcon className="size-4 text-muted-foreground" />
           Feedback
@@ -452,7 +446,10 @@ function WorkspaceMenu({
           onClick={pet.toggleFloatingPet}
         >
           <SparklesIcon
-            className={cn("size-4", pet.visible ? "text-sky-500" : "text-muted-foreground")}
+            className={cn(
+              "size-4",
+              pet.visible ? "text-sky-500" : "text-muted-foreground"
+            )}
           />
           {pet.visible ? "Hide" : "Show"} floating {pet.activeMeta.name}
         </button>
@@ -492,21 +489,20 @@ function WorkspaceMenu({
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { nav, openAgentDialog, openPalette } = useWorkspace()
   const pathname = usePathname()
-  const router = useRouter()
   const pet = useCompanionPet({ onNavigate })
   const [storedExpanded, setExpanded] = useSidebarExpanded()
   // The mobile sheet (which passes onNavigate) always shows the full drawer
   const inSheet = onNavigate !== undefined
   const expanded = inSheet || storedExpanded
 
-  const agentHref = (agent: (typeof nav.agents)[number]) =>
-    agent.latestThreadId ? `/a/${agent.id}/${agent.latestThreadId}` : `/a/${agent.id}`
-
-  const recent = nav.threads.slice(0, 8)
-  const ownerOf = (thread: (typeof nav.threads)[number]) =>
-    thread.agentId
-      ? nav.agents.find((agent) => agent.id === thread.agentId)
-      : nav.squads.find((squad) => squad.id === thread.squadId)
+  // 1 Agent = 1 Session: every agent links straight to /a/<agentId> and
+  // notifies the middle view to return from any open worker dialogue.
+  const handleSelectAgent = (agentId: string) => {
+    window.dispatchEvent(
+      new CustomEvent("botdeck:return-main-session", { detail: { agentId } })
+    )
+    onNavigate?.()
+  }
 
   if (!expanded) {
     return (
@@ -537,7 +533,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             return (
               <Tooltip key={agent.id}>
                 <TooltipTrigger
-                  render={<Link href={agentHref(agent)} />}
+                  render={
+                    <Link
+                      href={`/a/${agent.id}`}
+                      onClick={() => handleSelectAgent(agent.id)}
+                    />
+                  }
                   aria-label={agent.name}
                   aria-current={active ? "page" : undefined}
                   className={cn(
@@ -546,9 +547,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   )}
                 >
                   <Glyph seed={agent.glyph} className="size-10" />
-                  {agent.busy && (
+                  {agent.workingCount > 0 ? (
+                    <span
+                      title={`${agent.workingCount} active worker${agent.workingCount === 1 ? "" : "s"}`}
+                      className="absolute top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[9.5px] font-semibold text-black tabular-nums ring-2 ring-surface"
+                    >
+                      {agent.workingCount}
+                    </span>
+                  ) : agent.busy ? (
                     <span className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
-                  )}
+                  ) : null}
                 </TooltipTrigger>
                 <TooltipContent side="right">{agent.name}</TooltipContent>
               </Tooltip>
@@ -560,7 +568,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <IconButton label="New bot" side="right" onClick={() => openAgentDialog()}>
             <PlusIcon className="size-4" />
           </IconButton>
-          <IconButton label="Expand sidebar" side="right" onClick={() => setExpanded(true)}>
+          <IconButton
+            label="Expand sidebar"
+            side="right"
+            onClick={() => setExpanded(true)}
+          >
             <LayoutGridIcon className="size-4" />
           </IconButton>
           <WorkspaceMenu pet={pet} compact onNavigate={onNavigate} />
@@ -622,96 +634,18 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             nav.agents.map((agent) => (
               <BotRow
                 key={agent.id}
-                href={agentHref(agent)}
+                href={`/a/${agent.id}`}
                 active={pathname.startsWith(`/a/${agent.id}`)}
                 icon={<Glyph seed={agent.glyph} className="size-9" />}
                 title={agent.name}
                 subtitle={agent.role}
                 busy={agent.busy}
-                onNavigate={onNavigate}
+                workingCount={agent.workingCount}
+                onNavigate={() => handleSelectAgent(agent.id)}
               />
             ))
           )}
         </div>
-
-        {nav.squads.length > 0 && (
-          <>
-            <SectionLabel>Squads</SectionLabel>
-            <div className="flex flex-col gap-0.5">
-              {nav.squads.map((squad) => (
-                <BotRow
-                  key={squad.id}
-                  href={
-                    squad.latestThreadId
-                      ? `/s/${squad.id}/${squad.latestThreadId}`
-                      : `/s/${squad.id}`
-                  }
-                  active={pathname.startsWith(`/s/${squad.id}`)}
-                  icon={<SquadGlyph seeds={squad.glyphs} className="size-9" />}
-                  title={squad.name}
-                  subtitle={`${squad.agentIds.length} agent${squad.agentIds.length === 1 ? "" : "s"}`}
-                  busy={squad.busy}
-                  onNavigate={onNavigate}
-                />
-              ))}
-            </div>
-          </>
-        )}
-
-        {recent.length > 0 && (
-          <>
-            <SectionLabel>Recent</SectionLabel>
-            <div className="flex flex-col gap-px">
-              {recent.map((thread) => {
-                const owner = ownerOf(thread)
-                const base = thread.agentId
-                  ? `/a/${thread.agentId}`
-                  : `/s/${thread.squadId}`
-                return (
-                  <div key={thread.id} className="group/thread relative">
-                    <Link
-                      href={`${base}/${thread.id}`}
-                      onClick={onNavigate}
-                      title={owner && "name" in owner ? owner.name : undefined}
-                      className={cn(
-                        "flex items-center gap-2 rounded-xl px-2.5 py-1.5 pr-7 text-[12.5px] transition-colors",
-                        pathname.endsWith(thread.id)
-                          ? "bg-accent text-foreground"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                      )}
-                    >
-                      {thread.busy && (
-                        <span className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-rigel text-rigel" />
-                      )}
-                      <span className="min-w-0 flex-1 truncate">
-                        {thread.title ?? "New thread"}
-                      </span>
-                    </Link>
-                    <Confirm
-                      trigger={
-                        <button
-                          type="button"
-                          aria-label={`Delete thread ${thread.title ?? "New thread"}`}
-                          className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-sm text-faint opacity-0 transition-opacity group-hover/thread:opacity-100 hover:bg-accent hover:text-destructive focus-visible:opacity-100"
-                        >
-                          <Trash2Icon className="size-3.5" />
-                        </button>
-                      }
-                      title="Delete this thread?"
-                      description={`"${thread.title ?? "New thread"}" and its messages are deleted. The agent, its memory and its workstation stay.`}
-                      action="Delete thread"
-                      onConfirm={async () => {
-                        await deleteThread(thread.id)
-                        toast.add({ type: "success", title: "Thread deleted" })
-                        if (pathname.endsWith(thread.id)) router.push(base)
-                      }}
-                    />
-                  </div>
-                )
-              })}
-            </div>
-          </>
-        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1 px-2.5 py-2.5">
