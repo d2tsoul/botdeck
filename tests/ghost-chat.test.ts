@@ -224,7 +224,10 @@ describe("Composer", () => {
     expect(order.every((i) => i > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(src).toContain("startVoiceCall({ agentId, threadId })")
-    expect(src).toContain("max-w-[680px]")
+    expect(src).toContain(
+      "mx-auto flex w-full max-w-[920px] flex-col items-center gap-2 px-6 pb-4"
+    )
+    expect(src).not.toContain("max-w-[680px]")
     expect(src).toContain("rounded-[24px] bg-[#1A1A1D]")
   })
 
@@ -250,9 +253,10 @@ describe("Ghost chat transcript", () => {
     expect(out).not.toContain("justify-end")
   })
 
-  it("keeps the 680px column, rich cards and the thinking sticker", () => {
+  it("keeps the 920px column, rich cards and the thinking sticker", () => {
     const src = read("components/thread/transcript.tsx")
-    expect(src).toContain("max-w-[680px]")
+    expect(src).toContain("mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8")
+    expect(src).not.toContain("max-w-[680px]")
     expect(src).toContain("<TodoList")
     expect(src).toContain("<ImageCard")
     expect(src).toContain("<PriceCard")
