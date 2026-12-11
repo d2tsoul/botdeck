@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { PlusIcon, SettingsIcon } from "lucide-react"
 
 import { Wordmark } from "@/components/brand"
@@ -89,19 +89,27 @@ export function useMacElectron() {
 
 /* ───────────────────────────── pieces ───────────────────────────── */
 
-function BotRow({
+// Memoized: with a stabilized nav, unchanged bots keep their props and skip re-rendering
+const BotRow = React.memo(function BotRow({
   agent,
   active,
   onSelect,
 }: {
   agent: NavAgent
   active: boolean
-  onSelect: () => void
+  onSelect: (agentId: string) => void
 }) {
+  const router = useRouter()
+  const href = `/a/${agent.id}`
+  // Warm the route on intent so switching bots is instant
+  const prefetch = () => router.prefetch(href)
   return (
     <Link
-      href={`/a/${agent.id}`}
-      onClick={onSelect}
+      href={href}
+      prefetch={true}
+      onClick={() => onSelect(agent.id)}
+      onMouseEnter={prefetch}
+      onFocus={prefetch}
       aria-current={active ? "page" : undefined}
       className="gh-row transition-colors duration-150 motion-reduce:transition-none"
     >
@@ -122,7 +130,7 @@ function BotRow({
       )}
     </Link>
   )
-}
+})
 
 const POP_CLASS =
   "w-56 gap-1 rounded-[var(--radius-lg)] bg-[var(--surface)] p-2 text-[13px] text-[var(--ink)] shadow-[var(--shadow-pop)] ring-0"
@@ -181,7 +189,11 @@ function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
   )
 }
 
-export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+export const Sidebar = React.memo(function Sidebar({
+  onNavigate,
+}: {
+  onNavigate?: () => void
+}) {
   const { nav, status, openAgentDialog, openPlansDialog } = useWorkspace()
   const pathname = usePathname()
   const pet = useCompanionPet({ onNavigate })
@@ -202,12 +214,15 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const searching = query.trim().length > 0
 
   // 1 Agent = 1 Session: return the middle view from any open worker dialogue
-  const handleSelectAgent = (agentId: string) => {
-    window.dispatchEvent(
-      new CustomEvent("botdeck:return-main-session", { detail: { agentId } })
-    )
-    onNavigate?.()
-  }
+  const handleSelectAgent = React.useCallback(
+    (agentId: string) => {
+      window.dispatchEvent(
+        new CustomEvent("botdeck:return-main-session", { detail: { agentId } })
+      )
+      onNavigate?.()
+    },
+    [onNavigate]
+  )
 
   return (
     <aside
@@ -276,7 +291,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                 key={agent.id}
                 agent={agent}
                 active={pathname.startsWith(`/a/${agent.id}`)}
-                onSelect={() => handleSelectAgent(agent.id)}
+                onSelect={handleSelectAgent}
               />
             ))
           )}
@@ -340,4 +355,4 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
     </aside>
   )
-}
+})

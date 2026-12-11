@@ -4,6 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 
+import { setCached, useCachedFetch } from "@/lib/client-cache"
 import type { SpotifyPlaybackState } from "@/lib/spotify"
 import { cn } from "@/lib/utils"
 
@@ -12,9 +13,17 @@ import { cn } from "@/lib/utils"
 // #303034 rail with an #F2F2F3 fill, one light Play/Pause key.
 
 export const NOW_PLAYING_POLL_MS = 3000
+export const SPOTIFY_STATE_KEY = "/api/spotify/state"
 const EASE = [0.22, 1, 0.36, 1] as const
 
 type PlayerAction = "play" | "pause" | "next" | "previous"
+
+// Rejects on a bad response so the cache keeps the last good state
+async function fetchSpotifyState(): Promise<SpotifyPlaybackState> {
+  const res = await fetch(SPOTIFY_STATE_KEY, { cache: "no-store" })
+  if (!res.ok) throw new Error(`Spotify state ${res.status}`)
+  return (await res.json()) as SpotifyPlaybackState
+}
 
 export function progressPercent(progressMs: number, durationMs: number): number {
   if (!durationMs || durationMs <= 0) return 0
@@ -70,33 +79,31 @@ const RAIL_CLASS = "h-[3px] rounded-full bg-[var(--fill-active,#303034)]"
 const PLAY_CLASS =
   "flex size-9 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] text-[var(--on-ink,#0E0E10)] disabled:opacity-70"
 
-export function NowPlaying({ className }: { className?: string }) {
+// Memoized and backed by the shared client cache: navigating between routes
+// shows the last known track instantly instead of flashing the empty card
+export const NowPlaying = React.memo(function NowPlaying({
+  className,
+}: {
+  className?: string
+}) {
   const reduce = useReducedMotion() ?? false
-  const [state, setState] = React.useState<SpotifyPlaybackState | null>(null)
+  const { data, refresh } = useCachedFetch(SPOTIFY_STATE_KEY, fetchSpotifyState, {
+    staleTimeMs: NOW_PLAYING_POLL_MS,
+  })
+  const state = data ?? null
   const [pending, setPending] = React.useState(false)
-  // Local clock so the rail moves smoothly between polls
-  const [progressMs, setProgressMs] = React.useState(0)
-
-  const refresh = React.useCallback(
-    () =>
-      fetch("/api/spotify/state", { cache: "no-store" })
-        .then((res) => (res.ok ? (res.json() as Promise<SpotifyPlaybackState>) : null))
-        .then((next) => {
-          if (!next) return
-          setState(next)
-          setProgressMs(next.track?.progressMs ?? 0)
-        })
-        // Offline or server restarting: keep the last state
-        .catch(() => {}),
-    []
-  )
+  // Local clock so the rail moves smoothly between polls, re-synced on each new state
+  const serverProgressMs = state?.track?.progressMs ?? 0
+  const [progressMs, setProgressMs] = React.useState(serverProgressMs)
+  const [syncedProgressMs, setSyncedProgressMs] = React.useState(serverProgressMs)
+  if (syncedProgressMs !== serverProgressMs) {
+    setSyncedProgressMs(serverProgressMs)
+    setProgressMs(serverProgressMs)
+  }
 
   const connected = !!state?.connected
 
-  // Initial load, then poll while connected and the tab is visible
-  React.useEffect(() => {
-    void refresh()
-  }, [refresh])
+  // Poll while connected and the tab is visible (the cache handles the initial load)
 
   React.useEffect(() => {
     if (!connected) return
@@ -138,7 +145,7 @@ export function NowPlaying({ className }: { className?: string }) {
   const control = async (action: PlayerAction) => {
     setPending(true)
     if (action === "play" || action === "pause") {
-      setState((s) => (s ? { ...s, isPlaying: action === "play" } : s))
+      if (state) setCached(SPOTIFY_STATE_KEY, { ...state, isPlaying: action === "play" })
     }
     try {
       await fetch("/api/spotify/control", {
@@ -312,4 +319,4 @@ export function NowPlaying({ className }: { className?: string }) {
       </div>
     </section>
   )
-}
+})

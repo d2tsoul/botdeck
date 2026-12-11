@@ -2,6 +2,8 @@
 
 import * as React from "react"
 
+import type { ThreadFileView } from "@/components/workbench/file-viewer"
+import { useStableValue } from "@/lib/client-cache"
 import type { AgentTemplate } from "@/lib/templates"
 import type { Navigation, NavAgent, NavSquad, SystemStatus } from "@/queries/workspace"
 
@@ -15,6 +17,8 @@ type DialogState =
   | { kind: "plans" }
   | null
 
+export type RightPanelTab = "activity" | "files"
+
 type WorkspaceContextValue = {
   nav: Navigation
   status: SystemStatus
@@ -26,6 +30,51 @@ type WorkspaceContextValue = {
   closeDialog: () => void
   mobileNavOpen: boolean
   setMobileNavOpen: (open: boolean) => void
+  // Persistent shell state for the Right Panel (survives route changes)
+  rightPanelOpen: boolean
+  setRightPanelOpen: (open: boolean) => void
+  rightPanelTab: RightPanelTab
+  setRightPanelTab: (tab: RightPanelTab) => void
+  activeThreadFiles: ThreadFileView[]
+  setActiveThreadFiles: (files: ThreadFileView[]) => void
+  refreshWorkersKey: number
+  bumpWorkersRefresh: () => void
+}
+
+/* ───────────── Right Panel open state (xiryn_workbench) ───────────── */
+
+export const WORKBENCH_COOKIE = "xiryn_workbench"
+const panelListeners = new Set<() => void>()
+
+function readRightPanelOpen(): boolean {
+  const cookie = document.cookie.match(/(?:^|;\s*)xiryn_workbench=([^;]*)/)?.[1]
+  let stored = cookie
+  try {
+    stored ??= window.localStorage.getItem(WORKBENCH_COOKIE) ?? undefined
+  } catch {
+    // Storage blocked: cookie (or the default) decides
+  }
+  return stored !== "closed"
+}
+
+function writeRightPanelOpen(open: boolean) {
+  const value = open ? "open" : "closed"
+  document.cookie = `${WORKBENCH_COOKIE}=${value}; path=/; max-age=31536000; samesite=lax`
+  try {
+    window.localStorage.setItem(WORKBENCH_COOKIE, value)
+  } catch {
+    // Storage blocked: the cookie still persists it
+  }
+  panelListeners.forEach((listener) => listener())
+}
+
+function subscribeRightPanel(listener: () => void) {
+  panelListeners.add(listener)
+  window.addEventListener("storage", listener)
+  return () => {
+    panelListeners.delete(listener)
+    window.removeEventListener("storage", listener)
+  }
 }
 
 const WorkspaceContext = React.createContext<WorkspaceContextValue | null>(null)
@@ -37,8 +86,8 @@ export function useWorkspace() {
 }
 
 export function WorkspaceProvider({
-  nav,
-  status,
+  nav: navProp,
+  status: statusProp,
   children,
 }: {
   nav: Navigation
@@ -47,21 +96,61 @@ export function WorkspaceProvider({
 }) {
   const [dialog, setDialog] = React.useState<DialogState>(null)
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
+  const [rightPanelTab, setRightPanelTab] = React.useState<RightPanelTab>("activity")
+  const [activeThreadFiles, setActiveThreadFiles] = React.useState<ThreadFileView[]>([])
+  const [refreshWorkersKey, setRefreshWorkersKey] = React.useState(0)
+  const rightPanelOpen = React.useSyncExternalStore(
+    subscribeRightPanel,
+    readRightPanelOpen,
+    () => true
+  )
 
-  const value = React.useMemo<WorkspaceContextValue>(
+  // Layout payloads that didn't actually change keep their exact references,
+  // so the memoized Sidebar never re-renders for a no-op RSC refresh
+  const nav = useStableValue(navProp)
+  const status = useStableValue(statusProp)
+
+  const actions = React.useMemo(
     () => ({
-      nav,
-      status,
-      dialog,
-      openAgentDialog: (options) => setDialog({ kind: "agent", ...options }),
-      openSquadDialog: (options) => setDialog({ kind: "squad", ...options }),
+      openAgentDialog: (options?: { agent?: NavAgent; template?: AgentTemplate }) =>
+        setDialog({ kind: "agent", ...options }),
+      openSquadDialog: (options?: { squad?: NavSquad }) =>
+        setDialog({ kind: "squad", ...options }),
       openPalette: () => setDialog({ kind: "palette" }),
       openPlansDialog: () => setDialog({ kind: "plans" }),
       closeDialog: () => setDialog(null),
+      setRightPanelOpen: writeRightPanelOpen,
+      bumpWorkersRefresh: () => setRefreshWorkersKey((key) => key + 1),
+    }),
+    []
+  )
+
+  const value = React.useMemo<WorkspaceContextValue>(
+    () => ({
+      ...actions,
+      nav,
+      status,
+      dialog,
       mobileNavOpen,
       setMobileNavOpen,
+      rightPanelOpen,
+      rightPanelTab,
+      setRightPanelTab,
+      activeThreadFiles,
+      setActiveThreadFiles,
+      refreshWorkersKey,
     }),
-    [nav, status, dialog, mobileNavOpen]
+    [
+      actions,
+      nav,
+      status,
+      dialog,
+      mobileNavOpen,
+      rightPanelOpen,
+      rightPanelTab,
+      activeThreadFiles,
+      refreshWorkersKey,
+    ]
   )
 
   return <WorkspaceContext value={value}>{children}</WorkspaceContext>

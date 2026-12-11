@@ -57,10 +57,32 @@ export async function threadMessages(threadId: string) {
   return loadMessages(z.string().min(1).parse(threadId))
 }
 
+// The pages showing one thread. A title or message change only touches these,
+// so normal chat turns never invalidate the whole workspace shell (layout);
+// only creating, deleting or clearing threads does.
+function threadPaths(thread: {
+  id: string
+  agentId: string | null
+  squadId: string | null
+}): string[] {
+  const owner = thread.agentId
+    ? `/a/${encodeURIComponent(thread.agentId)}`
+    : thread.squadId
+      ? `/s/${encodeURIComponent(thread.squadId)}`
+      : null
+  return owner ? [owner, `${owner}/${encodeURIComponent(thread.id)}`] : []
+}
+
 export async function renameThread(threadId: string, title: string) {
   const value = z.string().trim().min(1).max(80).parse(title)
-  db.update(threads).set({ title: value }).where(eq(threads.id, threadId)).run()
-  revalidatePath("/", "layout")
+  const thread = db
+    .update(threads)
+    .set({ title: value })
+    .where(eq(threads.id, threadId))
+    .returning({ id: threads.id, agentId: threads.agentId, squadId: threads.squadId })
+    .get()
+  if (!thread) return
+  for (const path of threadPaths(thread)) revalidatePath(path)
 }
 
 export async function deleteThread(threadId: string) {
