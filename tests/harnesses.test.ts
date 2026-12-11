@@ -32,6 +32,7 @@ import {
   finishWorker,
   getWorkerByThreadId,
   listWorkers,
+  reconcileStaleWorkers,
   updateWorker,
 } from "@/lib/workers"
 
@@ -54,6 +55,18 @@ vi.mock("@/db", () => ({
   get sqlite() {
     return current.conn!.sqlite
   },
+}))
+
+const runtime = vi.hoisted(() => ({
+  active: [] as string[],
+  startTurn: vi.fn(async (turn: unknown): Promise<unknown> => turn && {}),
+  stopRun: vi.fn((threadId: string) => Boolean(threadId)),
+}))
+
+vi.mock("@/lib/agent/runtime", () => ({
+  activeThreadIds: () => runtime.active,
+  startTurn: runtime.startTurn,
+  stopRun: runtime.stopRun,
 }))
 
 const SESSION = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -97,6 +110,9 @@ let conn: ReturnType<typeof openTestDb>
 let agentId: string
 
 beforeEach(() => {
+  runtime.active = []
+  runtime.startTurn.mockReset().mockResolvedValue({})
+  runtime.stopRun.mockReset().mockReturnValue(true)
   conn = openTestDb()
   current.conn = conn
   agentId = conn.db
@@ -356,6 +372,61 @@ describe("finishWorker", () => {
   })
 })
 
+describe("reconcileStaleWorkers", () => {
+  const backdate = (id: string, ms: number) =>
+    conn.db
+      .update(schema.workerSessions)
+      .set({ updatedAt: new Date(ms) })
+      .where(eq(schema.workerSessions.id, id))
+      .run()
+
+  it("fails stale idle or pre-boot working workers", () => {
+    const now = Date.now()
+    const idle = createWorker({ agentId, title: "Check my email" })
+    const kept = createWorker({ agentId, title: "Has summary" })
+    backdate(idle.id, now - 60_000)
+    backdate(kept.id, now - 60_000)
+    updateWorker(kept.id, { summary: "Partial notes" })
+    backdate(kept.id, now - 60_000)
+
+    expect(
+      reconcileStaleWorkers({ activeThreadIds: new Set(), cutoffMs: now - 30_000 })
+    ).toBe(2)
+    expect(listWorkers({ status: "working" })).toHaveLength(0)
+    expect(getWorkerByThreadId(idle.threadId)).toMatchObject({
+      status: "failed",
+      summary: "Session ended before finishing.",
+    })
+    expect(getWorkerByThreadId(kept.threadId)?.summary).toBe("Partial notes")
+  })
+
+  it("skips workers with an active run, fresh workers, and ended workers", () => {
+    const now = Date.now()
+    const live = createWorker({ agentId, title: "Live" })
+    const fresh = createWorker({ agentId, title: "Fresh" })
+    const done = createWorker({ agentId, title: "Done" })
+    finishWorker(done.id, { summary: "ok" })
+    backdate(live.id, now - 60_000)
+    backdate(done.id, now - 60_000)
+
+    expect(
+      reconcileStaleWorkers({
+        activeThreadIds: new Set([live.threadId]),
+        cutoffMs: now - 30_000,
+      })
+    ).toBe(0)
+    expect(
+      listWorkers({ status: "working" })
+        .map((w) => w.id)
+        .sort()
+    ).toEqual([live.id, fresh.id].sort())
+    expect(getWorkerByThreadId(done.threadId)).toMatchObject({
+      status: "finished",
+      summary: "ok",
+    })
+  })
+})
+
 describe("updateWorker / deleteWorker", () => {
   it("updates the session id on the worker and its thread, and can reopen", () => {
     const worker = createWorker({ agentId, title: "Do it" })
@@ -426,6 +497,96 @@ describe("/api/workers", () => {
       status: "working",
       issueStatus: "in_progress",
     })
+  })
+
+  it("POST with start:true kicks off a turn on the worker's thread", async () => {
+    const res = await createRoute(
+      jsonRequest("http://localhost/api/workers", "POST", {
+        agentId,
+        title: "Check my email",
+        start: true,
+        prompt: "Check my email\n\nInbox only",
+      })
+    )
+    expect(res.status).toBe(201)
+    const { worker } = await res.json()
+    expect(worker.status).toBe("working")
+    expect(runtime.startTurn).toHaveBeenCalledTimes(1)
+    expect(runtime.startTurn.mock.calls[0][0]).toMatchObject({
+      threadId: worker.threadId,
+      agentId,
+      message: {
+        role: "user",
+        parts: [{ type: "text", text: "Check my email\n\nInbox only" }],
+      },
+    })
+  })
+
+  it("POST without start does not run a turn; start without prompt uses the title", async () => {
+    await createRoute(
+      jsonRequest("http://localhost/api/workers", "POST", { agentId, title: "A" })
+    )
+    expect(runtime.startTurn).not.toHaveBeenCalled()
+    await createRoute(
+      jsonRequest("http://localhost/api/workers", "POST", {
+        agentId,
+        title: "B",
+        start: true,
+      })
+    )
+    expect(runtime.startTurn.mock.calls[0][0]).toMatchObject({
+      message: { parts: [{ type: "text", text: "B" }] },
+    })
+  })
+
+  it("POST marks the worker failed when the turn can't start", async () => {
+    runtime.startTurn.mockRejectedValueOnce(new Error("claude CLI not found"))
+    const res = await createRoute(
+      jsonRequest("http://localhost/api/workers", "POST", {
+        agentId,
+        title: "X",
+        start: true,
+      })
+    )
+    expect(res.status).toBe(502)
+    const body = await res.json()
+    expect(body.error).toBe("claude CLI not found")
+    expect(body.worker).toMatchObject({
+      status: "failed",
+      summary: "claude CLI not found",
+    })
+    expect(listWorkers({ status: "working" })).toHaveLength(0)
+  })
+
+  it("GET reconciles stale working workers without an active run", async () => {
+    const stale = createWorker({ agentId, title: "Check my email" })
+    const live = createWorker({ agentId, title: "Live" })
+    const fresh = createWorker({ agentId, title: "Fresh" })
+    conn.db
+      .update(schema.workerSessions)
+      .set({ updatedAt: new Date(Date.now() - 120_000) })
+      .where(eq(schema.workerSessions.status, "working"))
+      .run()
+    conn.db
+      .update(schema.workerSessions)
+      .set({ updatedAt: new Date(Date.now() + 1_000) })
+      .where(eq(schema.workerSessions.id, fresh.id))
+      .run()
+    runtime.active = [live.threadId]
+
+    const body = await (
+      await listRoute(new Request("http://localhost/api/workers"))
+    ).json()
+    expect(body.working.map((w: { id: string }) => w.id).sort()).toEqual(
+      [live.id, fresh.id].sort()
+    )
+    expect(body.finished).toEqual([
+      expect.objectContaining({
+        id: stale.id,
+        status: "failed",
+        summary: "Session ended before finishing.",
+      }),
+    ])
   })
 
   it("POST rejects invalid input and unknown agents", async () => {
@@ -505,6 +666,21 @@ describe("/api/workers/[id]", () => {
       externalSessionId: SESSION,
       issueStatus: "in_review",
     })
+    expect(runtime.stopRun).toHaveBeenCalledWith(worker.threadId)
+  })
+
+  it("PATCH stops the run only when ending the worker", async () => {
+    const worker = createWorker({ agentId, title: "A" })
+    await patchRoute(
+      jsonRequest("http://localhost", "PATCH", { summary: "x" }),
+      idCtx(worker.id)
+    )
+    expect(runtime.stopRun).not.toHaveBeenCalled()
+    await patchRoute(
+      jsonRequest("http://localhost", "PATCH", { status: "failed" }),
+      idCtx(worker.id)
+    )
+    expect(runtime.stopRun).toHaveBeenCalledWith(worker.threadId)
   })
 
   it("PATCH rejects bad input and unknown workers", async () => {
@@ -525,6 +701,7 @@ describe("/api/workers/[id]", () => {
     const worker = createWorker({ agentId, title: "A" })
     const res = await deleteRoute(new Request("http://localhost"), idCtx(worker.id))
     expect(await res.json()).toEqual({ deleted: true })
+    expect(runtime.stopRun).toHaveBeenCalledWith(worker.threadId)
     expect(
       (await deleteRoute(new Request("http://localhost"), idCtx(worker.id))).status
     ).toBe(404)

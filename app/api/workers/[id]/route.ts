@@ -1,3 +1,4 @@
+import { stopRun } from "@/lib/agent/runtime"
 import {
   deleteWorker,
   formatZodError,
@@ -33,12 +34,19 @@ export async function PATCH(request: Request, ctx: Ctx) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })
   }
 
+  const existing = getWorker(id)
+  if (!existing) return notFound()
+  // Ending a worker kills its live run too, not just the row
+  if (parsed.data.status === "finished" || parsed.data.status === "failed") {
+    stopRun(existing.threadId)
+  }
   const worker = updateWorker(id, parsed.data)
   return worker ? Response.json({ worker }) : notFound()
 }
 
 export async function DELETE(_: Request, ctx: Ctx) {
-  return deleteWorker((await ctx.params).id)
-    ? Response.json({ deleted: true })
-    : notFound()
+  const existing = getWorker((await ctx.params).id)
+  if (!existing) return notFound()
+  stopRun(existing.threadId)
+  return deleteWorker(existing.id) ? Response.json({ deleted: true }) : notFound()
 }

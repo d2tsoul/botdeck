@@ -189,6 +189,32 @@ export function finishWorker(
   return getWorker(id, db)
 }
 
+// Fails "working" rows with no live run that were last touched before the
+// cutoff (orphaned by a restart, or idle too long), so none stay stuck
+export function reconcileStaleWorkers(
+  options: { activeThreadIds: ReadonlySet<string>; cutoffMs: number },
+  db: DB = defaultDb
+): number {
+  const stale = db
+    .select()
+    .from(workerSessions)
+    .where(eq(workerSessions.status, "working"))
+    .all()
+    .filter(
+      (row) =>
+        !options.activeThreadIds.has(row.threadId) &&
+        row.updatedAt.getTime() < options.cutoffMs
+    )
+  for (const row of stale) {
+    finishWorker(
+      row.id,
+      { status: "failed", summary: row.summary || "Session ended before finishing." },
+      db
+    )
+  }
+  return stale.length
+}
+
 export function updateWorker(
   id: string,
   patch: UpdateWorkerInput,

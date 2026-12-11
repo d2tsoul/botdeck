@@ -399,6 +399,10 @@ export const IssueView = React.memo(function IssueView({
           agentId: targetAgentId,
           title: issue.title,
           issueId: issue.id,
+          start: true,
+          prompt: issue.description
+            ? `${issue.title}\n\n${issue.description}`
+            : issue.title,
         }),
       })
       const data = await readIssueResponse<{ worker: WorkerSummary }>(res)
