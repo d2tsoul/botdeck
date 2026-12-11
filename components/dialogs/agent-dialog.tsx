@@ -86,6 +86,10 @@ async function uploadPicture(file: File): Promise<string> {
 
 /* ───────────────────────────── pieces ───────────────────────────── */
 
+// Ghost Dropdown field: 40px, #1A1A1D, 10px corners, chevron-down
+const DROPDOWN = "gh-field gh-dropdown truncate pr-9"
+const CHEVRON =
+  "pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
 const PILL =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
 
@@ -253,51 +257,46 @@ function BotForm({ agent }: { agent?: NavAgent }) {
         />
       </label>
 
-      <div className="flex flex-col gap-1.5">
-        <span id="bot-model-label" className="gh-label">
-          Model
-        </span>
-        <div
-          role="radiogroup"
-          aria-labelledby="bot-model-label"
-          className="gh-switch grid grid-cols-2"
-        >
-          {BOT_MODEL_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={draft.model === option.id}
-              onClick={() => set("model", option.id)}
-              className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+      {/* Model and Voice: matching Ghost Dropdown fields, side by side */}
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="gh-label">Model</span>
+          <span className="relative">
+            <select
+              aria-label="Model"
+              value={draft.model}
+              onChange={(event) => set("model", event.target.value as BotModelId)}
+              className={DROPDOWN}
             >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
+              {BOT_MODEL_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDownIcon aria-hidden className={CHEVRON} />
+          </span>
+        </label>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Voice</span>
-        <span className="relative">
-          <select
-            aria-label="Voice"
-            value={draft.voice}
-            onChange={(event) => set("voice", event.target.value)}
-            className="gh-field gh-dropdown pr-9"
-          >
-            {voices.map((voice) => (
-              <option key={voice} value={voice}>
-                {voice}
-              </option>
-            ))}
-          </select>
-          <ChevronDownIcon
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
-          />
-        </span>
-      </label>
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="gh-label">Voice</span>
+          <span className="relative">
+            <select
+              aria-label="Voice"
+              value={draft.voice}
+              onChange={(event) => set("voice", event.target.value)}
+              className={DROPDOWN}
+            >
+              {voices.map((voice) => (
+                <option key={voice} value={voice}>
+                  {voice}
+                </option>
+              ))}
+            </select>
+            <ChevronDownIcon aria-hidden className={CHEVRON} />
+          </span>
+        </label>
+      </div>
 
       <div className="gh-toggle-row">
         <span className="flex flex-col">

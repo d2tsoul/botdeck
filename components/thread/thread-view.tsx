@@ -360,14 +360,14 @@ function ThreadHeader({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {onToggleWorkbench && (
+        {/* The open panel has its own close button; only offer re-opening */}
+        {onToggleWorkbench && !workbenchOpen && (
           <button
             type="button"
-            aria-label={workbenchOpen ? "Close panel" : "Open panel"}
-            title={workbenchOpen ? "Close panel" : "Open panel"}
-            aria-pressed={workbenchOpen}
+            aria-label="Open panel"
+            title="Open panel"
             onClick={onToggleWorkbench}
-            className="gh-icon-btn aria-pressed:bg-[var(--fill)] aria-pressed:text-[var(--ink)]"
+            className="gh-icon-btn"
           >
             <PanelRightIcon className="size-4" />
           </button>
@@ -396,7 +396,7 @@ function EmptyThread({
         <Glyph seed={props.owner.glyphs[0]} className="size-14 rounded-2xl" />
         <div className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold tracking-tight">{activeWorker.title}</h2>
-          <p className="font-mono text-[11.5px] text-muted-foreground">
+          <p className="text-[13px] text-[var(--ink-muted)]">
             {formatHarnessBadge(activeWorker.harness)}
             {activeWorker.issueIdentifier ? ` · ${activeWorker.issueIdentifier}` : ""}
             {activeWorker.cwd ? ` · ${activeWorker.cwd}` : ""}
@@ -423,7 +423,6 @@ function EmptyThread({
   return (
     <div className="flex flex-col items-center gap-6 pt-[8vh] text-center">
       <div className="relative">
-        <div className="absolute -inset-10 rounded-full bg-rigel/10 blur-2xl" />
         {props.kind === "agent" ? (
           <Glyph seed={props.owner.glyphs[0]} className="relative size-16" />
         ) : (
@@ -431,10 +430,8 @@ function EmptyThread({
         )}
       </div>
       <div className="flex flex-col gap-1.5">
-        <h2 className="text-xl font-semibold tracking-tight">{props.owner.name}</h2>
-        <p className="font-mono text-[12px] text-muted-foreground">
-          {props.owner.subtitle}
-        </p>
+        <h2 className="text-[20px] font-medium text-[var(--ink)]">{props.owner.name}</h2>
+        <p className="text-[13px] text-[var(--ink-muted)]">{props.owner.subtitle}</p>
       </div>
       <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
         {suggestions.slice(0, 4).map((suggestion) => (

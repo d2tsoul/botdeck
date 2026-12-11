@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 // The dialogs import server actions that open the real database
@@ -30,7 +32,7 @@ import {
   PLANS,
   PLANS_SCRIM,
 } from "@/components/dialogs/plans-dialog"
-import { botAvatarSource } from "@/components/glyph"
+import { botAvatarSource, Glyph, SquadGlyph } from "@/components/glyph"
 import { botSubtitle, filterSidebar, SIDEBAR_WIDTH } from "@/components/workspace/sidebar"
 import type { NavAgent } from "@/queries/workspace"
 
@@ -358,4 +360,170 @@ describe("Templates, Routines and Feedback are gone", () => {
       expect(read(file)).toContain('redirect("/")')
     }
   )
+})
+
+// Walks the stylesheet's blocks and returns the at-rule/selector stack that
+// encloses each top-level rule, so the cascade layer of a rule can be checked
+function enclosingBlocks(css: string) {
+  const rules: { selector: string; body: string; stack: string[] }[] = []
+  const stack: { header: string; start: number }[] = []
+  let headerStart = 0
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length))
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i]
+    if (ch === "{") {
+      stack.push({ header: clean.slice(headerStart, i).trim(), start: i + 1 })
+      headerStart = i + 1
+    } else if (ch === "}") {
+      const block = stack.pop()!
+      if (!block.header.startsWith("@")) {
+        rules.push({
+          selector: block.header,
+          body: clean.slice(block.start, i),
+          stack: stack.map((b) => b.header),
+        })
+      }
+      headerStart = i + 1
+    } else if (ch === ";" && clean.slice(headerStart, i).trim().startsWith("@")) {
+      headerStart = i + 1
+    }
+  }
+  return rules
+}
+
+describe("Tailwind v4 cascade layers (GHO-189)", () => {
+  const rules = enclosingBlocks(read("app/globals.css"))
+  const find = (selector: string) => {
+    const rule = rules.find((r) => r.selector === selector)
+    expect(rule, selector).toBeDefined()
+    return rule!
+  }
+
+  it("keeps the .gh button reset inside @layer base so utilities override it", () => {
+    expect(find(":where(.gh button)").stack).toEqual(["@layer base"])
+    expect(find(":where(.gh :focus-visible)").stack).toEqual(["@layer base"])
+  })
+
+  it("puts every Ghost component class inside @layer components", () => {
+    for (const selector of [
+      ".gh-btn",
+      ".gh-icon-btn",
+      ".gh-switch",
+      ".gh-toggle",
+      ".gh-row",
+      ".gh-field",
+    ]) {
+      expect(find(selector).stack, selector).toEqual(["@layer components"])
+    }
+  })
+
+  it("leaves no Ghost rule unlayered, where it would beat Tailwind utilities", () => {
+    const unlayered = rules.filter(
+      (r) =>
+        !r.stack.some((h) => h.startsWith("@layer")) &&
+        /(^|[\s,(])\.gh(-|\b)/.test(r.selector)
+    )
+    expect(unlayered.map((r) => r.selector)).toEqual([])
+  })
+
+  it("draws the toggle knob #8F8F91 when off and #0E0E10 when on", () => {
+    expect(find(".gh-toggle").body).toContain("background: var(--fill-active)")
+    expect(find(".gh-toggle::after").body).toContain("background: var(--ink-faint)")
+    expect(find('.gh-toggle[aria-checked="true"]').body).toContain(
+      "background: var(--ink)"
+    )
+    expect(find('.gh-toggle[aria-checked="true"]::after').body).toContain(
+      "background: var(--on-ink)"
+    )
+  })
+})
+
+describe("Monochrome Glyph (no blue anywhere)", () => {
+  it("has no hue, oklch or hsl colour in its source", () => {
+    const source = read("components/glyph.tsx")
+    expect(source).not.toMatch(/oklch|hsl\(|\bhue\b(?!\))|rigel|blue/i)
+  })
+
+  it("renders only neutral greys for single and squad glyphs", () => {
+    const markup = [
+      renderToStaticMarkup(createElement(Glyph, { seed: "mira" })),
+      renderToStaticMarkup(createElement(SquadGlyph, { seeds: ["a", "b", "c"] })),
+    ].join("")
+    const colours = [...markup.matchAll(/(?:fill|stroke)="([^"]+)"/g)].map((m) => m[1])
+    expect(colours.length).toBeGreaterThan(0)
+    for (const colour of colours) {
+      if (colour === "none") continue
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16))
+      expect(colour, colour).toMatch(/^#[0-9A-F]{6}$/i)
+      // Neutral: channels within a few steps of each other, blue never leads
+      expect(Math.max(r, g, b) - Math.min(r, g, b), colour).toBeLessThanOrEqual(6)
+    }
+  })
+})
+
+describe("GHO-189 screen alignment", () => {
+  it("shows the full NowPlaying card with Play leading to Settings when not connected", () => {
+    const player = read("components/ghost/now-playing.tsx")
+    const offline = player.slice(
+      player.indexOf("if (!connected)"),
+      player.indexOf("const track =")
+    )
+    for (const piece of [
+      "Connect in Settings",
+      "RAIL_CLASS",
+      'aria-label="Previous"',
+      'aria-label="Play"',
+      'aria-label="Next"',
+      'href="/settings?section=music"',
+    ]) {
+      expect(offline, piece).toContain(piece)
+    }
+  })
+
+  it("uses an 8px-corner Switch and no duplicate avatar in the desktop pet row", () => {
+    const sidebar = read("components/workspace/sidebar.tsx")
+    const row = sidebar.slice(
+      sidebar.indexOf("function DesktopPetRow"),
+      sidebar.indexOf("<PopoverContent")
+    )
+    expect(row).toContain('className="gh-btn"')
+    expect(row).not.toMatch(/<img|radius-full|rounded-full/)
+  })
+
+  it("closes the ContextMeter popover on outside click, Escape and blur whenever open", () => {
+    const meter = read("components/ghost/context-meter.tsx")
+    const effect = meter.slice(meter.indexOf("if (!open) return"))
+    const body = effect.slice(0, effect.indexOf("}, [open])"))
+    for (const piece of ['"pointerdown"', '"Escape"', '"blur"', "setHovered(false)"]) {
+      expect(body, piece).toContain(piece)
+    }
+  })
+
+  it("has no + on Working, only the 32px New chat + on Threads", () => {
+    const panel = read("components/workbench/activity-panel.tsx")
+    expect(panel).not.toContain(
+      'aria-label={spawnOpen ? "Close spawn worker" : "Spawn worker"}'
+    )
+    expect(panel).toContain('"grid size-8 place-items-center rounded-full bg-[#222226]')
+  })
+
+  it("offers Model and Voice as matching Ghost dropdowns in the bot modal", () => {
+    const dialog = read("components/dialogs/agent-dialog.tsx")
+    expect(dialog).toContain('aria-label="Model"')
+    expect(dialog).toContain('aria-label="Voice"')
+    expect(dialog.match(/className=\{DROPDOWN\}/g)).toHaveLength(2)
+  })
+
+  it("only shows the panel re-open button in the thread header when the panel is closed", () => {
+    const thread = read("components/thread/thread-view.tsx")
+    expect(thread).toContain("onToggleWorkbench && !workbenchOpen")
+    const empty = thread.slice(thread.indexOf("function EmptyThread"))
+    expect(empty).not.toContain("font-mono")
+  })
+
+  it("clears the macOS traffic lights above Back in Settings", () => {
+    const form = read("components/settings/settings-form.tsx")
+    expect(form).toContain("useMacElectron()")
+    expect(form).toContain('macElectron && "box-content pt-10"')
+  })
 })

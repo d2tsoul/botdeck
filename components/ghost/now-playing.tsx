@@ -66,6 +66,10 @@ const CARD_CLASS =
 const KEY_CLASS =
   "flex size-8 items-center justify-center rounded-full text-[var(--ink-2,#C8C8CC)] transition-colors hover:text-[var(--ink,#F2F2F3)] disabled:opacity-50"
 
+const RAIL_CLASS = "h-[3px] rounded-full bg-[var(--fill-active,#303034)]"
+const PLAY_CLASS =
+  "flex size-9 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] text-[var(--on-ink,#0E0E10)] disabled:opacity-70"
+
 export function NowPlaying({ className }: { className?: string }) {
   const reduce = useReducedMotion() ?? false
   const [state, setState] = React.useState<SpotifyPlaybackState | null>(null)
@@ -148,13 +152,12 @@ export function NowPlaying({ className }: { className?: string }) {
     }
   }
 
+  // Not connected yet: the same full card silhouette, with Play leading to
+  // Settings → Music to connect Spotify
   if (!connected) {
     return (
       <section aria-label="Now playing" className={cn(CARD_CLASS, className)}>
-        <Link
-          href="/settings?section=music"
-          className="flex items-center gap-2.5 rounded-[8px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink-muted,#9A9AA0)]"
-        >
+        <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className={ART_CLASS}>
             <MusicNote />
           </span>
@@ -164,7 +167,32 @@ export function NowPlaying({ className }: { className?: string }) {
               Connect in Settings
             </span>
           </span>
-        </Link>
+        </div>
+        <div aria-hidden="true" className={RAIL_CLASS} />
+        <div className="flex items-center justify-center gap-3">
+          <button type="button" aria-label="Previous" className={KEY_CLASS} disabled>
+            <KeyIcon>
+              <path d="M19 20 9 12l10-8z" />
+              <path d="M5 19V5" />
+            </KeyIcon>
+          </button>
+          <Link
+            href="/settings?section=music"
+            aria-label="Play"
+            title="Connect Spotify in Settings"
+            className={PLAY_CLASS}
+          >
+            <KeyIcon>
+              <path d="M6.5 4 20 12 6.5 20z" />
+            </KeyIcon>
+          </Link>
+          <button type="button" aria-label="Next" className={KEY_CLASS} disabled>
+            <KeyIcon>
+              <path d="M5 4l10 8-10 8z" />
+              <path d="M19 5v14" />
+            </KeyIcon>
+          </button>
+        </div>
       </section>
     )
   }
@@ -204,7 +232,9 @@ export function NowPlaying({ className }: { className?: string }) {
             exit={reduce ? undefined : { opacity: 0, y: -4 }}
             transition={transition}
           >
-            <span className="truncate font-medium">{track?.title ?? "Nothing playing"}</span>
+            <span className="truncate font-medium">
+              {track?.title ?? "Nothing playing"}
+            </span>
             <span className="truncate text-[12px] text-[var(--ink-muted,#9A9AA0)]">
               {track ? track.artist || track.album : "Spotify"}
             </span>
@@ -214,7 +244,7 @@ export function NowPlaying({ className }: { className?: string }) {
 
       <div
         aria-hidden="true"
-        className="h-[3px] rounded-full bg-[var(--fill-active,#303034)]"
+        className={RAIL_CLASS}
         style={{ "--at": `${at}%` } as React.CSSProperties}
       >
         <motion.i
@@ -240,7 +270,7 @@ export function NowPlaying({ className }: { className?: string }) {
         <motion.button
           type="button"
           aria-label={isPlaying ? "Pause" : "Play"}
-          className="flex size-9 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] text-[var(--on-ink,#0E0E10)] disabled:opacity-70"
+          className={PLAY_CLASS}
           disabled={pending}
           whileTap={reduce ? undefined : { scale: 0.92 }}
           onClick={() => void control(isPlaying ? "pause" : "play")}

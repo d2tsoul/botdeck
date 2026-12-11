@@ -165,8 +165,9 @@ const SECTION_HEAD =
   "flex h-9 items-center justify-between px-2.5 text-[12px] text-[var(--ink-muted)]"
 const ROW =
   "flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+// Threads "+" (New chat): round 32px #222226
 const ROUND_PLUS =
-  "grid size-6 place-items-center rounded-full bg-[#222226] text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] active:bg-[var(--fill-active)] disabled:opacity-40"
+  "grid size-8 place-items-center rounded-full bg-[#222226] text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] active:bg-[var(--fill-active)] disabled:opacity-40"
 const EMPTY = "px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]"
 const SHOW_MORE =
   "mx-auto mt-1 block h-8 px-1 text-[12px] text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
@@ -425,19 +426,19 @@ export function ActivityPanel({
       <section aria-label="Working">
         <div className={SECTION_HEAD}>
           <span>Working</span>
-          <button
-            type="button"
-            aria-label={spawnOpen ? "Close spawn worker" : "Spawn worker"}
-            title={spawnOpen ? "Close" : "Spawn worker"}
-            onClick={() => setSpawnOpen((open) => !open)}
-            className={ROUND_PLUS}
-          >
-            {spawnOpen ? (
+          {/* No "+" here: workers spawn from the composer's Create menu; only
+              offer closing the spawn form once it is open */}
+          {spawnOpen && (
+            <button
+              type="button"
+              aria-label="Close spawn worker"
+              title="Close"
+              onClick={() => setSpawnOpen(false)}
+              className="gh-icon-btn size-6"
+            >
               <XIcon className="size-3.5" />
-            ) : (
-              <PlusIcon className="size-3.5" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
         {spawnOpen && (
           <form

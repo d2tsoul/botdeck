@@ -101,7 +101,7 @@ export function SlingshotSend({
         onDragEnd={() => {
           if (slingshotShouldFire(x.get(), y.get())) fling()
         }}
-        whileTap={{ scale: 0.86 }}
+        whileTap={{ scale: 26 / 30, backgroundColor: "#C8C8CC" }}
         style={{ x, y }}
         className="grid size-[30px] cursor-grab place-items-center rounded-full bg-[#F2F2F3] active:cursor-grabbing"
       >
