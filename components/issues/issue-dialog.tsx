@@ -1,24 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { Trash2Icon } from "lucide-react"
+import { ChevronDownIcon, XIcon } from "lucide-react"
 
 import { Confirm } from "@/components/confirm"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import type { Issue, IssuePriority, IssueStatus } from "@/lib/issues"
+import { cn } from "@/lib/utils"
 
 // Issues as they arrive over JSON: dates are serialized
 export type IssueRecord = Omit<Issue, "createdAt" | "updatedAt"> & {
@@ -33,13 +23,12 @@ export interface IssueAgent {
   glyph: string
 }
 
-// Linear-style workflow, in board order
 export const STATUS_OPTIONS: ReadonlyArray<{ value: IssueStatus; label: string }> = [
-  { value: "triage", label: "Triage" },
-  { value: "backlog", label: "Backlog" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "in_review", label: "In Review" },
+  { value: "backlog", label: "To do" },
+  { value: "in_progress", label: "In progress" },
   { value: "done", label: "Done" },
+  { value: "triage", label: "Triage" },
+  { value: "in_review", label: "In review" },
 ]
 
 export const PRIORITY_OPTIONS: ReadonlyArray<{ value: IssuePriority; label: string }> = [
@@ -69,8 +58,8 @@ export async function readIssueResponse<T>(res: Response): Promise<T> {
   return data
 }
 
-const selectClass =
-  "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+const PILL =
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
 
 interface IssueFormProps {
   issue?: IssueRecord | null
@@ -106,9 +95,11 @@ function IssueForm({
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  const valid = title.trim().length > 0
+
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!title.trim()) {
+    if (!valid) {
       setError("Give the issue a title.")
       return
     }
@@ -145,46 +136,57 @@ function IssueForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex min-h-0 flex-col">
-      <DialogHeader className="gap-1 border-b px-5 pt-5 pb-4">
-        <span className="label-mono">
-          {issue ? `// ${issue.identifier}` : "// new issue"}
-        </span>
-        <DialogTitle className="text-lg font-semibold tracking-tight">
-          {issue ? "Edit issue" : "Create issue"}
-        </DialogTitle>
-        <DialogDescription>Track work for your bots, Linear-style.</DialogDescription>
-      </DialogHeader>
+    <form onSubmit={onSubmit} className="gh flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-baseline gap-2.5">
+          <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em] text-[var(--ink)]">
+            {issue ? "Edit issue" : "New issue"}
+          </DialogTitle>
+          {issue && (
+            <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+              {issue.identifier}
+            </span>
+          )}
+        </div>
+        <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
+          <XIcon aria-hidden className="size-4" />
+        </DialogClose>
+      </div>
 
-      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-5">
-        <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-          Title
-          <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Issue title"
-            autoComplete="off"
-            maxLength={200}
-            aria-invalid={!!error && !title.trim()}
-            autoFocus
-          />
-        </label>
-        <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-          Description
-          <Textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Add a description…"
-            rows={4}
-          />
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-            Status
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Title</span>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="What needs to be done"
+          autoComplete="off"
+          maxLength={200}
+          aria-invalid={!!error && !valid}
+          autoFocus
+          className="gh-field"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Description</span>
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Add details"
+          rows={4}
+          className="gh-field min-h-[96px] resize-y py-2.5 leading-[1.45]"
+        />
+      </label>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="gh-label">Status</span>
+          <span className="relative">
             <select
-              className={selectClass}
+              aria-label="Status"
               value={status}
               onChange={(e) => setStatus(e.target.value as IssueStatus)}
+              className="gh-field gh-dropdown pr-9"
             >
               {STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -192,13 +194,21 @@ function IssueForm({
                 </option>
               ))}
             </select>
-          </label>
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-            Priority
+            <ChevronDownIcon
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+            />
+          </span>
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="gh-label">Priority</span>
+          <span className="relative">
             <select
-              className={selectClass}
+              aria-label="Priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value as IssuePriority)}
+              className="gh-field gh-dropdown pr-9"
             >
               {PRIORITY_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -206,51 +216,61 @@ function IssueForm({
                 </option>
               ))}
             </select>
-          </label>
-        </div>
-        <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-          Labels
-          <Input
-            value={labels}
-            onChange={(e) => setLabels(e.target.value)}
-            placeholder="bug, frontend"
-            autoComplete="off"
-          />
+            <ChevronDownIcon
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+            />
+          </span>
         </label>
-        <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-          Assigned bot
+      </div>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Labels</span>
+        <input
+          value={labels}
+          onChange={(e) => setLabels(e.target.value)}
+          placeholder="bug, frontend"
+          autoComplete="off"
+          className="gh-field"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Bot</span>
+        <span className="relative">
           <select
-            className={selectClass}
+            aria-label="Bot"
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
+            className="gh-field gh-dropdown pr-9"
           >
             <option value="">Unassigned</option>
             {agents.map((agent) => (
               <option key={agent.id} value={agent.id}>
-                {agent.name} · {agent.role}
+                {agent.name}
               </option>
             ))}
           </select>
-        </label>
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
+          <ChevronDownIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+          />
+        </span>
+      </label>
 
-      <DialogFooter className="mx-0 mb-0 items-center rounded-b-xl px-5 py-3">
-        {issue && (
+      {error && (
+        <p role="alert" className="text-[13px] text-[var(--down)]">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-2 flex items-center justify-between gap-2">
+        {issue ? (
           <Confirm
             trigger={
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-destructive sm:mr-auto"
-              >
-                <Trash2Icon data-icon="inline-start" />
-                Delete
-              </Button>
+              <button type="button" className="gh-btn-text inline-flex items-center">
+                Delete issue
+              </button>
             }
             title={`Delete ${issue.identifier}?`}
             description="The issue is removed for good."
@@ -271,15 +291,33 @@ function IssueForm({
               }
             }}
           />
+        ) : (
+          <span />
         )}
-        <DialogClose render={<Button type="button" variant="outline" />}>
-          Cancel
-        </DialogClose>
-        <Button type="submit" disabled={saving}>
-          {saving && <Spinner data-icon="inline-start" />}
-          {issue ? "Save" : "Create issue"}
-        </Button>
-      </DialogFooter>
+        <div className="flex items-center gap-2">
+          <DialogClose
+            type="button"
+            className={cn(
+              PILL,
+              "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
+            )}
+          >
+            Cancel
+          </DialogClose>
+          <button
+            type="submit"
+            disabled={!valid || saving}
+            aria-disabled={!valid || saving}
+            className={cn(
+              PILL,
+              "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
+            )}
+          >
+            {saving && <Spinner className="size-3.5" />}
+            {issue ? "Save" : "Create issue"}
+          </button>
+        </div>
+      </div>
     </form>
   )
 }
@@ -294,7 +332,10 @@ export function IssueDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(90svh,720px)] flex-col gap-0 p-0 sm:max-w-lg">
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[min(92svh,760px)] gap-0 overflow-y-auto rounded-[var(--radius-xl)] bg-[#141416] p-6 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[520px]"
+      >
         {open && (
           <IssueForm
             key={props.issue?.id ?? "new"}

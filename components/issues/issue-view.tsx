@@ -1,47 +1,47 @@
 "use client"
 
 import * as React from "react"
-import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  ChevronDownIcon,
-  CircleDashedIcon,
-  KanbanIcon,
-  ListIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  SearchIcon,
-} from "lucide-react"
 
-import { Glyph } from "@/components/glyph"
 import {
   IssueDialog,
-  PRIORITY_OPTIONS,
   readIssueResponse,
-  STATUS_OPTIONS,
   type IssueAgent,
   type IssueRecord,
 } from "@/components/issues/issue-dialog"
-import { AnimatedTabs } from "@/components/ui/animated-tabs"
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
   indexWorkersByIssue,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
-import type { IssuePriority, IssueStatus } from "@/lib/issues"
+import type { IssueStatus } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 
 export type WorkerSummary = WorkerView
+
+export type GhostIssueGroupKey = "in_progress" | "todo" | "done"
+
+export const GHOST_ISSUE_GROUPS: ReadonlyArray<{
+  key: GhostIssueGroupKey
+  label: string
+  defaultStatus: IssueStatus
+}> = [
+  { key: "in_progress", label: "In progress", defaultStatus: "in_progress" },
+  { key: "todo", label: "To do", defaultStatus: "backlog" },
+  { key: "done", label: "Done", defaultStatus: "done" },
+]
+
+export function ghostGroupForStatus(status: IssueStatus): GhostIssueGroupKey {
+  if (status === "done") return "done"
+  if (status === "in_progress" || status === "in_review") return "in_progress"
+  return "todo"
+}
+
+export function nextStatusForGroup(group: GhostIssueGroupKey): IssueStatus {
+  if (group === "todo") return "in_progress"
+  if (group === "in_progress") return "done"
+  return "backlog"
+}
 
 export interface IssueGroupFilter {
   // Only keep issues assigned to this bot; null/undefined keeps every issue
@@ -50,26 +50,32 @@ export interface IssueGroupFilter {
   search?: string
 }
 
-export type IssueGroup<T> = { status: IssueStatus; label: string; issues: T[] }
+export type IssueGroup<T> = {
+  status: GhostIssueGroupKey
+  label: string
+  defaultStatus: IssueStatus
+  issues: T[]
+}
 
 type GroupableIssue = Pick<
   IssueRecord,
   "identifier" | "title" | "description" | "status" | "labels" | "agentId"
 >
 
-// Filters issues and buckets them into the five workflow columns, in board
-// order. Every status gets a group (possibly empty); input order is kept.
+// Filters issues and buckets them into the three Ghost groups:
+// In progress, To do, and Done. Input order is preserved.
 export function groupIssuesByStatus<T extends GroupableIssue>(
   issues: readonly T[],
   filter: IssueGroupFilter = {}
 ): IssueGroup<T>[] {
   const query = filter.search?.trim().toLowerCase() ?? ""
-  const groups = STATUS_OPTIONS.map((option) => ({
-    status: option.value,
-    label: option.label,
+  const groups = GHOST_ISSUE_GROUPS.map((group) => ({
+    status: group.key,
+    label: group.label,
+    defaultStatus: group.defaultStatus,
     issues: [] as T[],
   }))
-  const byStatus = new Map(groups.map((group) => [group.status, group]))
+  const byKey = new Map(groups.map((group) => [group.status, group]))
 
   for (const issue of issues) {
     if (filter.agentId && issue.agentId !== filter.agentId) continue
@@ -81,183 +87,45 @@ export function groupIssuesByStatus<T extends GroupableIssue>(
     ) {
       continue
     }
-    byStatus.get(issue.status)?.issues.push(issue)
+    byKey.get(ghostGroupForStatus(issue.status))?.issues.push(issue)
   }
   return groups
 }
 
-const PRIORITY_STYLES: Record<IssuePriority, string> = {
-  urgent: "border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400",
-  high: "border-orange-500/40 bg-orange-500/10 text-orange-600 dark:text-orange-400",
-  medium: "border-yellow-500/40 bg-yellow-500/10 text-yellow-700 dark:text-yellow-400",
-  low: "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  none: "border-border bg-muted text-muted-foreground",
-}
-
-const STATUS_DOT: Record<IssueStatus, string> = {
-  triage: "bg-fuchsia-500",
-  backlog: "bg-zinc-400",
-  in_progress: "bg-amber-500",
-  in_review: "bg-sky-500",
-  done: "bg-emerald-500",
-}
-
-const priorityLabel = (priority: IssuePriority) =>
-  PRIORITY_OPTIONS.find((option) => option.value === priority)?.label ?? priority
-
-function PriorityBadge({ priority }: { priority: IssuePriority }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded border px-1.5 py-px font-mono text-[10.5px]",
-        PRIORITY_STYLES[priority]
-      )}
-    >
-      {priorityLabel(priority)}
-    </span>
-  )
-}
-
-function LabelPills({ labels }: { labels: string[] }) {
-  return labels.map((label) => (
-    <span
-      key={label}
-      className="shrink-0 rounded-full border px-2 py-px text-[11px] text-muted-foreground"
-    >
-      {label}
-    </span>
-  ))
-}
-
-function WorkerBadge({
-  worker,
-  onOpen,
-}: {
-  worker: WorkerSummary
-  onOpen?: (worker: WorkerSummary) => void
-}) {
-  const isWorking = worker.status === "working"
-  const isFailed = worker.status === "failed"
-  const statusLabel = isWorking ? "Working" : isFailed ? "Failed" : "Finished"
-
-  const content = (
-    <>
-      {isWorking ? (
-        <span
-          aria-hidden="true"
-          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-emerald-400 text-emerald-400"
-        />
-      ) : isFailed ? (
-        <AlertCircleIcon
-          aria-hidden="true"
-          className="size-3 shrink-0 text-destructive"
-        />
-      ) : (
-        <CheckCircle2Icon
-          aria-hidden="true"
-          className="size-3 shrink-0 text-emerald-500"
-        />
-      )}
-      <span className="shrink-0 font-medium">{statusLabel}</span>
-      <span className="max-w-28 truncate opacity-80">· {worker.title}</span>
-    </>
-  )
-
-  const badgeClass = cn(
-    "inline-flex max-w-48 shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[11px] transition-colors",
-    isWorking
-      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
-      : isFailed
-        ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
-        : "border-border/70 bg-muted/70 text-muted-foreground hover:border-foreground/20 hover:text-foreground"
-  )
-
-  if (onOpen) {
-    return (
-      <button
-        type="button"
-        title={`Open worker: ${worker.title}`}
-        onClick={(event) => {
-          event.stopPropagation()
-          onOpen(worker)
-        }}
-        className={cn(badgeClass, "cursor-pointer")}
-      >
-        {content}
-      </button>
-    )
+export function countOpenIssues(issues: readonly Pick<IssueRecord, "status">[]): number {
+  let open = 0
+  for (const issue of issues) {
+    if (ghostGroupForStatus(issue.status) !== "done") open += 1
   }
-
-  return (
-    <span title={`${statusLabel}: ${worker.title}`} className={badgeClass}>
-      {content}
-    </span>
-  )
+  return open
 }
 
-function AssigneePill({ agent }: { agent?: IssueAgent }) {
-  if (!agent) {
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-[11px] text-faint">
-        <CircleDashedIcon className="size-3.5" />
-        Unassigned
-      </span>
-    )
-  }
-  return (
-    <span
-      className="flex shrink-0 items-center gap-1 rounded-full border py-px pr-2 pl-0.5 text-[11px]"
-      title={agent.role}
-    >
-      <Glyph seed={agent.glyph} className="size-4 rounded-full" />
-      {agent.name}
-    </span>
-  )
+export function formatIssueTime(
+  value: string | number | Date,
+  nowMs: number = Date.now()
+): string {
+  const ts = value instanceof Date ? value.getTime() : new Date(value).getTime()
+  if (!Number.isFinite(ts) || ts <= 0) return ""
+  const diffMs = Math.max(0, nowMs - ts)
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 1) return "Now"
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days === 1) return "Yesterday"
+  return `${days}d`
 }
 
-function StatusMenu({
-  status,
-  onChange,
-}: {
-  status: IssueStatus
-  onChange: (status: IssueStatus) => void
-}) {
-  const label = STATUS_OPTIONS.find((option) => option.value === status)?.label
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`Status: ${label}`}
-        className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-accent hover:text-foreground active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <span className={cn("size-2 rounded-full", STATUS_DOT[status])} />
-        {label}
-        <ChevronDownIcon className="size-3" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="w-40"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <DropdownMenuRadioGroup
-          value={status}
-          onValueChange={(value) => {
-            if (value !== status) onChange(value as IssueStatus)
-          }}
-        >
-          {STATUS_OPTIONS.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.value}>
-              <span className={cn("size-2 rounded-full", STATUS_DOT[option.value])} />
-              {option.label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+export function resolveWorkerAgentId(
+  issue: Pick<IssueRecord, "agentId">,
+  activeAgentId: string | null | undefined,
+  agents: readonly Pick<IssueAgent, "id">[]
+): string | null {
+  return issue.agentId || activeAgentId || agents[0]?.id || null
 }
 
-type Layout = "list" | "board"
+export type IssueLayout = "list" | "board"
 export type IssueScope = "bot" | "all"
 
 export function resolveInitialIssueScope(
@@ -268,7 +136,108 @@ export function resolveInitialIssueScope(
   return defaultScope ?? "bot"
 }
 
-const SEGMENTED = "rounded-full border-border/70 bg-elevated/60"
+export function IssueStatusMark({ state }: { state: GhostIssueGroupKey }) {
+  if (state === "done") {
+    return (
+      <span
+        aria-hidden="true"
+        data-status-mark="done"
+        className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[#303034] text-[#C8C8CC]"
+      >
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M6 12.4 10.3 16.7 18 7.6" />
+        </svg>
+      </span>
+    )
+  }
+
+  if (state === "in_progress") {
+    return (
+      <svg
+        aria-hidden="true"
+        data-status-mark="in_progress"
+        width="18"
+        height="18"
+        viewBox="0 0 18 18"
+        fill="none"
+        strokeWidth="1.5"
+        className="shrink-0"
+      >
+        <circle cx="9" cy="9" r="6.5" stroke="#3D3D3F" />
+        <path d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5" stroke="#F2F2F3" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  return (
+    <svg
+      aria-hidden="true"
+      data-status-mark="todo"
+      width="18"
+      height="18"
+      viewBox="0 0 18 18"
+      fill="none"
+      strokeWidth="1.5"
+      className="shrink-0"
+    >
+      <circle cx="9" cy="9" r="6.5" stroke="#3D3D3F" />
+    </svg>
+  )
+}
+
+function WorkerBadge({
+  worker,
+  number,
+  onOpen,
+}: {
+  worker: WorkerSummary
+  number: number
+  onOpen?: (worker: WorkerSummary) => void
+}) {
+  const label = worker.title?.trim() || `Worker ${number}`
+  const inner = (
+    <>
+      <span
+        aria-hidden="true"
+        className="flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-[#272729] text-[11px] font-medium text-[#C8C8CC] tabular-nums"
+      >
+        {number}
+      </span>
+      <span className="max-w-32 truncate">{label}</span>
+    </>
+  )
+
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        title={`Open worker: ${label}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          onOpen(worker)
+        }}
+        className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+      >
+        {inner}
+      </button>
+    )
+  }
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-[#9A9AA0]">
+      {inner}
+    </span>
+  )
+}
 
 export function IssueView({
   activeAgentId = null,
@@ -285,22 +254,32 @@ export function IssueView({
   const [workers, setWorkers] = React.useState<WorkerSummary[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [layout, setLayout] = React.useState<Layout>("list")
-  const [scope, setScope] = React.useState<IssueScope>(() =>
-    resolveInitialIssueScope(activeAgentId, defaultScope)
-  )
+  const [layout, setLayout] = React.useState<IssueLayout>("list")
+  const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")
+  const [spawningId, setSpawningId] = React.useState<string | null>(null)
+  const [updatingId, setUpdatingId] = React.useState<string | null>(null)
   const [dialog, setDialog] = React.useState<{
     issue: IssueRecord | null
     status?: IssueStatus
   } | null>(null)
 
-  const agentsById = React.useMemo(
-    () => new Map(agents.map((agent) => [agent.id, agent])),
-    [agents]
+  const initialScope = resolveInitialIssueScope(activeAgentId, defaultScope)
+  const [prevScopeKey, setPrevScopeKey] = React.useState(
+    `${activeAgentId ?? ""}:${defaultScope ?? ""}`
   )
+  const [scope, setScope] = React.useState<IssueScope>(initialScope)
+  const scopeKey = `${activeAgentId ?? ""}:${defaultScope ?? ""}`
+  if (scopeKey !== prevScopeKey) {
+    setPrevScopeKey(scopeKey)
+    setScope(initialScope)
+  }
 
   const workersByIssue = React.useMemo(() => indexWorkersByIssue(workers), [workers])
+  const workerNumbers = React.useMemo(
+    () => new Map(workers.map((worker, idx) => [worker.id, idx + 1])),
+    [workers]
+  )
 
   const [reloadTick, setReloadTick] = React.useState(0)
 
@@ -318,7 +297,7 @@ export function IssueView({
           }
         })
         .catch(() => {
-          // Gracefully ignore worker fetch failures so issues still load cleanly
+          // Keep issues usable even if worker listing fails
         })
 
       try {
@@ -346,25 +325,19 @@ export function IssueView({
     setReloadTick((n) => n + 1)
   }
 
-  const botIssueCount = React.useMemo(
-    () =>
-      activeAgentId
-        ? issues.filter((issue) => issue.agentId === activeAgentId).length
-        : 0,
-    [issues, activeAgentId]
+  const filterAgentId = activeAgentId && scope === "bot" ? activeAgentId : null
+
+  const groups = React.useMemo(
+    () => groupIssuesByStatus(issues, { agentId: filterAgentId, search }),
+    [issues, filterAgentId, search]
   )
-
-  const countBadge = (count: number) =>
-    count > 0 ? (
-      <span className="rounded bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground tabular-nums">
-        {count}
-      </span>
-    ) : undefined
-
-  const groups = groupIssuesByStatus(issues, {
-    agentId: activeAgentId && scope === "bot" ? activeAgentId : null,
-    search,
-  })
+  const openCount = React.useMemo(
+    () =>
+      countOpenIssues(
+        filterAgentId ? issues.filter((issue) => issue.agentId === filterAgentId) : issues
+      ),
+    [issues, filterAgentId]
+  )
 
   const upsert = (issue: IssueRecord) =>
     setIssues((current) =>
@@ -373,210 +346,379 @@ export function IssueView({
         : [issue, ...current]
     )
 
-  const changeStatus = async (issue: IssueRecord, status: IssueStatus) => {
-    upsert({ ...issue, status })
+  const handleCycleStatus = async (
+    event: React.MouseEvent,
+    issue: IssueRecord,
+    groupKey: GhostIssueGroupKey
+  ) => {
+    event.stopPropagation()
+    if (updatingId) return
+
+    const nextStatus = nextStatusForGroup(groupKey)
+    const previous = issue
+    setUpdatingId(issue.id)
+    upsert({ ...issue, status: nextStatus })
+
     try {
       const res = await fetch(`/api/issues/${issue.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: nextStatus }),
       })
       const data = await readIssueResponse<{ issue: IssueRecord }>(res)
       upsert(data.issue)
     } catch (err) {
-      upsert(issue)
+      upsert(previous)
       toast.add({
         type: "error",
-        title: `Couldn't move ${issue.identifier}`,
+        title: `Couldn't update ${issue.identifier}`,
         description: err instanceof Error ? err.message : undefined,
       })
+    } finally {
+      setUpdatingId(null)
     }
   }
 
-  const renderIssue = (issue: IssueRecord, compact: boolean) => {
-    const boundWorker = workersByIssue.get(issue.id)
-    return (
-      <div
-        key={issue.id}
-        role="button"
-        tabIndex={0}
-        onClick={() => setDialog({ issue })}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault()
-            setDialog({ issue })
-          }
-        }}
-        className={cn(
-          "group/issue flex cursor-pointer gap-2 outline-none focus-visible:bg-accent/40",
-          compact
-            ? "interactive-card flex-col rounded-2xl border border-border/70 bg-elevated/70 p-3"
-            : "interactive-row items-center rounded-2xl px-3 py-2 hover:bg-elevated/60"
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground transition-colors duration-150 group-hover/issue:text-foreground/80">
-            {issue.identifier}
-          </span>
-          <span className="truncate text-[13px] transition-colors duration-150 group-hover/issue:text-foreground">
-            {issue.title}
-          </span>
-        </div>
-        <div
-          className={cn(
-            "flex min-w-0 flex-wrap items-center gap-1.5",
-            !compact && "ml-auto flex-nowrap"
-          )}
-        >
-          {boundWorker && <WorkerBadge worker={boundWorker} onOpen={onOpenWorker} />}
-          <PriorityBadge priority={issue.priority} />
-          <LabelPills labels={issue.labels} />
-          <AssigneePill
-            agent={issue.agentId ? agentsById.get(issue.agentId) : undefined}
-          />
-          <StatusMenu
-            status={issue.status}
-            onChange={(next) => changeStatus(issue, next)}
-          />
-        </div>
-      </div>
-    )
+  const handleSpawnWorker = async (event: React.MouseEvent, issue: IssueRecord) => {
+    event.stopPropagation()
+    if (spawningId) return
+
+    const targetAgentId = resolveWorkerAgentId(issue, activeAgentId, agents)
+    if (!targetAgentId) {
+      toast.add({
+        type: "error",
+        title: "Create a bot before spawning a worker",
+      })
+      return
+    }
+
+    setSpawningId(issue.id)
+    try {
+      const res = await fetch("/api/workers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: targetAgentId,
+          title: issue.title,
+          issueId: issue.id,
+        }),
+      })
+      const data = await readIssueResponse<{ worker: WorkerSummary }>(res)
+      setWorkers((current) => [data.worker, ...current])
+      upsert({ ...issue, status: "in_progress" })
+      toast.add({
+        type: "success",
+        title: `Spawned worker for ${issue.identifier}`,
+      })
+      onOpenWorker?.(data.worker)
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: `Couldn't spawn worker for ${issue.identifier}`,
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setSpawningId(null)
+    }
   }
 
-  const groupHeader = (group: IssueGroup<IssueRecord>) => (
-    <div className="flex items-center gap-2 px-3 py-2">
-      <span className={cn("size-2 rounded-full", STATUS_DOT[group.status])} />
-      <span className="text-[12px] font-medium">{group.label}</span>
-      <span className="font-mono text-[11px] text-muted-foreground">
-        {group.issues.length}
-      </span>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="ml-auto rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 hover:scale-105 hover:text-foreground active:scale-95 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
-        aria-label={`New ${group.label} issue`}
-        onClick={() => setDialog({ issue: null, status: group.status })}
-      >
-        <PlusIcon />
-      </Button>
+  const headerBar = (
+    <div className="flex h-10 shrink-0 items-center justify-between gap-4">
+      <div className="flex items-baseline gap-3">
+        <h1 className="m-0 flex items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
+          Issues
+          <span className="text-[13px] font-normal tracking-normal text-[#9A9AA0] tabular-nums">
+            {openCount} open
+          </span>
+        </h1>
+        {activeAgentId && (
+          <button
+            type="button"
+            aria-pressed={scope === "all"}
+            onClick={() => setScope((current) => (current === "bot" ? "all" : "bot"))}
+            className="text-[12px] text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+          >
+            {scope === "bot" ? "This bot" : "All bots"}
+          </button>
+        )}
+      </div>
+      <div className="flex items-center gap-3">
+        {searchOpen ? (
+          <input
+            type="search"
+            aria-label="Filter issues"
+            value={search}
+            autoFocus
+            placeholder="Filter issues"
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearch("")
+                setSearchOpen(false)
+              }
+            }}
+            onBlur={() => {
+              if (!search.trim()) setSearchOpen(false)
+            }}
+            className="h-8 w-40 rounded-[8px] bg-[#1A1A1D] px-2.5 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+          />
+        ) : (
+          <button
+            type="button"
+            aria-label="Filter issues"
+            onClick={() => setSearchOpen(true)}
+            className="flex size-8 items-center justify-center rounded-full bg-[#222226] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3] active:bg-[#303034]"
+          >
+            <svg
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            >
+              <circle cx="7.6" cy="7.6" r="5.4" />
+              <path d="M11.6 11.6 15.4 15.4" />
+            </svg>
+          </button>
+        )}
+        <div className="gh-switch" role="group" aria-label="Layout">
+          <button
+            type="button"
+            aria-current={layout === "list" ? "true" : undefined}
+            onClick={() => setLayout("list")}
+          >
+            List
+          </button>
+          <button
+            type="button"
+            aria-current={layout === "board" ? "true" : undefined}
+            onClick={() => setLayout("board")}
+          >
+            Board
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDialog({ issue: null })}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[#222226] pr-3 pl-2 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
+        >
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          >
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+          New issue
+        </button>
+      </div>
     </div>
   )
 
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-        <AnimatedTabs
-          ariaLabel="Layout"
-          size="sm"
-          className={SEGMENTED}
-          value={layout}
-          onChange={setLayout}
-          items={[
-            { id: "list", label: "List", icon: <ListIcon className="size-3.5" /> },
-            { id: "board", label: "Board", icon: <KanbanIcon className="size-3.5" /> },
-          ]}
-        />
-        {activeAgentId && (
-          <AnimatedTabs
-            ariaLabel="Scope"
-            size="sm"
-            className={SEGMENTED}
-            value={scope}
-            onChange={setScope}
-            items={[
-              {
-                id: "bot",
-                label: "This Bot",
-                badge: countBadge(botIssueCount),
-              },
-              {
-                id: "all",
-                label: "All Bots",
-                badge: countBadge(issues.length),
-              },
-            ]}
-          />
-        )}
-        <div className="relative min-w-40 flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search issues…"
-            aria-label="Search issues"
-            className="h-8 rounded-full border-border/70 bg-elevated/60 pl-8 text-[13px]"
-          />
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Refresh issues"
-          onClick={load}
-          disabled={loading}
-          className="group/refresh rounded-full transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
-        >
-          {loading ? (
-            <Spinner />
-          ) : (
-            <RefreshCwIcon className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/refresh:rotate-45 motion-reduce:transition-none motion-reduce:group-hover/refresh:rotate-0" />
-          )}
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => setDialog({ issue: null })}
-          className="rounded-full bg-foreground text-background transition-[background-color,box-shadow,transform] duration-150 hover:bg-foreground/90 hover:shadow-xs active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
-        >
-          <PlusIcon data-icon="inline-start" />
-          New issue
-        </Button>
-      </div>
+  const renderListRow = (issue: IssueRecord, groupKey: GhostIssueGroupKey) => {
+    const boundWorker = workersByIssue.get(issue.id)
+    const workerNum = boundWorker ? (workerNumbers.get(boundWorker.id) ?? 1) : 1
+    const isDone = groupKey === "done"
+    const canSpawn = groupKey === "todo" && !boundWorker
+    const isSpawning = spawningId === issue.id
+    const timeLabel = formatIssueTime(issue.updatedAt || issue.createdAt)
 
+    return (
+      <li key={issue.id}>
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
+          onClick={() => setDialog({ issue })}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault()
+              setDialog({ issue })
+            }
+          }}
+          className="group/row flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-[10px] px-[10px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+        >
+          <button
+            type="button"
+            aria-label={`Change status for ${issue.identifier}`}
+            disabled={updatingId === issue.id}
+            onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
+            className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          >
+            <IssueStatusMark state={groupKey} />
+          </button>
+          <span className="w-[44px] shrink-0 text-[12px] text-[#9A9AA0] tabular-nums">
+            {issue.identifier}
+          </span>
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-[14px]",
+              isDone ? "text-[#8F8F91] line-through" : "text-[#F2F2F3]"
+            )}
+          >
+            {issue.title}
+          </span>
+          {boundWorker && (
+            <WorkerBadge worker={boundWorker} number={workerNum} onOpen={onOpenWorker} />
+          )}
+          {canSpawn && (
+            <button
+              type="button"
+              disabled={isSpawning}
+              onClick={(event) => void handleSpawnWorker(event, issue)}
+              className="hidden h-[28px] shrink-0 items-center gap-1.5 rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/row:inline-flex group-hover/row:inline-flex hover:bg-[#3D3D3F]"
+            >
+              {isSpawning && <Spinner className="size-3" />}
+              Spawn worker
+            </button>
+          )}
+          <span
+            className={cn(
+              "w-[64px] shrink-0 text-right text-[12px] text-[#9A9AA0] tabular-nums",
+              canSpawn && "group-focus-within/row:hidden group-hover/row:hidden"
+            )}
+          >
+            {timeLabel}
+          </span>
+        </div>
+      </li>
+    )
+  }
+
+  const renderBoardCard = (issue: IssueRecord, groupKey: GhostIssueGroupKey) => {
+    const boundWorker = workersByIssue.get(issue.id)
+    const workerNum = boundWorker ? (workerNumbers.get(boundWorker.id) ?? 1) : 1
+    const isDone = groupKey === "done"
+    const canSpawn = groupKey === "todo" && !boundWorker
+    const isSpawning = spawningId === issue.id
+    const timeLabel = formatIssueTime(issue.updatedAt || issue.createdAt)
+
+    return (
+      <li key={issue.id}>
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
+          onClick={() => setDialog({ issue })}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault()
+              setDialog({ issue })
+            }
+          }}
+          className="group/card flex w-full cursor-pointer flex-col gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+        >
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={`Change status for ${issue.identifier}`}
+              disabled={updatingId === issue.id}
+              onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
+              className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+            >
+              <IssueStatusMark state={groupKey} />
+            </button>
+            <span className="flex-1 text-[12px] text-[#9A9AA0] tabular-nums">
+              {issue.identifier}
+            </span>
+            <span className="text-[12px] text-[#9A9AA0] tabular-nums">{timeLabel}</span>
+          </span>
+          <span
+            className={cn(
+              "text-[14px] leading-[1.35]",
+              isDone ? "text-[#8F8F91] line-through" : "text-[#F2F2F3]"
+            )}
+          >
+            {issue.title}
+          </span>
+          {boundWorker ? (
+            <WorkerBadge worker={boundWorker} number={workerNum} onOpen={onOpenWorker} />
+          ) : canSpawn ? (
+            <button
+              type="button"
+              disabled={isSpawning}
+              onClick={(event) => void handleSpawnWorker(event, issue)}
+              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/card:inline-flex group-hover/card:inline-flex hover:bg-[#3D3D3F]"
+            >
+              {isSpawning && <Spinner className="size-3" />}
+              Spawn worker
+            </button>
+          ) : null}
+        </div>
+      </li>
+    )
+  }
+
+  return (
+    <div className="gh flex h-full min-h-0 flex-col bg-[#0E0E10] text-[#F2F2F3]">
       {error ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-[13px] text-[#9A9AA0]">
           <p role="alert">{error}</p>
-          <Button size="sm" variant="outline" className="rounded-full" onClick={load}>
+          <button type="button" className="gh-btn" onClick={load}>
             Retry
-          </Button>
+          </button>
         </div>
       ) : loading && issues.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <Spinner />
         </div>
       ) : layout === "list" ? (
-        <div
-          key="list"
-          className="flex min-h-0 flex-1 animate-panel-enter flex-col gap-3 overflow-y-auto px-4 pb-4"
-        >
-          {groups.map((group) => (
-            <section
-              key={group.status}
-              aria-label={group.label}
-              className="rounded-2xl border border-border/70 bg-surface/50 p-1"
-            >
-              <div className="sticky top-0 z-10 rounded-xl bg-surface/80 backdrop-blur">
-                {groupHeader(group)}
-              </div>
-              {group.issues.map((issue) => renderIssue(issue, false))}
-            </section>
-          ))}
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-2 pb-6">
+          <div className="flex w-full max-w-[680px] flex-col gap-5">
+            {headerBar}
+            {groups.map((group) => (
+              <section
+                key={group.status}
+                aria-label={group.label}
+                className="flex flex-col"
+              >
+                <h2 className="m-0 flex min-h-[32px] items-center gap-2 text-[12px] font-normal text-[#9A9AA0]">
+                  {group.label}
+                  <span className="tabular-nums">{group.issues.length}</span>
+                </h2>
+                {group.issues.length === 0 ? (
+                  <p className="py-2 text-[12px] text-[#8F8F91]">No issues.</p>
+                ) : (
+                  <ul className="m-0 -mx-[10px] flex list-none flex-col gap-[2px] p-0">
+                    {group.issues.map((issue) => renderListRow(issue, group.status))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
         </div>
       ) : (
-        <div
-          key="board"
-          className="flex min-h-0 flex-1 animate-panel-enter gap-3 overflow-x-auto px-4 pb-4"
-        >
-          {groups.map((group) => (
-            <section
-              key={group.status}
-              aria-label={group.label}
-              className="flex min-w-[210px] flex-1 flex-col rounded-2xl border border-border/70 bg-surface/50"
-            >
-              {groupHeader(group)}
-              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
-                {group.issues.map((issue) => renderIssue(issue, true))}
-              </div>
-            </section>
-          ))}
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-2 pb-6">
+          {headerBar}
+          <div className="flex min-h-0 flex-1 items-start gap-[12px]">
+            {groups.map((group) => (
+              <section
+                key={group.status}
+                aria-label={group.label}
+                className="flex min-w-0 flex-1 flex-col rounded-[20px] bg-[#141416] px-2 pt-1 pb-2"
+              >
+                <h2 className="m-0 flex min-h-[36px] items-center gap-2 px-[6px] text-[12px] font-normal text-[#9A9AA0]">
+                  {group.label}
+                  <span className="tabular-nums">{group.issues.length}</span>
+                </h2>
+                {group.issues.length === 0 ? (
+                  <p className="px-[6px] py-2 text-[12px] text-[#8F8F91]">No issues.</p>
+                ) : (
+                  <ul className="m-0 flex list-none flex-col gap-[8px] p-0">
+                    {group.issues.map((issue) => renderBoardCard(issue, group.status))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
         </div>
       )}
 

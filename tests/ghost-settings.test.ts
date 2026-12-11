@@ -1,0 +1,258 @@
+import fs from "node:fs"
+import path from "node:path"
+
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import * as schema from "@/db/schema"
+
+function openTestDb() {
+  const sqlite = new Database(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+  migrate(db, { migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations") })
+  return { sqlite, db }
+}
+
+const current = vi.hoisted(() => ({
+  conn: null as null | ReturnType<typeof openTestDb>,
+}))
+
+vi.mock("@/db", () => ({
+  get db() {
+    return current.conn!.db
+  },
+  get sqlite() {
+    return current.conn!.sqlite
+  },
+  DB_PATH: ":memory:",
+}))
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}))
+vi.mock("@/actions/memory", () => ({
+  listMemories: vi.fn(async () => []),
+  addMemory: vi.fn(async () => []),
+  deleteMemory: vi.fn(async () => []),
+  listSharedMemory: vi.fn(async () => []),
+  addSharedMemory: vi.fn(async () => []),
+  deleteSharedMemory: vi.fn(async () => []),
+}))
+vi.mock("@/actions/threads", () => ({
+  clearAllThreads: vi.fn(async () => ({ removed: 0 })),
+}))
+
+const { getGhostSettings, saveSettings } = await import("@/actions/settings")
+const {
+  CALL_LANGUAGE_OPTIONS,
+  DESKTOP_BOT_OPTIONS,
+  GHOST_LANGUAGES,
+  GHOST_SHORTCUTS,
+  SETTINGS_SECTIONS,
+  VOICE_OPTIONS,
+} = await import("@/components/settings/settings-form")
+
+const root = path.resolve(import.meta.dirname, "..")
+const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
+
+beforeEach(() => {
+  current.conn = openTestDb()
+})
+
+afterEach(() => {
+  current.conn?.sqlite.close()
+  current.conn = null
+})
+
+describe("Ghost Settings structure & design rules", () => {
+  const form = read("components/settings/settings-form.tsx")
+  const page = read("app/(workspace)/settings/page.tsx")
+
+  it("exposes all 7 Ghost settings sections in exact order", () => {
+    expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual([
+      "General",
+      "Bots",
+      "Voice",
+      "Music",
+      "Usage",
+      "Shortcuts",
+      "About",
+    ])
+  })
+
+  it("never renders Apple Music anywhere in the settings page or form", () => {
+    expect(form).not.toMatch(/apple\s*music/i)
+    expect(page).not.toMatch(/apple\s*music/i)
+  })
+
+  it("includes Spotify, Claude Code, Antigravity (Gemini), and Clear all threads in General", () => {
+    expect(form).toContain("Open Ghost at login")
+    expect(form).toContain("Keep a bot on your desktop")
+    expect(form).toContain("Desktop bot")
+    expect(form).toContain("Return sends the message")
+    expect(form).toContain("Show the to-do list")
+    expect(form).toContain("Compact the context automatically")
+    expect(form).toContain("Claude Code")
+    expect(form).toContain("Antigravity (Gemini)")
+    expect(form).toContain("Spotify")
+    expect(form).toContain("Clear all threads")
+    expect(form).toContain("clearAllThreads")
+  })
+
+  it("wires Bots section to Edit Bot modal and 2-level Ghost memory", () => {
+    expect(form).toContain("openAgentDialog({ agent })")
+    expect(form).toContain("Ghost-shared memory")
+    expect(form).toContain("Bot-private memory")
+    expect(form).toContain("addSharedMemory")
+    expect(form).toContain("deleteSharedMemory")
+    expect(form).toContain("addMemory")
+    expect(form).toContain("deleteMemory")
+  })
+
+  it("wires Usage Manage plan button to openPlansDialog()", () => {
+    expect(form).toContain("Manage plan")
+    expect(form).toContain("openPlansDialog()")
+    expect(form).toContain("OpenRouter API key")
+  })
+
+  it("uses Ghost 232px #141416 left nav, 680px right column, and zero blue accents", () => {
+    expect(form).toContain("w-[232px]")
+    expect(form).toContain("bg-[#141416]")
+    expect(form).toContain("max-w-[680px]")
+    expect(form).toContain("rounded-[16px]")
+    expect(form).toContain("bg-[#1A1A1D]")
+    expect(form).toContain("h-[22px] w-[36px]")
+    expect(form).not.toMatch(/sky-|blue-|indigo-|cyan-/)
+  })
+
+  it("provides the exact Ghost dropdown options and shortcuts", () => {
+    expect(DESKTOP_BOT_OPTIONS).toEqual(["Verdia", "GPT-chan"])
+    expect(GHOST_LANGUAGES).toEqual(["English", "Russian"])
+    expect(VOICE_OPTIONS).toEqual([
+      "Female · English",
+      "Female · Russian",
+      "Male · English",
+      "Male · Russian",
+    ])
+    expect(CALL_LANGUAGE_OPTIONS).toEqual(["Auto", "English", "Russian"])
+    expect(GHOST_SHORTCUTS.length).toBeGreaterThanOrEqual(4)
+  })
+})
+
+describe("Ghost Settings persistence (actions/settings.ts)", () => {
+  it("returns sensible defaults when no settings have been saved yet", async () => {
+    const initial = await getGhostSettings()
+    expect(initial).toEqual({
+      general: {
+        openAtLogin: true,
+        keepBotOnDesktop: true,
+        desktopBot: "GPT-chan",
+        language: "English",
+        returnSends: true,
+        showTodoList: true,
+        autoCompact: false,
+      },
+      voice: {
+        elevenLabsApiKey: { set: false, masked: null },
+        defaultVoice: "Female · English",
+        elevenLabsVoiceId: "",
+        callLanguage: "Auto",
+      },
+      music: {
+        spotifyClientId: "",
+        spotifyConnected: false,
+      },
+      usage: {
+        openRouterApiKey: { set: false, masked: null },
+      },
+    })
+  })
+
+  it("persists and reloads General preference toggles and dropdowns", async () => {
+    await saveSettings({
+      "ghost.open_at_login": "off",
+      "ghost.keep_bot_on_desktop": "off",
+      "ghost.desktop_bot": "Verdia",
+      "ghost.language": "Russian",
+      "ghost.return_sends": "off",
+      "ghost.show_todo_list": "off",
+      "ghost.auto_compact": "on",
+    })
+
+    const loaded = await getGhostSettings()
+    expect(loaded.general).toEqual({
+      openAtLogin: false,
+      keepBotOnDesktop: false,
+      desktopBot: "Verdia",
+      language: "Russian",
+      returnSends: false,
+      showTodoList: false,
+      autoCompact: true,
+    })
+  })
+
+  it("persists Voice settings and masks the ElevenLabs API key", async () => {
+    const rawKey = "sk_elevenlabs_secret_987654321"
+    await saveSettings({
+      elevenlabs_api_key: rawKey,
+      "ghost.default_voice": "Male · Russian",
+      elevenlabs_voice_id: "21m00Tcm4TlvDq8ikWAM",
+      "ghost.call_language": "Russian",
+    })
+
+    const loaded = await getGhostSettings()
+    expect(loaded.voice.elevenLabsApiKey.set).toBe(true)
+    expect(loaded.voice.elevenLabsApiKey.masked).toBe("sk_…4321")
+    expect(loaded.voice.elevenLabsApiKey.masked).not.toContain(rawKey)
+    expect(loaded.voice.defaultVoice).toBe("Male · Russian")
+    expect(loaded.voice.elevenLabsVoiceId).toBe("21m00Tcm4TlvDq8ikWAM")
+    expect(loaded.voice.callLanguage).toBe("Russian")
+
+    await saveSettings({ elevenlabs_api_key: null, elevenlabs_voice_id: null })
+    const cleared = await getGhostSettings()
+    expect(cleared.voice.elevenLabsApiKey).toEqual({ set: false, masked: null })
+    expect(cleared.voice.elevenLabsVoiceId).toBe("")
+  })
+
+  it("persists Music Spotify Client ID and connection state", async () => {
+    await saveSettings({
+      spotify_client_id: "spotify-client-abc123",
+      "ghost.spotify_connected": "on",
+    })
+
+    const loaded = await getGhostSettings()
+    expect(loaded.music).toEqual({
+      spotifyClientId: "spotify-client-abc123",
+      spotifyConnected: true,
+    })
+  })
+
+  it("persists Usage OpenRouter API key and masks it on read", async () => {
+    const rawKey = "sk-or-v1-supersecretkey9999"
+    await saveSettings({ openrouter_api_key: rawKey })
+
+    const loaded = await getGhostSettings()
+    expect(loaded.usage.openRouterApiKey.set).toBe(true)
+    expect(loaded.usage.openRouterApiKey.masked).toBe("sk-…9999")
+    expect(loaded.usage.openRouterApiKey.masked).not.toContain(rawKey)
+
+    await saveSettings({ openrouter_api_key: null })
+    const cleared = await getGhostSettings()
+    expect(cleared.usage.openRouterApiKey).toEqual({ set: false, masked: null })
+  })
+
+  it("rejects invalid toggle, enum, and unknown setting keys", async () => {
+    await expect(saveSettings({ "ghost.open_at_login": "maybe" })).rejects.toThrow(
+      /either on or off/
+    )
+    await expect(saveSettings({ "ghost.desktop_bot": "UnknownBot" })).rejects.toThrow(
+      /Invalid value/
+    )
+    await expect(saveSettings({ "not.a.real.setting": "1" })).rejects.toThrow(
+      /Unknown setting/
+    )
+  })
+})
