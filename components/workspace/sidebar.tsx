@@ -3,9 +3,11 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ChevronUpIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { PlusIcon, SettingsIcon } from "lucide-react"
 
 import { Wordmark } from "@/components/brand"
+import { ContextMeter } from "@/components/ghost/context-meter"
+import { NowPlaying } from "@/components/ghost/now-playing"
 import { SearchButton } from "@/components/ghost/search-button"
 import { BotAvatar } from "@/components/glyph"
 import {
@@ -17,7 +19,7 @@ import {
 import { useWorkspace } from "@/components/workspace/context"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
-import type { NavAgent, NavThread } from "@/queries/workspace"
+import type { NavAgent, Navigation, NavThread } from "@/queries/workspace"
 
 export const SIDEBAR_WIDTH = 232
 
@@ -45,6 +47,33 @@ export function filterSidebar<
     agents: agents.filter((agent) => matches(query, agent.name, agent.role)),
     threads: threads.filter((thread) => matches(query, thread.title)),
   }
+}
+
+// Resolve the active thread from the current route so ContextMeter's
+// Compact action operates strictly on the open thread (null on non-thread routes)
+export function resolveActiveThreadId(
+  pathname: string,
+  nav: Pick<Navigation, "agents" | "squads">
+): string | null {
+  const agentThread = pathname.match(/^\/a\/([^/]+)\/([^/]+)/)
+  if (agentThread) return decodeURIComponent(agentThread[2])
+
+  const squadThread = pathname.match(/^\/s\/([^/]+)\/([^/]+)/)
+  if (squadThread) return decodeURIComponent(squadThread[2])
+
+  const agentRoot = pathname.match(/^\/a\/([^/]+)\/?$/)
+  if (agentRoot) {
+    const id = decodeURIComponent(agentRoot[1])
+    return nav.agents.find((a) => a.id === id)?.latestThreadId ?? null
+  }
+
+  const squadRoot = pathname.match(/^\/s\/([^/]+)\/?$/)
+  if (squadRoot) {
+    const id = decodeURIComponent(squadRoot[1])
+    return nav.squads.find((s) => s.id === id)?.latestThreadId ?? null
+  }
+
+  return null
 }
 
 // Inside the macOS Electron shell the native traffic lights sit over the
@@ -161,53 +190,13 @@ function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
   )
 }
 
-function UsageMenu({ onNavigate }: { onNavigate?: () => void }) {
-  const { openPlansDialog } = useWorkspace()
-  const [open, setOpen] = React.useState(false)
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className="gh-btn h-7 gap-1 rounded-[var(--radius-full)] pr-2 pl-3">
-        Usage
-        <ChevronUpIcon aria-hidden className="size-3.5 text-[var(--ink-muted)]" />
-      </PopoverTrigger>
-      <PopoverContent side="top" align="start" className={POP_CLASS}>
-        <span className="px-2 pt-1 text-[15px] leading-[21px] font-medium">Usage</span>
-        <span className="gh-label px-2 pb-1">
-          Tokens, cost and context for every bot.
-        </span>
-        <Link
-          href="/usage"
-          onClick={() => {
-            setOpen(false)
-            onNavigate?.()
-          }}
-          className={POP_ITEM}
-        >
-          Open usage
-        </Link>
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false)
-            openPlansDialog()
-          }}
-          className={POP_ITEM}
-        >
-          Plans
-        </button>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-/* ───────────────────────────── sidebar ──────────────────────────── */
-
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { nav, status, openAgentDialog } = useWorkspace()
+  const { nav, status, openAgentDialog, openPlansDialog } = useWorkspace()
   const pathname = usePathname()
   const pet = useCompanionPet({ onNavigate })
   const macElectron = useMacElectron()
   const inSheet = onNavigate !== undefined
+  const activeThreadId = resolveActiveThreadId(pathname, nav)
 
   const headerRef = React.useRef<HTMLDivElement>(null)
   const [searchOpen, setSearchOpen] = React.useState(false)
@@ -328,8 +317,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       <div className="flex shrink-0 flex-col gap-3">
-        {/* Wave 13's Spotify NowPlaying card mounts here */}
-        <div data-slot="sidebar-now-playing" className="empty:hidden" />
+        {/* Spotify NowPlaying card */}
+        <div data-slot="sidebar-now-playing" className="empty:hidden">
+          <NowPlaying />
+        </div>
 
         <DesktopPetRow pet={pet} />
 
@@ -338,7 +329,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             {status.ready ? "Connected" : "Not connected"}
           </span>
           <div className="flex items-center gap-1">
-            <UsageMenu onNavigate={onNavigate} />
+            {/* Usage ^ button + animated ContextMeter popover */}
+            <ContextMeter
+              threadId={activeThreadId}
+              onNavigate={onNavigate}
+              onOpenPlans={openPlansDialog}
+            />
             <Link
               href="/settings"
               aria-label="Settings"

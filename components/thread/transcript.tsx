@@ -15,6 +15,7 @@ import {
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { ImageCard } from "@/components/ghost/image-card"
+import { PriceCard } from "@/components/ghost/price-card"
 import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
 import { Glyph } from "@/components/glyph"
 import { Markdown } from "@/components/thread/markdown"
@@ -25,6 +26,12 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import type { XirynMessage } from "@/lib/agent/tools"
+import {
+  normalizeMarketSymbol,
+  normalizeMarketWindow,
+  type MarketSnapshot,
+  type MarketWindow,
+} from "@/lib/market"
 import { estimateCost, formatUsd, isFree } from "@/lib/providers/pricing"
 import { cn } from "@/lib/utils"
 
@@ -177,6 +184,146 @@ function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   )
 }
 
+export type TranscriptTextSegment =
+  | { kind: "markdown"; text: string }
+  | {
+      kind: "price-card"
+      symbol: string
+      window?: MarketWindow
+      initialData?: MarketSnapshot | null
+    }
+
+const PRICE_CARD_MARKER_RE =
+  /```price-?card\s*\n([\s\S]*?)```|\[price-?card:([a-zA-Z0-9$/-]+)(?::(1H|4H|1D))?\]/gi
+
+const LIVE_PRICE_REPLY_RE =
+  /\b(Bitcoin|BTC|Ethereum|ETH|Solana|SOL|Dogecoin|DOGE|XRP|Toncoin|TON)\b[^.\n]{0,48}\$[0-9][0-9,]*(?:\.[0-9]+)?/i
+
+const LIVE_PRICE_CUE_RE =
+  /\b(is at|trading at|currently|right now|today|24h|past hour|past 4 hours|live price|up [0-9]|down [0-9])\b/i
+
+function parsePriceCardBlock(raw: string): {
+  symbol: string
+  window?: MarketWindow
+  initialData?: MarketSnapshot | null
+} | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+      const asset = normalizeMarketSymbol(
+        typeof parsed.symbol === "string" ? parsed.symbol : null
+      )
+      if (!asset) return null
+      const win =
+        normalizeMarketWindow(typeof parsed.window === "string" ? parsed.window : null) ??
+        "1D"
+
+      const hasFullSnapshot =
+        typeof parsed.price === "number" &&
+        Number.isFinite(parsed.price) &&
+        Array.isArray(parsed.points) &&
+        parsed.points.length >= 2 &&
+        parsed.points.every((p) => typeof p === "number" && Number.isFinite(p))
+
+      if (hasFullSnapshot) {
+        const points = parsed.points as number[]
+        const price = parsed.price as number
+        const change =
+          typeof parsed.change === "number" && Number.isFinite(parsed.change)
+            ? parsed.change
+            : price - points[0]
+        const changePercent =
+          typeof parsed.changePercent === "number" &&
+          Number.isFinite(parsed.changePercent)
+            ? parsed.changePercent
+            : points[0] > 0
+              ? (change / points[0]) * 100
+              : 0
+        return {
+          symbol: asset.symbol,
+          window: win,
+          initialData: {
+            symbol: asset.symbol,
+            name: typeof parsed.name === "string" ? parsed.name : asset.name,
+            price,
+            change,
+            changePercent,
+            isUp: typeof parsed.isUp === "boolean" ? parsed.isUp : change >= 0,
+            window: win,
+            points,
+            updatedAt:
+              typeof parsed.updatedAt === "string"
+                ? parsed.updatedAt
+                : new Date().toISOString(),
+          },
+        }
+      }
+
+      return { symbol: asset.symbol, window: win }
+    } catch {
+      return null
+    }
+  }
+
+  const asset = normalizeMarketSymbol(trimmed)
+  return asset ? { symbol: asset.symbol } : null
+}
+
+// Splits assistant markdown into prose and inline <PriceCard /> markers.
+// Supports fenced ```price-card JSON blocks, [price-card:BTC] tags, and
+// assistant replies quoting a live crypto price.
+export function splitTextWithPriceCards(text: string): TranscriptTextSegment[] {
+  const out: TranscriptTextSegment[] = []
+  let lastIndex = 0
+  let explicitCount = 0
+
+  PRICE_CARD_MARKER_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = PRICE_CARD_MARKER_RE.exec(text)) !== null) {
+    const before = text.slice(lastIndex, match.index).trim()
+    if (before) out.push({ kind: "markdown", text: before })
+
+    if (match[1] !== undefined) {
+      const parsed = parsePriceCardBlock(match[1])
+      if (parsed) {
+        out.push({ kind: "price-card", ...parsed })
+        explicitCount += 1
+      } else {
+        out.push({ kind: "markdown", text: match[0] })
+      }
+    } else if (match[2] !== undefined) {
+      const asset = normalizeMarketSymbol(match[2])
+      const win = normalizeMarketWindow(match[3]) ?? undefined
+      if (asset) {
+        out.push({ kind: "price-card", symbol: asset.symbol, window: win })
+        explicitCount += 1
+      } else {
+        out.push({ kind: "markdown", text: match[0] })
+      }
+    }
+
+    lastIndex = match.index + match[0].length
+  }
+
+  const tail = text.slice(lastIndex).trim()
+  if (tail) out.push({ kind: "markdown", text: tail })
+
+  if (explicitCount === 0 && LIVE_PRICE_CUE_RE.test(text)) {
+    const priceMatch = LIVE_PRICE_REPLY_RE.exec(text)
+    if (priceMatch) {
+      const asset = normalizeMarketSymbol(priceMatch[1])
+      if (asset) {
+        out.push({ kind: "price-card", symbol: asset.symbol })
+      }
+    }
+  }
+
+  return out
+}
+
 function Parts({
   parts,
   streaming,
@@ -247,11 +394,30 @@ function Parts({
         }
         const { part, index } = block
         if (part.type === "text") {
-          return part.text ? (
-            <Markdown key={index} streaming={streaming && isLast}>
-              {part.text}
-            </Markdown>
-          ) : null
+          if (!part.text) return null
+          const textSegments = splitTextWithPriceCards(part.text)
+          if (textSegments.length === 0) return null
+          return (
+            <React.Fragment key={index}>
+              {textSegments.map((seg, segIdx) =>
+                seg.kind === "markdown" ? (
+                  <Markdown
+                    key={`${index}-md-${segIdx}`}
+                    streaming={streaming && isLast && segIdx === textSegments.length - 1}
+                  >
+                    {seg.text}
+                  </Markdown>
+                ) : (
+                  <PriceCard
+                    key={`${index}-price-${segIdx}-${seg.symbol}`}
+                    symbol={seg.symbol}
+                    initialWindow={seg.window}
+                    initialData={seg.initialData}
+                  />
+                )
+              )}
+            </React.Fragment>
+          )
         }
         if (part.type === "file" && part.mediaType.startsWith("image/")) {
           return (
