@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from "vitest"
 import { CREATE_MENU_ACTIONS, CreateMenu } from "@/components/ghost/create-menu"
 import {
   clampProgress,
+  FORMING_TICKER,
+  formingTicker,
   IMAGE_CARD_SIZE,
   ImageCard,
   imageCardLabel,
@@ -38,6 +40,7 @@ import {
   TimeDivider,
   timeDividers,
   todoStepsFromTools,
+  stripLocalImageMarkdown,
   USER_BUBBLE_CLASS,
   UserMessage,
   VoiceChatMarker,
@@ -150,6 +153,74 @@ describe("ImageCard", () => {
     expect(out).toContain('src="/api/media/generated/abc.png"')
     expect(out).toContain("object-cover")
     expect(out).toContain('aria-label="Cat"')
+  })
+})
+
+describe("ImageCard live forming", () => {
+  it("eases the built-in ticker from 8% to 92% over ~18s", () => {
+    expect(formingTicker(0)).toBe(FORMING_TICKER.from)
+    expect(formingTicker(-100)).toBe(8)
+    const mid = formingTicker(9_000)
+    expect(mid).toBeGreaterThan(50)
+    expect(mid).toBeLessThan(92)
+    expect(formingTicker(4_000)).toBeLessThan(mid)
+    expect(formingTicker(FORMING_TICKER.durationMs)).toBe(FORMING_TICKER.to)
+    expect(formingTicker(60_000)).toBe(92)
+    expect(FORMING_TICKER.holdMs).toBe(350)
+  })
+
+  it("renders a forming card with a paper backdrop and the starting %", () => {
+    const out = html(React.createElement(ImageCard, { forming: true }))
+    expect(out).toContain('data-state="forming"')
+    expect(out).toContain("8%")
+    expect(out).toContain("data-forming-backdrop")
+    expect(out).toContain("bg-[#E6E6E8]")
+    expect(out).toContain('aria-label="Generating the picture, 8% done"')
+  })
+
+  it("prefers an explicit percentage over the ticker", () => {
+    const out = html(React.createElement(ImageCard, { forming: true, progress: 40 }))
+    expect(out).toContain("40%")
+  })
+
+  it("renders the finished picture crisp once forming ends", () => {
+    const out = html(
+      React.createElement(ImageCard, { forming: false, src: "/api/media/generated/b.jpg" })
+    )
+    expect(out).not.toContain("data-state")
+    expect(out).toContain("blur(0px)")
+  })
+
+  function agentHtml(parts: object[], streaming: boolean) {
+    return html(
+      React.createElement(AgentMessage, {
+        message: { id: "m", role: "assistant", parts } as never,
+        members: [{ id: "a", name: "Gemini", role: "bot", glyph: "g", model: null }],
+        streaming,
+      })
+    )
+  }
+
+  it("shows the forming card while streaming, then lands the picture once", () => {
+    const forming = { type: "data-image-forming", id: "f", data: { id: "f", status: "forming" } }
+    expect(agentHtml([forming], true)).toContain('data-state="forming"')
+    expect(agentHtml([forming], false)).not.toContain("data-state")
+
+    const url = "/api/media/generated/b.jpg"
+    const done = { ...forming, data: { id: "f", status: "done", url } }
+    const out = agentHtml([done, { type: "file", mediaType: "image/jpeg", url }], false)
+    expect(out.split(`src="${url}"`)).toHaveLength(2)
+  })
+
+  it("strips legacy local image markdown from stored replies", () => {
+    const reply =
+      "Here is your banana:\n\n![Banana](/Users/me/x/banana.jpg)\n\nSaved at [banana.jpg](file:///Users/me/x/banana.jpg)."
+    expect(stripLocalImageMarkdown(reply)).toBe("Here is your banana:\n\nSaved at banana.jpg.")
+    const safe = "![cat](/api/media/generated/c.png) ![dog](https://x.dev/d.png)"
+    expect(stripLocalImageMarkdown(safe)).toBe(safe)
+    const out = agentHtml([{ type: "text", text: reply }], false)
+    expect(out).not.toContain("/Users/me")
+    expect(out).toContain("Saved at banana.jpg.")
   })
 })
 

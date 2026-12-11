@@ -9,8 +9,11 @@ import {
   DEFAULT_HARNESS_MODELS,
   harnessSpecString,
   parseHarnessSpec,
+  localImageRefs,
   parseHarnessStreamLine,
   runHarnessTurn,
+  sanitizeLocalImageMarkdown,
+  stripFileUrl,
 } from "@/lib/harnesses/runner"
 
 const SESSION = "0b1c2d3e-4f50-4617-8899-aabbccddeeff"
@@ -306,10 +309,78 @@ describe("parseHarnessStreamLine", () => {
     ).toEqual([{ type: "text", delta: "see /tmp/a.png" }])
   })
 
+  it("emits image-start when agy 1.5.29 invokes its image-generator subagent", () => {
+    const step = {
+      step_index: 2,
+      state: "ACTIVE",
+      step_type: "subagent",
+      tool_name: "invoke_subagent",
+      subagent_info: {
+        subagents: [
+          { type_name: "image-generator", role: "Icon Generator", initial_prompt: "a banana" },
+        ],
+      },
+    }
+    expect(agy({ event: "step_update", step_update: step })).toEqual([
+      { type: "image-start", prompt: "a banana" },
+    ])
+    expect(agy({ event: "step_update", step_update: { ...step, state: "DONE" } })).toEqual([])
+    expect(
+      agy({
+        event: "step_update",
+        step_update: { state: "ACTIVE", step_type: "tool_call", tool_name: "generate_image" },
+      })
+    ).toEqual([{ type: "image-start" }])
+    expect(
+      agy({
+        event: "step_update",
+        step_update: { state: "ACTIVE", step_type: "tool_call", tool_name: "view_file" },
+      })
+    ).toEqual([])
+  })
+
   it("skips blank, non-JSON and malformed lines", () => {
     for (const line of ["", "   ", "Loading…", "{not json", "[1,2]"]) {
       expect(parseHarnessStreamLine("claude", line)).toEqual([])
     }
+  })
+})
+
+describe("local image markdown", () => {
+  const FILE = "/Users/me/.gemini/antigravity-cli/brain/abc/ripe_yellow_banana_1797027894560.jpg"
+  const REPLY = [
+    "Here is your banana:",
+    "",
+    `![Ripe yellow banana](${FILE})`,
+    "",
+    `Saved at [ripe_yellow_banana_1797027894560.jpg](file://${FILE}).`,
+  ].join("\n")
+
+  it("strips file:// prefixes", () => {
+    expect(stripFileUrl(`file://${FILE}`)).toBe(FILE)
+    expect(stripFileUrl("file:///tmp/my%20cat.png")).toBe("/tmp/my cat.png")
+    expect(stripFileUrl("/tmp/a.png")).toBe("/tmp/a.png")
+  })
+
+  it("finds markdown image and file:// targets, bare paths only when asked", () => {
+    expect(localImageRefs(REPLY)).toEqual([FILE])
+    expect(localImageRefs("see /tmp/a.png")).toEqual([])
+    expect(localImageRefs("see /tmp/a.png", true)).toEqual(["/tmp/a.png"])
+    expect(localImageRefs("![x](https://example.com/a.png) ![y](/api/x.txt)")).toEqual([])
+  })
+
+  it("removes captured image tags and file:// links, keeping the prose", () => {
+    expect(sanitizeLocalImageMarkdown(REPLY, new Set([FILE]))).toBe(
+      "Here is your banana:\n\nSaved at ripe_yellow_banana_1797027894560.jpg."
+    )
+    expect(sanitizeLocalImageMarkdown(`Done: file://${FILE}`, new Set([FILE]))).toBe("Done:")
+  })
+
+  it("leaves text alone when nothing was captured or nothing matches", () => {
+    expect(sanitizeLocalImageMarkdown(REPLY, new Set())).toBe(REPLY)
+    expect(sanitizeLocalImageMarkdown(REPLY, new Set(["/tmp/other.png"]))).toBe(REPLY)
+    const web = "![cat](https://example.com/cat.png) and [docs](https://x.dev)"
+    expect(sanitizeLocalImageMarkdown(web, new Set([FILE]))).toBe(web)
   })
 })
 
@@ -366,6 +437,55 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
       error: null,
       images: [],
     })
+  })
+
+  it("captures agy image-generator output from the reply (real 1.5.29 stream)", async () => {
+    const images = fs.mkdtempSync(path.join(os.tmpdir(), "harness-images-"))
+    try {
+      const file = path.join(images, "ripe_yellow_banana_1797027894560.jpg")
+      fs.writeFileSync(file, "jpg")
+      const response = `Here is your banana:\n\n![Ripe yellow banana](${file})\n\nSaved at [banana.jpg](file://${file}).`
+      const binaryPath = fakeBinary([
+        JSON.stringify({ event: "init", session_id: SESSION }),
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            step_index: 2,
+            state: "ACTIVE",
+            step_type: "subagent",
+            tool_name: "invoke_subagent",
+            subagent_info: {
+              subagents: [{ type_name: "image-generator", initial_prompt: "a banana" }],
+            },
+          },
+        }),
+        JSON.stringify({ event: "result", result: { status: "SUCCESS", response } }),
+      ])
+      const starts: (string | undefined)[] = []
+      const captured: string[] = []
+      const result = await runHarnessTurn({
+        harness: "agy",
+        prompt: "make image of banana",
+        binaryPath,
+        onImageStart: (prompt) => starts.push(prompt),
+        onImage: (image) => captured.push(image),
+      })
+      expect(starts).toEqual(["a banana"])
+      expect(captured).toEqual([file])
+      expect(result.images).toEqual([file])
+      expect(result.text).toBe(response)
+    } finally {
+      fs.rmSync(images, { recursive: true, force: true })
+    }
+  })
+
+  it("ignores reply image links to files that don't exist", async () => {
+    const response = "![x](/nonexistent/dir/x.png)"
+    const binaryPath = fakeBinary([
+      JSON.stringify({ event: "result", result: { status: "SUCCESS", response } }),
+    ])
+    const result = await runHarnessTurn({ harness: "agy", prompt: "hi", binaryPath })
+    expect(result.images).toEqual([])
   })
 
   it("reports a failing exit", async () => {
