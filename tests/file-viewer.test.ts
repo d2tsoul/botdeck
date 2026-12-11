@@ -1,6 +1,14 @@
+import fs from "node:fs"
+import path from "node:path"
+
 import { describe, expect, it } from "vitest"
 
-import { filterFileTree } from "@/components/workbench/file-viewer"
+import {
+  fileKindOf,
+  fileRowSubtitle,
+  filterFileTree,
+  flattenWorkspace,
+} from "@/components/workbench/file-viewer"
 import type { WorkspaceFileEntry } from "@/lib/files"
 
 const SAMPLE_TREE: WorkspaceFileEntry[] = [
@@ -247,5 +255,44 @@ describe("filterFileTree", () => {
     const snapshot = structuredClone(SAMPLE_TREE)
     filterFileTree(SAMPLE_TREE, "memory")
     expect(SAMPLE_TREE).toEqual(snapshot)
+  })
+})
+
+describe("Ghost Files panel", () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "components/workbench/file-viewer.tsx"),
+    "utf8"
+  )
+
+  it("shows From this thread above Workspace with an Add file button", () => {
+    const thread = src.indexOf('aria-label="From this thread"')
+    const workspace = src.indexOf('aria-label="Workspace"')
+    expect(thread).toBeGreaterThan(0)
+    expect(workspace).toBeGreaterThan(thread)
+    expect(src).toContain('aria-label="Add file"')
+    expect(src).toContain("Show more")
+    expect(src).toContain("size-8 shrink-0 place-items-center rounded-[8px] bg-[#222226]")
+  })
+
+  it("classifies files into picture, table, document and folder tiles", () => {
+    expect(fileKindOf("cat.PNG")).toBe("Picture")
+    expect(fileKindOf("q3.csv")).toBe("Table")
+    expect(fileKindOf("notes.md")).toBe("Document")
+    expect(fileKindOf("src", true)).toBe("Folder")
+  })
+
+  it("writes the Kind · Size subtitle", () => {
+    expect(fileRowSubtitle("Folder")).toBe("Folder")
+    expect(fileRowSubtitle("Picture", 2048)).toMatch(/^Picture · /)
+  })
+
+  it("flattens the workspace, opening only expanded folders", () => {
+    const top = flattenWorkspace(SAMPLE_TREE, new Set())
+    expect(top.map((r) => r.entry.path)).toEqual(SAMPLE_TREE.map((e) => e.path))
+    const opened = flattenWorkspace(SAMPLE_TREE, new Set(["app"]))
+    expect(opened.map((r) => [r.entry.path, r.depth])).toContainEqual(["app/api", 1])
+    expect(opened.map((r) => r.entry.path)).not.toContain("app/api/files")
+    const all = flattenWorkspace(SAMPLE_TREE, new Set(), true)
+    expect(all.map((r) => r.entry.path)).toContain("app/api/files/route.ts")
   })
 })

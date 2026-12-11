@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import path from "node:path"
 
 import Database from "better-sqlite3"
@@ -7,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { listAgentRoutines } from "@/actions/routines"
 import {
+  ACTIVITY_SECTIONS,
   findWorkerForIssue,
+  formatRelativeTime,
+  threadHref,
+  visibleRows,
   formatHarnessBadge,
   indexWorkersByIssue,
   isWorkerOwnedByAgent,
@@ -263,5 +268,55 @@ describe("listAgentRoutines", () => {
   it("returns an empty list when the agent has no routines and rejects blank agentId", async () => {
     expect(await listAgentRoutines("agent-none")).toEqual([])
     await expect(listAgentRoutines("   ")).rejects.toThrow()
+  })
+})
+
+describe("Ghost Activity panel", () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "components/workbench/activity-panel.tsx"),
+    "utf8"
+  )
+
+  it("shows Working, Threads, Finished in that order and no Routines", () => {
+    expect(ACTIVITY_SECTIONS).toEqual(["Working", "Threads", "Finished"])
+    const order = ACTIVITY_SECTIONS.map((name) =>
+      src.indexOf(`<section aria-label="${name}"`)
+    )
+    expect(order.every((i) => i > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(src).not.toMatch(/routine/i)
+    expect(src).toContain("No active workers.")
+    expect(src).toContain(
+      "Completed workers land here so you can inspect or resume them."
+    )
+  })
+
+  it("creates new chats through actions/threads and offers Show more", () => {
+    expect(src).toContain('import { createAgentThread } from "@/actions/threads"')
+    expect(src).toContain('aria-label="New chat"')
+    expect(src).toContain("Show more")
+  })
+
+  it("links thread rows to /a/[agentId]/[threadId]", () => {
+    expect(threadHref("agt_1", "thr_2")).toBe("/a/agt_1/thr_2")
+    expect(threadHref("a/1", "t 2")).toBe("/a/a%2F1/t%202")
+  })
+
+  it("formats relative times as Now / 5m / 2h / Yesterday / 3d", () => {
+    const now = new Date(2026, 11, 11, 15, 0, 0)
+    const at = (d: Date) => d.toISOString()
+    expect(formatRelativeTime(at(new Date(2026, 11, 11, 14, 59, 40)), now)).toBe("Now")
+    expect(formatRelativeTime(at(new Date(2026, 11, 11, 14, 55)), now)).toBe("5m")
+    expect(formatRelativeTime(at(new Date(2026, 11, 11, 13, 0)), now)).toBe("2h")
+    expect(formatRelativeTime(at(new Date(2026, 11, 10, 20, 0)), now)).toBe("Yesterday")
+    expect(formatRelativeTime(at(new Date(2026, 11, 8, 12, 0)), now)).toBe("3d")
+    expect(formatRelativeTime("not a date", now)).toBe("")
+  })
+
+  it("limits rows until expanded", () => {
+    const rows = [1, 2, 3, 4, 5, 6, 7]
+    expect(visibleRows(rows, false, 5)).toEqual({ rows: [1, 2, 3, 4, 5], hasMore: true })
+    expect(visibleRows(rows, true, 5)).toEqual({ rows, hasMore: true })
+    expect(visibleRows([1], false, 5)).toEqual({ rows: [1], hasMore: false })
   })
 })

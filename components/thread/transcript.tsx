@@ -14,6 +14,8 @@ import {
 } from "lucide-react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
+import { ImageCard } from "@/components/ghost/image-card"
+import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
 import { Glyph } from "@/components/glyph"
 import { Markdown } from "@/components/thread/markdown"
 import { ToolCall, toolName, type ToolPart } from "@/components/thread/tool-call"
@@ -35,6 +37,77 @@ export type AgentLite = {
 }
 
 type Part = XirynMessage["parts"][number]
+
+/* ─────────────────────── Ghost chat helpers ─────────────────────── */
+
+// Tools that ask the person something keep their own card in the chat
+const INTERACTIVE_TOOLS = new Set([
+  "request_takeover",
+  "request_payment_approval",
+  "request_secret",
+])
+
+export function humanizeToolName(name: string): string {
+  const words = name.replace(/[_-]+/g, " ").trim()
+  return words ? words[0].toUpperCase() + words.slice(1) : "Step"
+}
+
+// A run of tool calls read as the bot's plan: finished calls are done, the
+// first unfinished one is "doing" while the turn streams, the rest are to do
+export function todoStepsFromTools(
+  parts: readonly Pick<ToolPart, "type" | "toolCallId" | "state">[],
+  live: boolean
+): TodoStep[] {
+  let doingTaken = !live
+  return parts.map((part) => {
+    const finished = part.state === "output-available" || part.state === "output-error"
+    let state: TodoStep["state"] = "done"
+    if (!finished) {
+      state = doingTaken ? "todo" : "doing"
+      doingTaken = true
+    }
+    return {
+      id: part.toolCallId,
+      label: humanizeToolName(part.type.slice("tool-".length)),
+      state,
+    }
+  })
+}
+
+export function formatVoiceDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const mm = String(Math.floor(total / 60)).padStart(2, "0")
+  const ss = String(total % 60).padStart(2, "0")
+  return `${mm}:${ss}`
+}
+
+// Set by the voice call bar on the message that closes a call
+export function voiceCallDuration(
+  message: Pick<XirynMessage, "metadata">
+): number | null {
+  const voice = (message.metadata as { voiceCall?: { durationMs?: unknown } } | undefined)
+    ?.voiceCall
+  return typeof voice?.durationMs === "number" ? voice.durationMs : null
+}
+
+export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
+  return (
+    <div className="flex items-center justify-end gap-1.5 text-[12px] text-[#9A9AA0] tabular-nums">
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none">
+        {[2, 5, 8, 11, 14].map((x, i) => (
+          <path
+            key={x}
+            d={`M${x} ${[6, 3.5, 1.5, 3.5, 6][i]}V${[10, 12.5, 14.5, 12.5, 10][i]}`}
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+          />
+        ))}
+      </svg>
+      Voice chat · {formatVoiceDuration(durationMs)}
+    </div>
+  )
+}
 
 // One reply can pass through several agents in a squad. It is cut at every
 // delegation so each stretch is credited to whoever wrote it.
@@ -132,9 +205,36 @@ function Parts({
       {blocks.map((block, i) => {
         const isLast = i === blocks.length - 1
         if (block.kind === "tools") {
+          const interactive = block.parts.filter((part) =>
+            INTERACTIVE_TOOLS.has(toolName(part))
+          )
+          const plain = block.parts.filter(
+            (part) => !INTERACTIVE_TOOLS.has(toolName(part))
+          )
           return (
-            <div key={`tools-${i}`} className="-mx-2 flex flex-col gap-0.5">
-              {block.parts.map((part) => (
+            <div key={`tools-${i}`} className="flex flex-col gap-2">
+              {plain.length > 0 && (
+                <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />
+              )}
+              {plain.length > 0 && (
+                <Collapsible className="group/steps">
+                  <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
+                    Details
+                    <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="-mx-2 mt-1 flex flex-col gap-0.5">
+                    {plain.map((part) => (
+                      <ToolCall
+                        key={part.toolCallId}
+                        part={part}
+                        live={streaming}
+                        awaiting={awaiting}
+                      />
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+              {interactive.map((part) => (
                 <ToolCall
                   key={part.toolCallId}
                   part={part}
@@ -152,6 +252,15 @@ function Parts({
               {part.text}
             </Markdown>
           ) : null
+        }
+        if (part.type === "file" && part.mediaType.startsWith("image/")) {
+          return (
+            <ImageCard
+              key={index}
+              src={part.url}
+              alt={part.filename ?? "Generated picture"}
+            />
+          )
         }
         if (part.type === "reasoning") {
           return (
@@ -253,7 +362,7 @@ function UserMessage({
             )}
           </span>
         )}
-        <div className="rounded-xl rounded-br-sm border bg-elevated px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap">
+        <div className="rounded-[20px] bg-[#222226] px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
           {text}
         </div>
       </div>
@@ -266,10 +375,13 @@ function AgentMessage({
   members,
   streaming,
   awaiting = false,
+  showAuthor = false,
 }: {
   message: XirynMessage
   members: AgentLite[]
   streaming: boolean
+  // Squads name who wrote each stretch; a single bot replies as plain text
+  showAuthor?: boolean
   // The latest message, finished: its requests can still be answered
   awaiting?: boolean
 }) {
@@ -290,14 +402,16 @@ function AgentMessage({
               <span className="h-px flex-1 bg-betelgeuse/25" />
             </div>
           )}
-          <div className="flex items-center gap-2">
-            <Glyph seed={segment.author.glyph} className="size-[22px]" />
-            <span className="text-[13px] font-semibold">{segment.author.name}</span>
-            <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-              {segment.author.role}
-            </span>
-          </div>
-          <div className="pl-[30px]">
+          {showAuthor && (
+            <div className="flex items-center gap-2">
+              <Glyph seed={segment.author.glyph} className="size-[22px]" />
+              <span className="text-[13px] font-semibold">{segment.author.name}</span>
+              <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                {segment.author.role}
+              </span>
+            </div>
+          )}
+          <div className={cn("text-[15px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
             {working && i === 0 ? (
               <span className="shimmer-text font-mono text-[12px]">working…</span>
             ) : (
@@ -311,7 +425,12 @@ function AgentMessage({
         </div>
       ))}
       {!streaming && (meta?.usage || meta?.model) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-[30px] font-mono text-[10.5px] text-faint">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-faint",
+            showAuthor && "pl-[30px]"
+          )}
+        >
           {meta.model && <span>{meta.model}</span>}
           {meta.usage && (
             <span>
@@ -363,29 +482,40 @@ export function Transcript({
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
-      <StickToBottom.Content className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
+      <StickToBottom.Content className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-4 py-8">
         {messages.length === 0 && empty}
-        {messages.map((message) =>
-          message.role === "user" ? (
-            <UserMessage
-              key={message.id}
-              message={message}
-              addressee={
-                isSquad
-                  ? members.find((member) => member.id === message.metadata?.agentId)
-                  : undefined
-              }
-            />
-          ) : message.role === "assistant" ? (
-            <AgentMessage
-              key={message.id}
-              message={message}
-              members={members}
-              streaming={busy && message === last}
-              awaiting={!busy && message === last}
-            />
-          ) : null
-        )}
+        {messages.map((message) => {
+          const voiceMs = voiceCallDuration(message)
+          const body =
+            message.role === "user" ? (
+              <UserMessage
+                key={message.id}
+                message={message}
+                addressee={
+                  isSquad
+                    ? members.find((member) => member.id === message.metadata?.agentId)
+                    : undefined
+                }
+              />
+            ) : message.role === "assistant" ? (
+              <AgentMessage
+                key={message.id}
+                message={message}
+                members={members}
+                streaming={busy && message === last}
+                awaiting={!busy && message === last}
+                showAuthor={isSquad}
+              />
+            ) : null
+          return voiceMs === null ? (
+            body
+          ) : (
+            <React.Fragment key={message.id}>
+              {body}
+              <VoiceChatMarker durationMs={voiceMs} />
+            </React.Fragment>
+          )
+        })}
         {status === "submitted" && last?.role === "user" && (
           <div className="flex items-center gap-2 pl-[30px] font-mono text-[12px]">
             <span className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />

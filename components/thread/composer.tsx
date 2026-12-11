@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { ArrowUpIcon, ChevronDownIcon, MicIcon, PlusIcon, SquareIcon } from "lucide-react"
+import { ChevronDownIcon, MicIcon } from "lucide-react"
 
+import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
+import { SlingshotSend } from "@/components/ghost/slingshot-send"
 import { Glyph } from "@/components/glyph"
-import { ModelSpecLabel } from "@/components/model-picker"
 import { useDictation } from "@/components/thread/dictation"
 import type { AgentLite } from "@/components/thread/transcript"
 import {
@@ -16,8 +17,41 @@ import {
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
-const SEND_BUTTON =
-  "grid size-8 place-items-center rounded-full bg-foreground text-background transition-[transform,opacity] duration-150 ease-out hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transition-none"
+export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
+export const VOICE_CALL_EVENT = "ghost:start-voice-call"
+export const GENERATE_PROMPT_PREFIX = "Generate a picture of "
+
+export type VoiceCallDetail = { agentId: string | null; threadId: string | null }
+
+// Wave 13's floating voice call bar listens for this on window
+export function startVoiceCall(detail: VoiceCallDetail, target: EventTarget = window) {
+  target.dispatchEvent(new CustomEvent<VoiceCallDetail>(VOICE_CALL_EVENT, { detail }))
+}
+
+const ROUND_BUTTON =
+  "grid size-10 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)] active:bg-[var(--fill-strong)] disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+
+function WaveIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none">
+      {[
+        [2, 6, 10],
+        [5, 3.5, 12.5],
+        [8, 1.5, 14.5],
+        [11, 3.5, 12.5],
+        [14, 6, 10],
+      ].map(([x, y1, y2]) => (
+        <path
+          key={x}
+          d={`M${x} ${y1}V${y2}`}
+          stroke="currentColor"
+          strokeWidth={1.6}
+          strokeLinecap="round"
+        />
+      ))}
+    </svg>
+  )
+}
 
 export function Composer({
   placeholder,
@@ -28,9 +62,10 @@ export function Composer({
   members,
   addressee,
   onAddresseeChange,
-  modelSpec,
   draftKey,
-  onNewThread,
+  agentId = null,
+  threadId = null,
+  onCreate,
 }: {
   placeholder: string
   busy: boolean
@@ -40,9 +75,12 @@ export function Composer({
   members?: AgentLite[]
   addressee?: AgentLite
   onAddresseeChange?: (agentId: string) => void
-  modelSpec: string | null
+  // Kept for callers; the Ghost composer shows the hint line instead
+  modelSpec?: string | null
   draftKey: string
-  onNewThread?: () => void
+  agentId?: string | null
+  threadId?: string | null
+  onCreate?: (action: CreateActionId) => void
 }) {
   const [text, setText] = React.useState("")
   const ref = React.useRef<HTMLTextAreaElement>(null)
@@ -122,37 +160,33 @@ export function Composer({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-    ) : onNewThread ? (
-      <button
-        type="button"
-        aria-label="New thread"
-        title="New thread"
-        onClick={onNewThread}
-        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-      >
-        <PlusIcon className="size-4" />
-      </button>
     ) : null
 
+  const create = (action: CreateActionId) => {
+    if (action === "generate") {
+      setText((current) => current || GENERATE_PROMPT_PREFIX)
+      ref.current?.focus()
+    }
+    onCreate?.(action)
+  }
+
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-6">
+    <div className="mx-auto flex w-full max-w-[680px] flex-col items-center gap-2 px-4 pb-4">
       <form
         onSubmit={(event) => {
           event.preventDefault()
           submit()
         }}
-        className={cn(
-          "group/composer relative flex items-end gap-2 rounded-[26px] border border-border/80 bg-elevated/90 px-3 py-2 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md transition-colors focus-within:border-input",
-          busy && "border-rigel/30"
-        )}
+        className="relative flex w-full items-end gap-2 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
       >
         {busy && (
-          <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-rigel to-transparent" />
+          <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-[var(--ink-faint)] to-transparent" />
         )}
         {leadingControl}
         <textarea
           ref={ref}
           value={text}
+          aria-label={placeholder}
           onChange={(event) => {
             // Typing takes over from the microphone
             if (listening) {
@@ -174,69 +208,55 @@ export function Composer({
           rows={1}
           placeholder={placeholder}
           disabled={disabled}
-          className="block [field-sizing:content] max-h-64 min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-relaxed outline-none placeholder:text-faint disabled:opacity-50"
+          className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
         />
-        <div className="flex shrink-0 items-center gap-1.5">
-          {listening && (
-            <span className="hidden items-center gap-1.5 font-mono text-[10.5px] text-destructive sm:flex">
-              <span className="size-1.5 animate-pulse-dot rounded-full bg-destructive text-destructive" />
-              {dictation.state === "starting" ? "starting…" : "listening"}
-              <span className="hidden text-faint md:inline">
-                · {dictation.local ? "on this device" : "your browser's speech service"}
-              </span>
-            </span>
-          )}
+        <div className="flex shrink-0 items-center gap-1">
+          <CreateMenu onSelect={create} disabled={disabled} />
+          <button
+            type="button"
+            aria-label="Start voice call"
+            title="Start voice call"
+            disabled={disabled}
+            onClick={() => startVoiceCall({ agentId, threadId })}
+            className={ROUND_BUTTON}
+          >
+            <WaveIcon />
+          </button>
           {dictation.state !== "unsupported" && (
             <button
               type="button"
               onClick={() => (listening ? dictation.stop() : startDictation())}
-              aria-label={listening ? "Stop voice typing" : "Voice typing"}
+              aria-label={listening ? "Stop dictation" : "Dictate"}
               aria-pressed={listening}
-              title={listening ? "Stop voice typing" : "Speak your message"}
+              title={listening ? "Stop dictation" : "Dictate"}
               disabled={disabled}
               className={cn(
-                "relative grid size-8 place-items-center rounded-full transition-colors disabled:opacity-30",
-                listening
-                  ? "bg-destructive/10 text-destructive"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                ROUND_BUTTON,
+                "relative",
+                listening && "bg-[var(--fill)] text-[var(--ink)]"
               )}
             >
               {listening && (
-                <span className="absolute inset-0 animate-ping rounded-full border border-destructive/40" />
+                <span className="absolute inset-0 animate-ping rounded-full border border-[var(--ink-faint)]/40" />
               )}
               <MicIcon className="size-4" />
             </button>
           )}
-          {busy ? (
-            <button
-              type="button"
-              onClick={onStop}
-              aria-label="Stop the agent"
-              className={SEND_BUTTON}
-            >
-              <SquareIcon className="size-3 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              aria-label="Send"
-              disabled={!text.trim() || disabled}
-              className={SEND_BUTTON}
-            >
-              <ArrowUpIcon className="size-4" />
-            </button>
-          )}
+          <SlingshotSend
+            busy={busy}
+            onStop={onStop}
+            onSend={submit}
+            disabled={!text.trim() || disabled}
+          />
         </div>
       </form>
-      <div className="mt-1.5 flex items-center justify-center gap-2 px-3 font-mono text-[10.5px] text-faint">
-        {modelSpec && (
-          <ModelSpecLabel
-            spec={modelSpec}
-            className="max-w-56 text-[10.5px] text-faint"
-          />
-        )}
-        <span className="hidden sm:inline">↵ send · ⇧↵ newline</span>
-      </div>
+      <span className="text-[12px] text-[var(--ink-faint)]">
+        {listening
+          ? dictation.state === "starting"
+            ? "Starting dictation…"
+            : "Listening…"
+          : COMPOSER_HINT}
+      </span>
     </div>
   )
 }
