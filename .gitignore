@@ -4,6 +4,10 @@
 # next.js
 /.next/
 /out/
+
+# desktop packaging (electron-builder)
+/dist/
+/build/
 next-env.d.ts
 *.tsbuildinfo
 

@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import vm from "node:vm"
 
@@ -13,8 +14,13 @@ import {
   PET_WINDOW_SIZE,
   // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
 } from "../electron/pet-window.mjs"
-// @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
-import { parseUnlockUrl, redactUnlockKey } from "../electron/server.mjs"
+import {
+  augmentedPath,
+  parseUnlockUrl,
+  redactUnlockKey,
+  resolveServerLaunch,
+  // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
+} from "../electron/server.mjs"
 
 const KEY = "a".repeat(20) + "B_-9".repeat(6)
 const primary = { x: 0, y: 25, width: 1440, height: 875 }
@@ -58,11 +64,17 @@ describe("computeInitialPetBounds", () => {
 
 describe("clampPetPosition", () => {
   it("leaves positions inside the work area untouched", () => {
-    expect(clampPetPosition(300, 400, PET_WINDOW_SIZE, primary)).toEqual({ x: 300, y: 400 })
+    expect(clampPetPosition(300, 400, PET_WINDOW_SIZE, primary)).toEqual({
+      x: 300,
+      y: 400,
+    })
   })
 
   it("clamps past the top-left edges", () => {
-    expect(clampPetPosition(-500, -500, PET_WINDOW_SIZE, primary)).toEqual({ x: 0, y: 25 })
+    expect(clampPetPosition(-500, -500, PET_WINDOW_SIZE, primary)).toEqual({
+      x: 0,
+      y: 25,
+    })
   })
 
   it("clamps past the bottom-right edges so the whole window stays visible", () => {
@@ -80,7 +92,10 @@ describe("clampPetPosition", () => {
   })
 
   it("rounds fractional positions and falls back to the origin for non-numbers", () => {
-    expect(clampPetPosition(100.6, 200.4, PET_WINDOW_SIZE, primary)).toEqual({ x: 101, y: 200 })
+    expect(clampPetPosition(100.6, 200.4, PET_WINDOW_SIZE, primary)).toEqual({
+      x: 101,
+      y: 200,
+    })
     expect(clampPetPosition(Number.NaN, Infinity, PET_WINDOW_SIZE, primary)).toEqual({
       x: 0,
       y: 25,
@@ -138,30 +153,49 @@ describe("computeVirtualWorkArea", () => {
     const empty = { x: 0, y: 0, width: 0, height: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 }
     expect(computeVirtualWorkArea([])).toEqual(empty)
     expect(computeVirtualWorkArea(undefined)).toEqual(empty)
-    expect(computeVirtualWorkArea([{ x: NaN, y: 0, width: 10, height: 10 }])).toEqual(empty)
-    expect(computeVirtualWorkArea([main, { x: 5000, y: 0, width: 0, height: 10 }]).maxX).toBe(1440)
+    expect(computeVirtualWorkArea([{ x: NaN, y: 0, width: 10, height: 10 }])).toEqual(
+      empty
+    )
+    expect(
+      computeVirtualWorkArea([main, { x: 5000, y: 0, width: 0, height: 10 }]).maxX
+    ).toBe(1440)
   })
 })
 
 describe("clampPetToDisplays", () => {
   it("leaves positions inside a display untouched", () => {
-    expect(clampPetToDisplays(300, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 300, y: 400 })
+    expect(clampPetToDisplays(300, 400, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 300,
+      y: 400,
+    })
   })
 
   it("lets the pet walk onto a negative-x left monitor", () => {
-    expect(clampPetToDisplays(-900, 600, PET_WINDOW_SIZE, trio)).toEqual({ x: -900, y: 600 })
+    expect(clampPetToDisplays(-900, 600, PET_WINDOW_SIZE, trio)).toEqual({
+      x: -900,
+      y: 600,
+    })
   })
 
   it("lets the pet straddle the seam onto the right monitor without snapping", () => {
     // center x = 1340 + 110 = 1450, inside the right display: no 110px jump
-    expect(clampPetToDisplays(1340, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1340, y: 400 })
+    expect(clampPetToDisplays(1340, 400, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 1340,
+      y: 400,
+    })
     // center still on the main display: no jump yet
-    expect(clampPetToDisplays(1200, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1200, y: 400 })
+    expect(clampPetToDisplays(1200, 400, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 1200,
+      y: 400,
+    })
   })
 
   it("clamps the height to the shorter display she is on", () => {
     // y = 800 is valid on the left monitor but too low on the right one
-    expect(clampPetToDisplays(-500, 800, PET_WINDOW_SIZE, trio)).toEqual({ x: -500, y: 800 })
+    expect(clampPetToDisplays(-500, 800, PET_WINDOW_SIZE, trio)).toEqual({
+      x: -500,
+      y: 800,
+    })
     expect(clampPetToDisplays(1800, 800, PET_WINDOW_SIZE, trio)).toEqual({
       x: 1800,
       y: 200 + 700 - 260,
@@ -175,9 +209,15 @@ describe("clampPetToDisplays", () => {
       y: 640,
     })
     // Far beyond every display on the left
-    expect(clampPetToDisplays(-9000, 300, PET_WINDOW_SIZE, trio)).toEqual({ x: -1920, y: 300 })
+    expect(clampPetToDisplays(-9000, 300, PET_WINDOW_SIZE, trio)).toEqual({
+      x: -1920,
+      y: 300,
+    })
     // Far beyond the right edge
-    expect(clampPetToDisplays(9000, 300, PET_WINDOW_SIZE, trio)).toEqual({ x: 2720 - 220, y: 300 })
+    expect(clampPetToDisplays(9000, 300, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 2720 - 220,
+      y: 300,
+    })
   })
 
   it("matches clampPetPosition for a single display", () => {
@@ -193,9 +233,15 @@ describe("clampPetToDisplays", () => {
   })
 
   it("falls back safely for non-numbers and missing displays", () => {
-    expect(clampPetToDisplays(NaN, Infinity, PET_WINDOW_SIZE, trio)).toEqual({ x: 0, y: 25 })
+    expect(clampPetToDisplays(NaN, Infinity, PET_WINDOW_SIZE, trio)).toEqual({
+      x: 0,
+      y: 25,
+    })
     expect(clampPetToDisplays(12.4, 7.6, PET_WINDOW_SIZE, [])).toEqual({ x: 12, y: 8 })
-    expect(clampPetToDisplays(NaN, NaN, PET_WINDOW_SIZE, undefined)).toEqual({ x: 0, y: 0 })
+    expect(clampPetToDisplays(NaN, NaN, PET_WINDOW_SIZE, undefined)).toEqual({
+      x: 0,
+      y: 0,
+    })
   })
 })
 
@@ -217,14 +263,19 @@ describe("parseUnlockUrl", () => {
 
   it("derives the link from the browser key when logs have none", () => {
     expect(
-      parseUnlockUrl("no link here", { baseUrl: "http://127.0.0.1:6796/", key: `${KEY}\n` })
+      parseUnlockUrl("no link here", {
+        baseUrl: "http://127.0.0.1:6796/",
+        key: `${KEY}\n`,
+      })
     ).toBe(`http://127.0.0.1:6796/unlock?key=${KEY}`)
   })
 
   it("returns null without a link or a valid key", () => {
     expect(parseUnlockUrl("")).toBeNull()
     expect(parseUnlockUrl(undefined)).toBeNull()
-    expect(parseUnlockUrl("", { baseUrl: "http://127.0.0.1:6796", key: "short" })).toBeNull()
+    expect(
+      parseUnlockUrl("", { baseUrl: "http://127.0.0.1:6796", key: "short" })
+    ).toBeNull()
     expect(parseUnlockUrl("", { key: KEY })).toBeNull()
   })
 })
@@ -248,14 +299,19 @@ function loadPreloadBridge() {
       },
     },
     ipcRenderer: {
-      invoke: (channel: string, ...args: unknown[]) => calls.push({ kind: "invoke", channel, args }),
-      send: (channel: string, ...args: unknown[]) => calls.push({ kind: "send", channel, args }),
-      on: (channel: string, listener: (event: unknown, payload: unknown) => void) => listeners.set(channel, listener),
+      invoke: (channel: string, ...args: unknown[]) =>
+        calls.push({ kind: "invoke", channel, args }),
+      send: (channel: string, ...args: unknown[]) =>
+        calls.push({ kind: "send", channel, args }),
+      on: (channel: string, listener: (event: unknown, payload: unknown) => void) =>
+        listeners.set(channel, listener),
       removeListener: (channel: string) => listeners.delete(channel),
     },
   }
   const source = fs.readFileSync(path.join(__dirname, "../electron/preload.cjs"), "utf8")
-  vm.runInNewContext(source, { require: (id: string) => (id === "electron" ? electron : undefined) })
+  vm.runInNewContext(source, {
+    require: (id: string) => (id === "electron" ? electron : undefined),
+  })
   return { bridge, calls, listeners }
 }
 
@@ -282,11 +338,20 @@ describe("preload botdeckDesktop bridge", () => {
 
   it("keeps existing methods and only forwards displays_changed payloads to onDisplaysChanged", () => {
     const { bridge, listeners } = loadPreloadBridge()
-    for (const name of ["movePetBy", "setPetPosition", "getPetBounds", "getWorkArea", "togglePet", "onPetCommand"]) {
+    for (const name of [
+      "movePetBy",
+      "setPetPosition",
+      "getPetBounds",
+      "getWorkArea",
+      "togglePet",
+      "onPetCommand",
+    ]) {
       expect(typeof bridge[name]).toBe("function")
     }
     const received: unknown[] = []
-    const unsubscribe = bridge.onDisplaysChanged((payload: unknown) => received.push(payload)) as () => void
+    const unsubscribe = bridge.onDisplaysChanged((payload: unknown) =>
+      received.push(payload)
+    ) as () => void
     const listener = listeners.get("pet:command")!
     listener({}, { type: "say", text: "hi" })
     listener({}, { type: "displays_changed", workAreas: [] })
@@ -437,13 +502,19 @@ describe("clampPetToDisplays seam crossing", () => {
 
   it("walks 1px at a time from Display 1 onto Display 2 with no seam wall", () => {
     const displays = [laptop, display2]
-    expect(walk({ x: 100, y: 400 }, { x: 3000, y: 400 }, displays)).toEqual({ blockedAt: null })
-    expect(walk({ x: 3000, y: 400 }, { x: 100, y: 400 }, displays)).toEqual({ blockedAt: null })
+    expect(walk({ x: 100, y: 400 }, { x: 3000, y: 400 }, displays)).toEqual({
+      blockedAt: null,
+    })
+    expect(walk({ x: 3000, y: 400 }, { x: 100, y: 400 }, displays)).toEqual({
+      blockedAt: null,
+    })
   })
 
   it("walks right-to-left onto a negative-x monitor", () => {
     const displays = [laptop, leftMonitor]
-    expect(walk({ x: 1000, y: 500 }, { x: -1800, y: 500 }, displays)).toEqual({ blockedAt: null })
+    expect(walk({ x: 1000, y: 500 }, { x: -1800, y: 500 }, displays)).toEqual({
+      blockedAt: null,
+    })
   })
 
   it("crosses a 63px right-side Dock gap in both directions", () => {
@@ -451,15 +522,23 @@ describe("clampPetToDisplays seam crossing", () => {
       [dockedLaptop, display2],
       [dockedLaptop.workArea, display2.workArea],
     ]) {
-      expect(walk({ x: 1000, y: 400 }, { x: 2500, y: 400 }, displays)).toEqual({ blockedAt: null })
-      expect(walk({ x: 2500, y: 400 }, { x: 1000, y: 400 }, displays)).toEqual({ blockedAt: null })
+      expect(walk({ x: 1000, y: 400 }, { x: 2500, y: 400 }, displays)).toEqual({
+        blockedAt: null,
+      })
+      expect(walk({ x: 2500, y: 400 }, { x: 1000, y: 400 }, displays)).toEqual({
+        blockedAt: null,
+      })
     }
   })
 
   it("walks vertically across stacked displays", () => {
     const displays = [laptop, aboveMonitor]
-    expect(walk({ x: 500, y: 600 }, { x: 500, y: -900 }, displays)).toEqual({ blockedAt: null })
-    expect(walk({ x: 500, y: -900 }, { x: 500, y: 600 }, displays)).toEqual({ blockedAt: null })
+    expect(walk({ x: 500, y: 600 }, { x: 500, y: -900 }, displays)).toEqual({
+      blockedAt: null,
+    })
+    expect(walk({ x: 500, y: -900 }, { x: 500, y: 600 }, displays)).toEqual({
+      blockedAt: null,
+    })
   })
 
   it("still walls in the outer edges of the work area", () => {
@@ -467,7 +546,9 @@ describe("clampPetToDisplays seam crossing", () => {
     // Far left of the negative-x monitor
     expect(clampPetToDisplays(-5000, 400, PET_WINDOW_SIZE, displays).x).toBe(-1920)
     // Right edge of Display 2
-    expect(clampPetToDisplays(9000, 400, PET_WINDOW_SIZE, displays).x).toBe(1728 + 1920 - width)
+    expect(clampPetToDisplays(9000, 400, PET_WINDOW_SIZE, displays).x).toBe(
+      1728 + 1920 - width
+    )
     // Under the laptop menu bar and below its work area
     expect(clampPetToDisplays(500, -50, PET_WINDOW_SIZE, displays).y).toBe(38)
     expect(clampPetToDisplays(500, 5000, PET_WINDOW_SIZE, displays).y).toBe(1117 - height)
@@ -502,7 +583,10 @@ describe("clampPetToDisplays seam crossing", () => {
 })
 
 describe("pet window click-through and Spaces", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../electron/pet-window.mjs"), "utf8")
+  const source = fs.readFileSync(
+    path.join(__dirname, "../electron/pet-window.mjs"),
+    "utf8"
+  )
 
   it("starts click-through with forwarded mouse moves", () => {
     expect(source).toContain("win.setIgnoreMouseEvents(true, { forward: true })")
@@ -582,5 +666,103 @@ describe("preload click-through and drag bridge", () => {
       { kind: "send", channel: "pet:drag-step", args: [] },
       { kind: "invoke", channel: "pet:drag-end", args: [] },
     ])
+  })
+})
+
+describe("augmentedPath", () => {
+  it("adds Homebrew, /usr/local, ~/.local/bin and ~/.volta/bin to a minimal Finder PATH", () => {
+    const parts = augmentedPath({ PATH: "/usr/bin:/bin" }, "/Users/me").split(":")
+    expect(parts).toEqual([
+      "/usr/bin",
+      "/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/Users/me/.local/bin",
+      "/Users/me/.volta/bin",
+    ])
+  })
+
+  it("never duplicates entries already on PATH", () => {
+    const parts = augmentedPath(
+      { PATH: "/opt/homebrew/bin:/usr/bin:/Users/me/.local/bin:/usr/bin" },
+      "/Users/me"
+    ).split(":")
+    expect(new Set(parts).size).toBe(parts.length)
+    expect(parts.filter((p: string) => p === "/opt/homebrew/bin")).toHaveLength(1)
+    expect(parts.indexOf("/opt/homebrew/bin")).toBe(0)
+    expect(parts).toContain("/Users/me/.local/bin")
+  })
+
+  it("works when PATH is unset", () => {
+    expect(augmentedPath({}, "/h").split(":")).toEqual([
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/h/.local/bin",
+      "/h/.volta/bin",
+    ])
+  })
+})
+
+describe("resolveServerLaunch", () => {
+  it("runs Resources/standalone/server.js when packaged", () => {
+    const launch = resolveServerLaunch({
+      cwd: "/repo",
+      isPackaged: true,
+      resourcesPath: "/Applications/Ghost.app/Contents/Resources",
+    })
+    expect(launch).toEqual({
+      kind: "standalone",
+      cwd: "/Applications/Ghost.app/Contents/Resources/standalone",
+      entry: "/Applications/Ghost.app/Contents/Resources/standalone/server.js",
+    })
+  })
+
+  it("runs the next CLI from the checkout in dev", () => {
+    const cwd = path.join(os.tmpdir(), "ghost-no-build")
+    const launch = resolveServerLaunch({
+      cwd,
+      isPackaged: false,
+      resourcesPath: path.join(os.tmpdir(), "ghost-no-resources"),
+    })
+    expect(launch.kind).toBe("next")
+    expect(launch.cwd).toBe(cwd)
+    expect(["dev", "start"]).toContain(launch.mode)
+    expect(launch.entry).toBe(
+      path.join(cwd, "node_modules", "next", "dist", "bin", "next")
+    )
+  })
+
+  it("uses standalone when resourcesPath already contains server.js", () => {
+    const resources = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-res-"))
+    fs.mkdirSync(path.join(resources, "standalone"))
+    fs.writeFileSync(path.join(resources, "standalone", "server.js"), "")
+    try {
+      const launch = resolveServerLaunch({
+        cwd: "/repo",
+        isPackaged: false,
+        resourcesPath: resources,
+      })
+      expect(launch.kind).toBe("standalone")
+      expect(launch.entry).toBe(path.join(resources, "standalone", "server.js"))
+    } finally {
+      fs.rmSync(resources, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("electron main packaged-app wiring", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
+
+  it("keeps packaged data in userData and passes packaging info to the server", () => {
+    expect(main).toContain('path.join(app.getPath("userData"), "data")')
+    expect(main).toContain("isPackaged: app.isPackaged")
+    expect(main).toContain("resourcesPath: process.resourcesPath")
+  })
+
+  it("labels the tray as Ghost", () => {
+    expect(main).toContain('"Show Ghost"')
+    expect(main).toContain('"Quit Ghost"')
+    expect(main).toContain('setToolTip("Ghost")')
+    expect(main).not.toContain('BotDeck"')
   })
 })
