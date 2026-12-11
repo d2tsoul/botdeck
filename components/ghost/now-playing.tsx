@@ -71,7 +71,7 @@ function KeyIcon({ children }: { children: React.ReactNode }) {
 const ART_CLASS =
   "flex size-10 flex-none items-center justify-center overflow-hidden rounded-[8px] bg-[var(--fill-active,#303034)] text-[var(--ink-muted,#9A9AA0)]"
 const CARD_CLASS =
-  "flex w-full max-w-[208px] flex-col gap-3 rounded-[18px] bg-[var(--raised,#1F1F23)] p-2.5 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[13px] text-[var(--ink,#F2F2F3)]"
+  "flex w-full flex-col gap-3 rounded-[18px] bg-[var(--raised,#1F1F23)] p-2.5 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[13px] text-[var(--ink,#F2F2F3)]"
 const KEY_CLASS =
   "flex size-8 items-center justify-center rounded-full text-[var(--ink-2,#C8C8CC)] transition-colors hover:text-[var(--ink,#F2F2F3)] disabled:opacity-50"
 

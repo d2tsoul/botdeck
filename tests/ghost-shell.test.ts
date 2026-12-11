@@ -33,7 +33,18 @@ import {
   PLANS_SCRIM,
 } from "@/components/dialogs/plans-dialog"
 import { botAvatarSource, Glyph, SquadGlyph } from "@/components/glyph"
-import { botSubtitle, filterSidebar, SIDEBAR_WIDTH } from "@/components/workspace/sidebar"
+import {
+  botSubtitle,
+  filterSidebar,
+  parseSidebarLayout,
+  resolveSidebarWidth,
+  SIDEBAR_COLLAPSE_THRESHOLD,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_EXPANDED_WIDTH,
+  SIDEBAR_WIDTH,
+} from "@/components/workspace/sidebar"
 import type { NavAgent } from "@/queries/workspace"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -272,9 +283,59 @@ describe("Plans", () => {
 })
 
 describe("Sidebar", () => {
-  it("is 232px wide", () => {
+  it("defaults to 232px wide with a 68px rail and a 320px cap", () => {
     expect(SIDEBAR_WIDTH).toBe(232)
-    expect(read("components/workspace/sidebar.tsx")).toContain("w-[232px]")
+    expect(SIDEBAR_DEFAULT_WIDTH).toBe(232)
+    expect(SIDEBAR_COLLAPSED_WIDTH).toBe(68)
+    expect(SIDEBAR_COLLAPSE_THRESHOLD).toBe(132)
+    expect(SIDEBAR_MIN_EXPANDED_WIDTH).toBe(188)
+    expect(SIDEBAR_MAX_WIDTH).toBe(320)
+  })
+
+  it("snaps drags narrower than 132px to the collapsed 68px rail", () => {
+    for (const raw of [131.9, 100, 68, 0, -40, Number.NaN]) {
+      expect(resolveSidebarWidth(raw)).toEqual({ width: 68, collapsed: true })
+    }
+  })
+
+  it("clamps expanded widths between 188px and the 320px cap", () => {
+    expect(resolveSidebarWidth(132)).toEqual({ width: 188, collapsed: false })
+    expect(resolveSidebarWidth(160)).toEqual({ width: 188, collapsed: false })
+    expect(resolveSidebarWidth(232)).toEqual({ width: 232, collapsed: false })
+    expect(resolveSidebarWidth(320)).toEqual({ width: 320, collapsed: false })
+    expect(resolveSidebarWidth(900)).toEqual({ width: 320, collapsed: false })
+  })
+
+  it("restores a persisted layout and falls back to the default when corrupt", () => {
+    expect(parseSidebarLayout(null)).toEqual({ width: 232, collapsed: false })
+    expect(parseSidebarLayout("{oops")).toEqual({ width: 232, collapsed: false })
+    expect(parseSidebarLayout('{"width":280,"collapsed":true}')).toEqual({
+      width: 280,
+      collapsed: true,
+    })
+    expect(parseSidebarLayout('{"width":999}')).toEqual({ width: 320, collapsed: false })
+    expect(parseSidebarLayout('{"width":10,"collapsed":false}')).toEqual({
+      width: 232,
+      collapsed: false,
+    })
+  })
+
+  it("has an accessible, neutral right-edge resize handle persisted to localStorage", () => {
+    const src = read("components/workspace/sidebar.tsx")
+    expect(src).toContain('role="separator"')
+    expect(src).toContain('aria-orientation="vertical"')
+    expect(src).toContain('aria-label="Resize sidebar"')
+    expect(src).toContain("cursor-col-resize")
+    expect(src).toContain("w-[6px]")
+    expect(src).toContain("#2B2B2E")
+    expect(src).toContain('"ghost.sidebar.layout"')
+    expect(src).toContain("onDoubleClick")
+    expect(src).not.toMatch(/blue|#3b82f6|sky-/i)
+  })
+
+  it("lets NowPlaying fill the sidebar width", () => {
+    expect(read("components/ghost/now-playing.tsx")).not.toContain("max-w-[208px]")
+    expect(read("components/workspace/sidebar.tsx")).toContain('<NowPlaying className="w-full" />')
   })
 
   it("subtitles bots by kind", () => {

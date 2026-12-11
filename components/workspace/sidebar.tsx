@@ -21,7 +21,87 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils"
 import type { NavAgent, Navigation, NavThread } from "@/queries/workspace"
 
-export const SIDEBAR_WIDTH = 232
+export const SIDEBAR_COLLAPSED_WIDTH = 68
+export const SIDEBAR_COLLAPSE_THRESHOLD = 132
+export const SIDEBAR_MIN_EXPANDED_WIDTH = 188
+export const SIDEBAR_DEFAULT_WIDTH = 232
+export const SIDEBAR_MAX_WIDTH = 320
+// Kept for backward compatibility: the default expanded width
+export const SIDEBAR_WIDTH = SIDEBAR_DEFAULT_WIDTH
+export const SIDEBAR_LAYOUT_KEY = "ghost.sidebar.layout"
+
+export type SidebarLayout = { width: number; collapsed: boolean }
+
+// Dragging narrower than the threshold snaps to the logo-only rail; otherwise
+// the width clamps between the minimum expanded width and the hard max cap
+export function resolveSidebarWidth(rawWidth: number): SidebarLayout {
+  if (!Number.isFinite(rawWidth) || rawWidth < SIDEBAR_COLLAPSE_THRESHOLD) {
+    return { width: SIDEBAR_COLLAPSED_WIDTH, collapsed: true }
+  }
+  return {
+    width: Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_EXPANDED_WIDTH, rawWidth)),
+    collapsed: false,
+  }
+}
+
+const DEFAULT_LAYOUT: SidebarLayout = { width: SIDEBAR_DEFAULT_WIDTH, collapsed: false }
+
+// Persisted layout: `width` is always the last expanded width, so expanding
+// from the rail restores it. Unknown/corrupt values fall back to the default
+export function parseSidebarLayout(raw: string | null): SidebarLayout {
+  if (!raw) return DEFAULT_LAYOUT
+  try {
+    const value = JSON.parse(raw) as Partial<SidebarLayout>
+    const expanded = resolveSidebarWidth(Number(value.width))
+    return {
+      width: expanded.collapsed ? SIDEBAR_DEFAULT_WIDTH : expanded.width,
+      collapsed: value.collapsed === true,
+    }
+  } catch {
+    return DEFAULT_LAYOUT
+  }
+}
+
+// Tiny external store so the server snapshot (default layout) and the client
+// snapshot (localStorage) reconcile without a hydration mismatch
+const layoutListeners = new Set<() => void>()
+let layoutCache: { raw: string | null; layout: SidebarLayout } | null = null
+
+function readStoredLayout(): SidebarLayout {
+  let raw: string | null = null
+  try {
+    raw = window.localStorage.getItem(SIDEBAR_LAYOUT_KEY)
+  } catch {}
+  if (!layoutCache || layoutCache.raw !== raw) {
+    layoutCache = { raw, layout: parseSidebarLayout(raw) }
+  }
+  return layoutCache.layout
+}
+
+function writeStoredLayout(layout: SidebarLayout) {
+  try {
+    window.localStorage.setItem(SIDEBAR_LAYOUT_KEY, JSON.stringify(layout))
+  } catch {}
+  layoutCache = null
+  layoutListeners.forEach((listener) => listener())
+}
+
+function subscribeLayout(listener: () => void) {
+  layoutListeners.add(listener)
+  window.addEventListener("storage", listener)
+  return () => {
+    layoutListeners.delete(listener)
+    window.removeEventListener("storage", listener)
+  }
+}
+
+function useSidebarLayout() {
+  return React.useSyncExternalStore(
+    subscribeLayout,
+    readStoredLayout,
+    () => DEFAULT_LAYOUT
+  )
+}
 
 /* ───────────────────────────── helpers ──────────────────────────── */
 
@@ -132,6 +212,74 @@ const BotRow = React.memo(function BotRow({
   )
 })
 
+// Collapsed rail: just the bot's logo, centered, with a pill when active
+const RailBot = React.memo(function RailBot({
+  agent,
+  active,
+  onSelect,
+}: {
+  agent: NavAgent
+  active: boolean
+  onSelect: (agentId: string) => void
+}) {
+  const router = useRouter()
+  const href = `/a/${agent.id}`
+  const prefetch = () => router.prefetch(href)
+  const busy = agent.busy || agent.workingCount > 0
+  return (
+    <Link
+      href={href}
+      prefetch={true}
+      onClick={() => onSelect(agent.id)}
+      onMouseEnter={prefetch}
+      onFocus={prefetch}
+      aria-label={agent.name}
+      title={agent.name}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-150 hover:bg-[#222226] motion-reduce:transition-none",
+        active && "bg-[#222226]"
+      )}
+    >
+      <BotAvatar name={agent.name} glyph={agent.glyph} avatarUrl={agent.avatarUrl} />
+      {busy && (
+        <span
+          aria-hidden
+          className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-[var(--ink-icon)] text-[var(--ink-icon)]"
+        />
+      )}
+    </Link>
+  )
+})
+
+function ResizeHandle({
+  dragging,
+  onPointerDown,
+  onDoubleClick,
+}: {
+  dragging: boolean
+  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void
+  onDoubleClick: () => void
+}) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      title="Drag to resize, double-click to collapse"
+      data-dragging={dragging ? "" : undefined}
+      onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
+      className="group absolute inset-y-0 right-0 z-10 w-[6px] cursor-col-resize touch-none"
+    >
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 w-[2px] bg-transparent transition-colors duration-150 group-hover:bg-[#2B2B2E] group-data-[dragging]:bg-[#2B2B2E] motion-reduce:transition-none"
+      />
+    </div>
+  )
+}
+
 const POP_CLASS =
   "w-56 gap-1 rounded-[var(--radius-lg)] bg-[var(--surface)] p-2 text-[13px] text-[var(--ink)] shadow-[var(--shadow-pop)] ring-0"
 const POP_ITEM =
@@ -210,6 +358,53 @@ export const Sidebar = React.memo(function Sidebar({
     setSearchOpen(next)
   }
 
+  const layout = useSidebarLayout()
+  // Live width while dragging; committed to localStorage on pointerup
+  const [dragWidth, setDragWidth] = React.useState<number | null>(null)
+  const dragging = dragWidth !== null
+  const live = dragging ? resolveSidebarWidth(dragWidth) : null
+  const collapsed = !inSheet && (live ? live.collapsed : layout.collapsed)
+  const width = live ? live.width : collapsed ? SIDEBAR_COLLAPSED_WIDTH : layout.width
+
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = width
+    let latest = startWidth
+    let frame = 0
+    const prevUserSelect = document.body.style.userSelect
+    document.body.style.userSelect = "none"
+    setDragWidth(startWidth)
+
+    const onMove = (e: PointerEvent) => {
+      latest = startWidth + e.clientX - startX
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        setDragWidth(latest)
+      })
+    }
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+      if (frame) cancelAnimationFrame(frame)
+      document.body.style.userSelect = prevUserSelect
+      const next = resolveSidebarWidth(latest)
+      writeStoredLayout(
+        next.collapsed ? { width: layout.width, collapsed: true } : next
+      )
+      setDragWidth(null)
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+  }
+
+  const toggleCollapsed = () =>
+    writeStoredLayout({ width: layout.width, collapsed: !layout.collapsed })
+
   const results = filterSidebar(nav.agents, nav.threads, query)
   const searching = query.trim().length > 0
 
@@ -224,13 +419,68 @@ export const Sidebar = React.memo(function Sidebar({
     [onNavigate]
   )
 
+  const resizeHandle = !inSheet && (
+    <ResizeHandle
+      dragging={dragging}
+      onPointerDown={startResize}
+      onDoubleClick={toggleCollapsed}
+    />
+  )
+
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Sidebar"
+        data-slot="ghost-sidebar"
+        data-collapsed=""
+        style={{ width }}
+        className="gh relative flex h-full flex-col items-center gap-4 overflow-hidden bg-[var(--sidebar)] px-0 py-3"
+      >
+        <div className={cn("gh-drag flex shrink-0 justify-center", macElectron && "pt-7")}>
+          <button
+            type="button"
+            aria-label="New bot"
+            title="New bot"
+            onClick={() => openAgentDialog()}
+            className="gh-icon-btn"
+          >
+            <PlusIcon aria-hidden className="size-4" />
+          </button>
+        </div>
+        <nav
+          aria-label="Bots"
+          className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-x-hidden overflow-y-auto"
+        >
+          {nav.agents.map((agent) => (
+            <RailBot
+              key={agent.id}
+              agent={agent}
+              active={pathname.startsWith(`/a/${agent.id}`)}
+              onSelect={handleSelectAgent}
+            />
+          ))}
+        </nav>
+        <Link
+          href="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className="gh-icon-btn size-8 shrink-0"
+        >
+          <SettingsIcon aria-hidden className="size-4" />
+        </Link>
+        {resizeHandle}
+      </aside>
+    )
+  }
+
   return (
     <aside
       aria-label="Sidebar"
       data-slot="ghost-sidebar"
+      style={inSheet ? undefined : { width }}
       className={cn(
-        "gh flex h-full flex-col gap-6 overflow-hidden bg-[var(--sidebar)] p-3",
-        inSheet ? "w-full" : "w-[232px]"
+        "gh relative flex h-full flex-col gap-6 overflow-hidden bg-[var(--sidebar)] p-3",
+        inSheet && "w-full"
       )}
     >
       {/* Top chrome: drags the window; clears the macOS traffic lights */}
@@ -324,8 +574,8 @@ export const Sidebar = React.memo(function Sidebar({
 
       <div className="flex shrink-0 flex-col gap-3">
         {/* Spotify NowPlaying card */}
-        <div data-slot="sidebar-now-playing" className="empty:hidden">
-          <NowPlaying />
+        <div data-slot="sidebar-now-playing" className="w-full empty:hidden">
+          <NowPlaying className="w-full" />
         </div>
 
         <DesktopPetRow pet={pet} />
@@ -353,6 +603,7 @@ export const Sidebar = React.memo(function Sidebar({
           </div>
         </div>
       </div>
+      {resizeHandle}
     </aside>
   )
 })

@@ -121,9 +121,9 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 /* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
 
 export const BOT_BUBBLE_CLASS =
-  "max-w-[78%] rounded-[20px] border border-white/[0.06] bg-[#1A1A1D] px-4 py-3 text-[15px] leading-[1.5] text-[#F2F2F3]"
+  "max-w-[78%] rounded-[20px] bg-[#1A1A1D] px-4 py-3 text-[17px] leading-[1.5] text-[#F2F2F3]"
 export const USER_BUBBLE_CLASS =
-  "max-w-[78%] rounded-[22px] border border-white/[0.07] bg-[#303034] px-4 py-2.5 text-[15px] leading-[1.45] whitespace-pre-wrap text-[#F2F2F3]"
+  "max-w-[78%] rounded-[22px] bg-[#303034] px-4 py-2.5 text-[17px] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]"
 
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -223,7 +223,7 @@ export function ChatFileCard({
       href={url}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex max-w-[340px] min-w-[260px] items-center gap-3.5 rounded-[20px] border border-white/[0.06] bg-[#1A1A1D] px-4 py-3.5 text-left transition-colors hover:bg-[#222226]"
+      className="inline-flex max-w-[340px] min-w-[260px] items-center gap-3.5 rounded-[20px] bg-[#1A1A1D] px-4 py-3.5 text-left transition-colors hover:bg-[#222226]"
     >
       <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-[#272729] text-[#9A9AA0]">
         <FileTextIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
@@ -714,7 +714,7 @@ export function AgentMessage({
               </span>
             </div>
           )}
-          <div className={cn("text-[15px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
+          <div className={cn("text-[17px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
             {working && i === 0 ? (
               <BotThinkingSticker
                 botName={segment.author?.name}
