@@ -46,6 +46,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
   ActivityPanel,
   formatHarnessBadge,
+  isWorkerOwnedByAgent,
+  workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 import { FileViewer } from "@/components/workbench/file-viewer"
@@ -524,6 +526,7 @@ function ChatSession({
   )
 
   const addressee = members.find((member) => member.id === addresseeId) ?? members[0]
+  const targetAgentId = activeWorker ? activeWorker.agentId : addressee?.id
   const modelSpec = activeWorker
     ? `harness:${activeWorker.harness}`
     : (addressee?.model ?? status.defaultModel)
@@ -532,7 +535,7 @@ function ChatSession({
     clearError()
     sendMessage(
       { text, metadata: kind === "squad" ? { agentId: addressee.id } : undefined },
-      { body: { agentId: addressee?.id } }
+      { body: { agentId: targetAgentId } }
     )
     setTimeout(() => router.refresh(), 400)
   }
@@ -552,7 +555,7 @@ function ChatSession({
           ...(vault && { vault }),
         },
       },
-      { body: { agentId: addressee?.id } }
+      { body: { agentId: targetAgentId } }
     )
     setTimeout(() => router.refresh(), 400)
   }
@@ -663,25 +666,32 @@ export function ThreadView(props: ThreadViewProps) {
     setWorkbenchOpen(next)
   }
 
-  const selectWorker = React.useCallback((worker: WorkerView) => {
-    const seq = ++loadSeqRef.current
-    setActiveWorker(worker)
-    setMode("chat")
-    setLoadingWorker(true)
-    setWorkerMessages(null)
+  const selectWorker = React.useCallback(
+    (worker: WorkerView) => {
+      if (kind !== "agent" || !isWorkerOwnedByAgent(worker, props.owner.id)) {
+        router.push(workerSessionHref(worker))
+        return
+      }
+      const seq = ++loadSeqRef.current
+      setActiveWorker(worker)
+      setMode("chat")
+      setLoadingWorker(true)
+      setWorkerMessages(null)
 
-    void threadMessages(worker.threadId)
-      .then((saved) => {
-        if (loadSeqRef.current !== seq) return
-        setWorkerMessages(saved as XirynMessage[])
-        setLoadingWorker(false)
-      })
-      .catch(() => {
-        if (loadSeqRef.current !== seq) return
-        setWorkerMessages([])
-        setLoadingWorker(false)
-      })
-  }, [])
+      void threadMessages(worker.threadId)
+        .then((saved) => {
+          if (loadSeqRef.current !== seq) return
+          setWorkerMessages(saved as XirynMessage[])
+          setLoadingWorker(false)
+        })
+        .catch(() => {
+          if (loadSeqRef.current !== seq) return
+          setWorkerMessages([])
+          setLoadingWorker(false)
+        })
+    },
+    [kind, props.owner.id, router]
+  )
 
   const returnToMainSession = React.useCallback(() => {
     loadSeqRef.current++
@@ -718,7 +728,7 @@ export function ThreadView(props: ThreadViewProps) {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { worker?: WorkerView } | null) => {
-        if (data?.worker && data.worker.agentId === props.owner.id) {
+        if (data?.worker && isWorkerOwnedByAgent(data.worker, props.owner.id)) {
           selectWorker(data.worker)
         }
       })

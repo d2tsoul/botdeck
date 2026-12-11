@@ -4,7 +4,9 @@ import {
   findWorkerForIssue,
   formatHarnessBadge,
   indexWorkersByIssue,
+  isWorkerOwnedByAgent,
   partitionWorkers,
+  workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 
@@ -125,5 +127,25 @@ describe("worker-to-issue matching helpers", () => {
     const w1 = makeWorker({ id: "w1", issueId: "iss-1", status: "working" })
     expect(findWorkerForIssue([w1], "iss-999")).toBeNull()
     expect(findWorkerForIssue([], "iss-1")).toBeNull()
+  })
+})
+
+describe("worker routing and ownership helpers", () => {
+  it("builds the canonical /a/<agentId>?worker=<workerId> deep link", () => {
+    expect(workerSessionHref({ id: "wrk_123", agentId: "agt_456" })).toBe(
+      "/a/agt_456?worker=wrk_123"
+    )
+    expect(workerSessionHref({ id: "w/1&2", agentId: "a/1" })).toBe(
+      "/a/a%2F1?worker=w%2F1%262"
+    )
+  })
+
+  it("checks whether a worker belongs to the currently viewed agent", () => {
+    const worker = makeWorker({ id: "w1", agentId: "agent-1" })
+    expect(isWorkerOwnedByAgent(worker, "agent-1")).toBe(true)
+    expect(isWorkerOwnedByAgent(worker, "agent-2")).toBe(false)
+    expect(isWorkerOwnedByAgent(worker, null)).toBe(false)
+    expect(isWorkerOwnedByAgent(worker, undefined)).toBe(false)
+    expect(isWorkerOwnedByAgent(worker, "")).toBe(false)
   })
 })

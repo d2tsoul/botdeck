@@ -122,6 +122,18 @@ export function findWorkerForIssue<T extends Pick<WorkerView, "issueId" | "statu
   return indexWorkersByIssue(workers).get(issueId) ?? null
 }
 
+// Canonical deep-link route to open a worker's dialogue inside its owning agent's page
+export function workerSessionHref(worker: Pick<WorkerView, "id" | "agentId">): string {
+  return `/a/${encodeURIComponent(worker.agentId)}?worker=${encodeURIComponent(worker.id)}`
+}
+
+export function isWorkerOwnedByAgent(
+  worker: Pick<WorkerView, "agentId">,
+  agentId: string | null | undefined
+): boolean {
+  return Boolean(agentId) && worker.agentId === agentId
+}
+
 /* ─────────────────────────── constants ──────────────────────────── */
 
 const POLL_INTERVAL_MS = 4000

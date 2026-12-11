@@ -35,7 +35,11 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { ActivityPanel, type WorkerView } from "@/components/workbench/activity-panel"
+import {
+  ActivityPanel,
+  workerSessionHref,
+  type WorkerView,
+} from "@/components/workbench/activity-panel"
 import { FileViewer } from "@/components/workbench/file-viewer"
 import { useWorkspace } from "@/components/workspace/context"
 import { cn } from "@/lib/utils"
@@ -214,7 +218,7 @@ export function BotDeckHome({
   }
 
   const openWorkerDialogue = (worker: WorkerView) => {
-    router.push(`/a/${worker.agentId}?worker=${encodeURIComponent(worker.id)}`)
+    router.push(workerSessionHref(worker))
   }
 
   const chatPane = (
