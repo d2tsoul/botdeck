@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ArrowUpIcon, ChevronDownIcon, MicIcon, SquareIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronDownIcon, MicIcon, PlusIcon, SquareIcon } from "lucide-react"
 
 import { Glyph } from "@/components/glyph"
 import { ModelSpecLabel } from "@/components/model-picker"
@@ -16,6 +16,9 @@ import {
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
+const SEND_BUTTON =
+  "grid size-8 place-items-center rounded-full bg-foreground text-background transition-[transform,opacity] duration-150 ease-out hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transition-none"
+
 export function Composer({
   placeholder,
   busy,
@@ -27,6 +30,7 @@ export function Composer({
   onAddresseeChange,
   modelSpec,
   draftKey,
+  onNewThread,
 }: {
   placeholder: string
   busy: boolean
@@ -38,6 +42,7 @@ export function Composer({
   onAddresseeChange?: (agentId: string) => void
   modelSpec: string | null
   draftKey: string
+  onNewThread?: () => void
 }) {
   const [text, setText] = React.useState("")
   const ref = React.useRef<HTMLTextAreaElement>(null)
@@ -89,6 +94,46 @@ export function Composer({
     setText("")
   }
 
+  const leadingControl =
+    members && addressee && onAddresseeChange ? (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Message to ${addressee.name}`}
+          className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-background/40 pr-2 pl-1 text-[12px] transition-colors hover:bg-accent"
+        >
+          <Glyph seed={addressee.glyph} className="size-6 rounded-full" />
+          <span className="hidden max-w-24 truncate sm:inline">{addressee.name}</span>
+          <ChevronDownIcon className="size-3 text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-56">
+          {members.map((member) => (
+            <DropdownMenuItem
+              key={member.id}
+              onClick={() => onAddresseeChange(member.id)}
+            >
+              <Glyph seed={member.glyph} className="size-5" />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate">{member.name}</span>
+                <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                  {member.role}
+                </span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ) : onNewThread ? (
+      <button
+        type="button"
+        aria-label="New thread"
+        title="New thread"
+        onClick={onNewThread}
+        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <PlusIcon className="size-4" />
+      </button>
+    ) : null
+
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-6">
       <form
@@ -97,13 +142,14 @@ export function Composer({
           submit()
         }}
         className={cn(
-          "group/composer relative rounded-xl border bg-surface shadow-[0_1px_0_0_var(--hairline),0_8px_24px_-12px_rgb(0_0_0/0.35)] transition-colors focus-within:border-input",
+          "group/composer relative flex items-end gap-2 rounded-[26px] border border-border/80 bg-elevated/90 px-3 py-2 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md transition-colors focus-within:border-input",
           busy && "border-rigel/30"
         )}
       >
         {busy && (
-          <div className="absolute inset-x-6 -top-px h-px bg-linear-to-r from-transparent via-rigel to-transparent" />
+          <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-rigel to-transparent" />
         )}
+        {leadingControl}
         <textarea
           ref={ref}
           value={text}
@@ -128,52 +174,16 @@ export function Composer({
           rows={1}
           placeholder={placeholder}
           disabled={disabled}
-          className="block [field-sizing:content] max-h-64 min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-relaxed outline-none placeholder:text-faint disabled:opacity-50"
+          className="block [field-sizing:content] max-h-64 min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-relaxed outline-none placeholder:text-faint disabled:opacity-50"
         />
-        <div className="flex items-center gap-2 px-2.5 pt-1 pb-2.5">
-          {members && addressee && onAddresseeChange ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-md border bg-background/50 px-2 text-[12px] hover:bg-accent">
-                <span className="font-mono text-[10.5px] text-muted-foreground">to</span>
-                <Glyph seed={addressee.glyph} className="size-4 rounded-[4px]" />
-                {addressee.name}
-                <ChevronDownIcon className="size-3 text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56">
-                {members.map((member) => (
-                  <DropdownMenuItem
-                    key={member.id}
-                    onClick={() => onAddresseeChange(member.id)}
-                  >
-                    <Glyph seed={member.glyph} className="size-5" />
-                    <span className="flex min-w-0 flex-col leading-tight">
-                      <span className="truncate">{member.name}</span>
-                      <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                        {member.role}
-                      </span>
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {modelSpec && (
-            <ModelSpecLabel
-              spec={modelSpec}
-              className="max-w-56 px-1 text-[11px] text-muted-foreground"
-            />
-          )}
-          {listening ? (
-            <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-destructive">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {listening && (
+            <span className="hidden items-center gap-1.5 font-mono text-[10.5px] text-destructive sm:flex">
               <span className="size-1.5 animate-pulse-dot rounded-full bg-destructive text-destructive" />
               {dictation.state === "starting" ? "starting…" : "listening"}
-              <span className="hidden text-faint sm:inline">
+              <span className="hidden text-faint md:inline">
                 · {dictation.local ? "on this device" : "your browser's speech service"}
               </span>
-            </span>
-          ) : (
-            <span className="ml-auto hidden font-mono text-[10.5px] text-faint sm:inline">
-              ↵ send · ⇧↵ newline
             </span>
           )}
           {dictation.state !== "unsupported" && (
@@ -185,14 +195,14 @@ export function Composer({
               title={listening ? "Stop voice typing" : "Speak your message"}
               disabled={disabled}
               className={cn(
-                "relative grid size-8 place-items-center rounded-lg border transition-colors disabled:opacity-30",
+                "relative grid size-8 place-items-center rounded-full transition-colors disabled:opacity-30",
                 listening
-                  ? "border-destructive/40 bg-destructive/10 text-destructive"
-                  : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                  ? "bg-destructive/10 text-destructive"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
               )}
             >
               {listening && (
-                <span className="absolute inset-0 animate-ping rounded-lg border border-destructive/40" />
+                <span className="absolute inset-0 animate-ping rounded-full border border-destructive/40" />
               )}
               <MicIcon className="size-4" />
             </button>
@@ -202,7 +212,7 @@ export function Composer({
               type="button"
               onClick={onStop}
               aria-label="Stop the agent"
-              className="grid size-8 place-items-center rounded-lg border bg-background text-foreground transition-colors hover:bg-accent"
+              className={SEND_BUTTON}
             >
               <SquareIcon className="size-3 fill-current" />
             </button>
@@ -211,13 +221,22 @@ export function Composer({
               type="submit"
               aria-label="Send"
               disabled={!text.trim() || disabled}
-              className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground transition-opacity disabled:opacity-30"
+              className={SEND_BUTTON}
             >
               <ArrowUpIcon className="size-4" />
             </button>
           )}
         </div>
       </form>
+      <div className="mt-1.5 flex items-center justify-center gap-2 px-3 font-mono text-[10.5px] text-faint">
+        {modelSpec && (
+          <ModelSpecLabel
+            spec={modelSpec}
+            className="max-w-56 text-[10.5px] text-faint"
+          />
+        )}
+        <span className="hidden sm:inline">↵ send · ⇧↵ newline</span>
+      </div>
     </div>
   )
 }
