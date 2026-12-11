@@ -6,15 +6,12 @@ import { DefaultChatTransport } from "ai"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
-  ActivityIcon,
   ArrowLeftIcon,
+  BotIcon,
   CheckIcon,
   CopyIcon,
+  CreditCardIcon,
   DownloadIcon,
-  FolderTreeIcon,
-  ListTodoIcon,
-  MessageSquareIcon,
-  MonitorIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   SettingsIcon,
@@ -25,32 +22,31 @@ import {
 import { threadMessages } from "@/actions/threads"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
+import type { CreateActionId } from "@/components/ghost/create-menu"
 import { Composer } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
 import { Transcript, type AgentLite } from "@/components/thread/transcript"
-import { AnimatedTabs, type AnimatedTabItem } from "@/components/ui/animated-tabs"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   ActivityPanel,
   formatHarnessBadge,
   isWorkerOwnedByAgent,
+  SPAWN_WORKER_EVENT,
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
-import { FileViewer } from "@/components/workbench/file-viewer"
+import {
+  fileKindOf,
+  FileViewer,
+  type ThreadFileView,
+} from "@/components/workbench/file-viewer"
 import { useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
 import type { XirynMessage } from "@/lib/agent/tools"
@@ -84,112 +80,127 @@ function errorText(error: Error) {
 type RightTab = "activity" | "files"
 type MiddleMode = "chat" | "issues"
 
-const RIGHT_TABS: ReadonlyArray<AnimatedTabItem<RightTab>> = [
-  { id: "activity", label: "Activity", icon: <ActivityIcon className="size-3.5" /> },
-  { id: "files", label: "Files", icon: <FolderTreeIcon className="size-3.5" /> },
-]
+export const RIGHT_PANEL_WIDTH = 336
+export const MORE_MENU_ITEMS = [
+  "Edit bot",
+  "Settings",
+  "Plans",
+  "Export Markdown",
+] as const
 
-const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
-  { id: "chat", label: "Chat", icon: <MessageSquareIcon className="size-3.5" /> },
-  { id: "issues", label: "Issues", icon: <ListTodoIcon className="size-3.5" /> },
-]
+// Pictures generated (Nano Banana / generate_image) or attached in this thread
+export function threadFilesFrom(messages: readonly XirynMessage[]): ThreadFileView[] {
+  const files: ThreadFileView[] = []
+  for (const message of messages) {
+    message.parts.forEach((part, index) => {
+      if (part.type !== "file") return
+      const name = part.filename ?? part.url.split("/").pop() ?? "file"
+      files.push({
+        id: `${message.id}:${index}`,
+        name,
+        url: part.url,
+        kind: part.mediaType.startsWith("image/") ? "Picture" : fileKindOf(name),
+      })
+    })
+  }
+  return files.reverse()
+}
 
-const PILL_TABS = "rounded-full border-border/70 bg-background/40"
-
-function CornerButton({
+function PillSwitch<T extends string>({
   label,
-  onClick,
-  children,
-  pressed,
+  value,
+  options,
+  onChange,
 }: {
   label: string
-  onClick: () => void
-  children: React.ReactNode
-  pressed?: boolean
+  value: T
+  options: ReadonlyArray<{ id: T; label: string }>
+  onChange: (value: T) => void
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            aria-pressed={pressed}
-            onClick={onClick}
-            className={cn(
-              "grid size-8 shrink-0 place-items-center rounded-full border border-transparent text-muted-foreground transition-[color,background-color,transform] duration-150 hover:border-border/70 hover:bg-elevated hover:text-foreground active:scale-95 motion-reduce:transition-none [&_svg]:size-4",
-              pressed && "border-border/70 bg-elevated text-foreground"
-            )}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <div role="group" aria-label={label} className="gh-switch">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          aria-current={value === option.id ? "true" : undefined}
+          onClick={() => onChange(option.id)}
+          className="transition-colors duration-150"
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   )
 }
 
+const RIGHT_TABS = [
+  { id: "activity", label: "Activity" },
+  { id: "files", label: "Files" },
+] as const satisfies ReadonlyArray<{ id: RightTab; label: string }>
+
+const MODE_TABS = [
+  { id: "chat", label: "Chat" },
+  { id: "issues", label: "Issues" },
+] as const satisfies ReadonlyArray<{ id: MiddleMode; label: string }>
+
 function RightSidebar({
   agentId,
+  threadId,
   activeWorkerId,
   refreshKey,
+  tab,
+  onTabChange,
+  threadFiles,
   onSelectWorker,
-  onOpenIssues,
-  onEditBot,
   onClose,
 }: {
   agentId: string
+  threadId: string
   activeWorkerId: string | null
   refreshKey: number
+  tab: RightTab
+  onTabChange: (tab: RightTab) => void
+  threadFiles: ThreadFileView[]
   onSelectWorker: (worker: WorkerView) => void
-  onOpenIssues: () => void
-  onEditBot: () => void
   onClose: () => void
 }) {
-  const [tab, setTab] = React.useState<RightTab>("activity")
-
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface/40">
-      <div className="flex h-12 shrink-0 items-center gap-2 px-2.5">
-        <CornerButton label="Edit bot" onClick={onEditBot}>
-          <SettingsIcon />
-        </CornerButton>
-        <div className="flex min-w-0 flex-1 justify-center overflow-x-auto">
-          <AnimatedTabs
-            ariaLabel="Sidebar"
-            className={PILL_TABS}
-            value={tab}
-            onChange={setTab}
-            items={RIGHT_TABS}
-          />
-        </div>
-        <CornerButton label="Close panel" onClick={onClose}>
-          <XIcon />
-        </CornerButton>
+    <aside
+      style={{ width: RIGHT_PANEL_WIDTH }}
+      className="flex h-full min-h-0 shrink-0 animate-panel-enter flex-col border-l border-[#1F1F23]"
+    >
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-3">
+        <PillSwitch
+          label="Panel"
+          value={tab}
+          options={RIGHT_TABS}
+          onChange={onTabChange}
+        />
+        <button
+          type="button"
+          aria-label="Close panel"
+          title="Close panel"
+          onClick={onClose}
+          className="gh-icon-btn gh-icon-btn-round"
+        >
+          <XIcon className="size-4" />
+        </button>
       </div>
       {/* Keep panels mounted so open files and worker polling survive tab switches */}
-      <div
-        className={cn(
-          "min-h-0 flex-1 animate-panel-enter",
-          tab !== "activity" && "hidden"
-        )}
-      >
+      <div className={cn("min-h-0 flex-1", tab !== "activity" && "hidden")}>
         <ActivityPanel
           agentId={agentId}
+          activeThreadId={threadId}
           activeWorkerId={activeWorkerId}
           refreshKey={refreshKey}
           onSelectWorker={onSelectWorker}
-          onOpenIssues={onOpenIssues}
-          onEditBot={onEditBot}
         />
       </div>
-      <div
-        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "files" && "hidden")}
-      >
-        <FileViewer />
+      <div className={cn("min-h-0 flex-1", tab !== "files" && "hidden")}>
+        <FileViewer threadFiles={threadFiles} />
       </div>
-    </div>
+    </aside>
   )
 }
 
@@ -221,6 +232,8 @@ function ThreadHeader({
   onToggleWorkbench?: () => void
 }) {
   const { kind, owner, title } = props
+  const router = useRouter()
+  const { openPlansDialog } = useWorkspace()
   const exportTitle = activeWorker ? activeWorker.title : title
 
   const markdown = () =>
@@ -251,7 +264,16 @@ function ThreadHeader({
 
   return (
     <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-4">
-      <span aria-hidden="true" />
+      <div className="flex min-w-0 items-center">
+        {!activeWorker && (
+          <PillSwitch
+            label="Workspace view"
+            value={mode}
+            options={MODE_TABS}
+            onChange={onModeChange}
+          />
+        )}
+      </div>
       {activeWorker ? (
         <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
           <button
@@ -302,63 +324,48 @@ function ThreadHeader({
           )}
         </div>
       ) : (
-        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
-          <button
-            type="button"
-            onClick={onConfigure}
-            title={`${owner.name} · ${owner.subtitle}`}
-            className="flex min-w-0 items-center gap-2 rounded-full py-0.5 pr-2 pl-0.5 text-left transition-colors hover:bg-accent/50"
-          >
-            {kind === "agent" ? (
-              <Glyph seed={owner.glyphs[0]} className="size-6 rounded-full" />
-            ) : (
-              <SquadGlyph seeds={owner.glyphs} className="size-6" />
-            )}
-            <span className="max-w-40 truncate text-[13px] font-semibold">
-              {owner.name}
-            </span>
-          </button>
-          <AnimatedTabs
-            ariaLabel="Workspace view"
-            className={cn("shrink-0", PILL_TABS)}
-            value={mode}
-            onChange={onModeChange}
-            items={MODE_TABS}
-          />
-        </div>
+        <span aria-hidden="true" />
       )}
 
       <div className="flex items-center justify-end gap-1">
         <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label="Session options"
-            className="grid size-8 place-items-center rounded-full border border-transparent text-muted-foreground transition-[color,background-color,transform] duration-150 hover:border-border/70 hover:bg-elevated hover:text-foreground active:scale-95 motion-reduce:transition-none"
-          >
+          <DropdownMenuTrigger aria-label="More" className="gh-icon-btn">
             <MoreHorizontalIcon className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onClick={onConfigure}>
+              <BotIcon />
+              Edit {kind === "agent" ? "bot" : "squad"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => router.push("/settings")}>
+              <SettingsIcon />
+              Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={openPlansDialog}>
+              <CreditCardIcon />
+              Plans
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!messages.length} onClick={download}>
+              <DownloadIcon />
+              Export Markdown
+            </DropdownMenuItem>
             <DropdownMenuItem disabled={!messages.length} onClick={copy}>
               <CopyIcon />
               Copy as Markdown
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!messages.length} onClick={download}>
-              <DownloadIcon />
-              Export as Markdown
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onConfigure}>
-              <SettingsIcon />
-              Edit {kind === "agent" ? "bot" : "squad"}
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         {onToggleWorkbench && (
-          <CornerButton
-            label={workbenchOpen ? "Close panel" : "Open panel"}
-            pressed={workbenchOpen}
+          <button
+            type="button"
+            aria-label={workbenchOpen ? "Close panel" : "Open panel"}
+            title={workbenchOpen ? "Close panel" : "Open panel"}
+            aria-pressed={workbenchOpen}
             onClick={onToggleWorkbench}
+            className="gh-icon-btn aria-pressed:bg-[var(--fill)] aria-pressed:text-[var(--ink)]"
           >
-            {workbenchOpen ? <PanelRightIcon /> : <MonitorIcon />}
-          </CornerButton>
+            <PanelRightIcon className="size-4" />
+          </button>
         )}
       </div>
     </header>
@@ -449,6 +456,7 @@ function ChatSession({
   activeWorker,
   onMessagesChange,
   onTurnFinished,
+  onCreate,
 }: {
   threadId: string
   initialMessages: XirynMessage[]
@@ -456,6 +464,7 @@ function ChatSession({
   activeWorker: WorkerView | null
   onMessagesChange: (messages: XirynMessage[]) => void
   onTurnFinished: () => void
+  onCreate: (action: CreateActionId) => void
 }) {
   const router = useRouter()
   const { status } = useWorkspace()
@@ -604,8 +613,11 @@ function ChatSession({
               ? `Message worker "${activeWorker.title}"…`
               : kind === "squad"
                 ? `Message ${addressee?.name ?? "the squad"}…`
-                : `Message ${props.owner.name}…`
+                : `Message ${props.owner.name}`
           }
+          agentId={targetAgentId ?? null}
+          threadId={threadId}
+          onCreate={onCreate}
           busy={busy}
           onSend={send}
           onStop={halt}
@@ -629,6 +641,7 @@ export function ThreadView(props: ThreadViewProps) {
   const [refreshKey, setRefreshKey] = React.useState(0)
   // Remembered in a cookie so the server renders the right layout first time
   const [workbenchOpen, setWorkbenchOpen] = React.useState(props.workbenchOpen)
+  const [rightTab, setRightTab] = React.useState<RightTab>("activity")
 
   // Active spawned/attached worker opened in the middle screen (null = main session)
   const [activeWorker, setActiveWorker] = React.useState<WorkerView | null>(null)
@@ -761,6 +774,30 @@ export function ThreadView(props: ThreadViewProps) {
     }
   }
 
+  const threadFiles = React.useMemo(
+    () => threadFilesFrom(visibleMessages),
+    [visibleMessages]
+  )
+
+  const openPanel = (tab: RightTab) => {
+    setRightTab(tab)
+    if (!workbenchOpen) toggleWorkbench()
+  }
+
+  // Composer → Create menu
+  const handleCreate = (action: CreateActionId) => {
+    if (action === "issue") {
+      if (activeWorker) returnToMainSession()
+      setMode("issues")
+    } else if (action === "attach") {
+      if (kind === "agent") openPanel("files")
+    } else if (action === "worker" && kind === "agent") {
+      openPanel("activity")
+      // The panel may mount this frame; let it subscribe first
+      requestAnimationFrame(() => window.dispatchEvent(new Event(SPAWN_WORKER_EVENT)))
+    }
+  }
+
   const handleTurnFinished = React.useCallback(() => {
     setRefreshKey((key) => key + 1)
   }, [])
@@ -779,6 +816,7 @@ export function ThreadView(props: ThreadViewProps) {
         activeWorker={activeWorker}
         onMessagesChange={setVisibleMessages}
         onTurnFinished={handleTurnFinished}
+        onCreate={handleCreate}
       />
     )
   ) : (
@@ -790,6 +828,7 @@ export function ThreadView(props: ThreadViewProps) {
       activeWorker={null}
       onMessagesChange={setVisibleMessages}
       onTurnFinished={handleTurnFinished}
+      onCreate={handleCreate}
     />
   )
 
@@ -828,30 +867,22 @@ export function ThreadView(props: ThreadViewProps) {
         workbenchOpen={workbenchOpen}
         onToggleWorkbench={kind === "agent" ? toggleWorkbench : undefined}
       />
-      {kind === "agent" && workbenchOpen ? (
-        <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-          <ResizablePanel id="chat" minSize="35%">
-            {middlePane}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel id="workbench" defaultSize="38%" minSize="24%" maxSize="60%">
-            <RightSidebar
-              agentId={members[0].id}
-              activeWorkerId={activeWorker?.id ?? null}
-              refreshKey={refreshKey}
-              onSelectWorker={selectWorker}
-              onOpenIssues={() => {
-                if (activeWorker) returnToMainSession()
-                setMode("issues")
-              }}
-              onEditBot={configure}
-              onClose={toggleWorkbench}
-            />
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      ) : (
-        <div className="min-h-0 flex-1">{middlePane}</div>
-      )}
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">{middlePane}</div>
+        {kind === "agent" && workbenchOpen && (
+          <RightSidebar
+            agentId={members[0].id}
+            threadId={threadId}
+            activeWorkerId={activeWorker?.id ?? null}
+            refreshKey={refreshKey}
+            tab={rightTab}
+            onTabChange={setRightTab}
+            threadFiles={threadFiles}
+            onSelectWorker={selectWorker}
+            onClose={toggleWorkbench}
+          />
+        )}
+      </div>
     </div>
   )
 }
