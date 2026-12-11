@@ -2,22 +2,40 @@
 
 import { eq, inArray, notExists, or } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
+import { z } from "zod"
 
 import { db } from "@/db"
 import {
   agentInputSchema,
   agents,
+  modelSpecSchema,
   squadMembers,
   squads,
   threads,
   type AgentInput,
 } from "@/db/schema"
 import { stopRunAndWait } from "@/lib/agent/runtime"
+import { parseHarnessSpec } from "@/lib/harnesses/runner"
 import { engineSnapshot } from "@/lib/docker"
+import { ensureCanonicalAgentThread } from "@/lib/workers"
 import { deleteWorkstation } from "@/lib/workstation"
 
+// A model is "provider/model" or a native harness ("harness:claude[/model]")
+const agentSchema = agentInputSchema.extend({
+  model: z
+    .union([
+      modelSpecSchema,
+      z
+        .string()
+        .trim()
+        .refine((value) => !!parseHarnessSpec(value), "Unknown harness."),
+      z.literal(""),
+    ])
+    .nullish(),
+})
+
 function normalize(values: AgentInput) {
-  const data = agentInputSchema.parse(values)
+  const data = agentSchema.parse(values)
   return {
     ...data,
     instructions: data.instructions?.trim() || null,
@@ -25,20 +43,20 @@ function normalize(values: AgentInput) {
   }
 }
 
-// A new agent comes with an empty thread to talk to it in
+const DEFAULT_HARNESS_MODEL = "harness:claude"
+
+// A new agent runs on Claude Code unless told otherwise, and comes with
+// its one canonical session to talk to it in
 export async function createAgent(values: AgentInput) {
   const data = normalize(values)
-  const result = db.transaction((tx) => {
-    const [agent] = tx.insert(agents).values(data).returning().all()
-    const [thread] = tx
-      .insert(threads)
-      .values({ agentId: agent.id })
-      .returning({ id: threads.id })
-      .all()
-    return { agent, threadId: thread.id }
-  })
+  const agent = db
+    .insert(agents)
+    .values({ ...data, model: data.model ?? DEFAULT_HARNESS_MODEL })
+    .returning()
+    .get()
+  const thread = ensureCanonicalAgentThread(agent.id)
   revalidatePath("/", "layout")
-  return result
+  return { agent, threadId: thread.id }
 }
 
 export async function updateAgent(agentId: string, values: AgentInput) {

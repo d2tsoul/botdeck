@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { ShuffleIcon, Trash2Icon } from "lucide-react"
 import { nanoid } from "nanoid"
 import { Controller, useForm, useWatch } from "react-hook-form"
+import { z } from "zod"
 
 import { createAgent, deleteAgent, updateAgent } from "@/actions/agents"
 import { Confirm } from "@/components/confirm"
@@ -37,8 +38,32 @@ import {
   useWorkspace,
   type AgentTemplate,
 } from "@/components/workspace/context"
-import { agentInputSchema } from "@/db/schema"
+import { agentInputSchema, modelSpecSchema } from "@/db/schema"
+import { cn } from "@/lib/utils"
 import type { NavAgent } from "@/queries/workspace"
+
+// Native CLI harnesses an agent can run on, stored as "harness:<id>"
+const HARNESS_OPTIONS = [
+  { id: "claude", label: "Claude Code", command: "claude" },
+  { id: "agy", label: "Antigravity", command: "agy" },
+] as const
+type HarnessOption = (typeof HARNESS_OPTIONS)[number]["id"]
+const HARNESS_SPEC = /^harness:(claude|agy)(\/\S+)?$/i
+
+function harnessOf(model: string | null | undefined): HarnessOption | null {
+  const match = model?.trim().match(HARNESS_SPEC)
+  return match ? (match[1].toLowerCase() as HarnessOption) : null
+}
+
+const agentFormSchema = agentInputSchema.extend({
+  model: z
+    .union([
+      modelSpecSchema,
+      z.string().trim().regex(HARNESS_SPEC, "Pick Claude Code or Antigravity."),
+      z.literal(""),
+    ])
+    .nullable(),
+})
 
 function AgentForm({ agent, template }: { agent?: NavAgent; template?: AgentTemplate }) {
   const router = useRouter()
@@ -48,12 +73,13 @@ function AgentForm({ agent, template }: { agent?: NavAgent; template?: AgentTemp
   )
 
   const form = useForm({
-    resolver: zodResolver(agentInputSchema),
+    resolver: zodResolver(agentFormSchema),
     defaultValues: {
       name: agent?.name ?? template?.name ?? "",
       role: agent?.role ?? template?.role ?? "",
       instructions: agent?.instructions ?? template?.instructions ?? "",
-      model: agent?.model ?? "",
+      // New agents run on Claude Code; existing ones keep what they had
+      model: agent ? (agent.model ?? "") : "harness:claude",
       glyph: initialGlyph,
     },
   })
@@ -188,25 +214,67 @@ function AgentForm({ agent, template }: { agent?: NavAgent; template?: AgentTemp
           <Controller
             name="model"
             control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="agent-model">Model</FieldLabel>
-                <ModelPicker
-                  id="agent-model"
-                  value={field.value ?? ""}
-                  onChange={field.onChange}
-                  providers={status.providerOptions}
-                  defaultSpec={status.defaultModel}
-                  allowDefault
-                  invalid={fieldState.invalid}
-                />
-                <FieldDescription>
-                  Workstation tasks need a model that supports tools and images.
-                </FieldDescription>
-                <ModelSightNote spec={field.value || status.defaultModel} />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-              </Field>
-            )}
+            render={({ field, fieldState }) => {
+              const harness = harnessOf(field.value)
+              return (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel id="agent-harness-label">Harness</FieldLabel>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby="agent-harness-label"
+                    className="grid grid-cols-2 gap-1 rounded-full border border-border/70 bg-elevated p-1"
+                  >
+                    {HARNESS_OPTIONS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={harness === option.id}
+                        onClick={() => field.onChange(`harness:${option.id}`)}
+                        className={cn(
+                          "rounded-full px-3 py-1.5 text-sm transition-colors",
+                          harness === option.id
+                            ? "bg-background text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {option.label}{" "}
+                        <span className="font-mono text-xs text-faint">
+                          ({option.command})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <FieldDescription>
+                    Runs on the CLI installed on this computer — no API key needed.
+                  </FieldDescription>
+
+                  <details open={!harness} className="group text-sm">
+                    <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                      Advanced: custom model
+                    </summary>
+                    <div className="mt-2 flex flex-col gap-2">
+                      <ModelPicker
+                        id="agent-model"
+                        value={harness ? "" : (field.value ?? "")}
+                        onChange={field.onChange}
+                        providers={status.providerOptions}
+                        defaultSpec={status.defaultModel}
+                        allowDefault
+                        invalid={fieldState.invalid}
+                      />
+                      <FieldDescription>
+                        Workstation tasks need a model that supports tools and images.
+                      </FieldDescription>
+                      {!harnessOf(field.value || status.defaultModel) && (
+                        <ModelSightNote spec={field.value || status.defaultModel} />
+                      )}
+                    </div>
+                  </details>
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )
+            }}
           />
 
           <Controller
