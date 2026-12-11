@@ -350,9 +350,11 @@ export const ActivityPanel = React.memo(function ActivityPanel({
   }, [])
 
   // Explicit refresh requests (turn finished, worker marked done)
-  const firstRefreshKey = React.useRef(refreshKey)
+  const lastRefreshKey = React.useRef(refreshKey)
   React.useEffect(() => {
-    if (refreshKey !== firstRefreshKey.current) void refreshWorkers()
+    if (refreshKey === lastRefreshKey.current) return
+    lastRefreshKey.current = refreshKey
+    void refreshWorkers()
   }, [refreshKey, refreshWorkers])
 
   // Background polling, only while the tab is visible

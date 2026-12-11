@@ -217,4 +217,25 @@ describe("cache-backed Activity / Files / Issues", () => {
     expect(source).toContain("onSaved={upsert}")
     expect(source).toContain("current.filter((item) => item.id !== id)")
   })
+
+  it("IssueView stops loading when the initial issues request fails", () => {
+    const source = code("components/issues/issue-view.tsx")
+    expect(source).toMatch(
+      /issuesQuery\.isValidating \|\| \(issuesQuery\.data === undefined && !issuesQuery\.error\)/
+    )
+  })
+
+  it("ActivityPanel only refreshes once per explicit refresh bump", () => {
+    const source = code("components/workbench/activity-panel.tsx")
+    expect(source).toContain("lastRefreshKey.current = refreshKey")
+  })
+
+  it("re-fetches cached worker transcripts in the background", () => {
+    const source = code("components/thread/thread-view.tsx")
+    const body = source.slice(source.indexOf("const openWorkerInPlace"))
+    const fn = body.slice(0, body.indexOf("}, [])"))
+    expect(fn).not.toMatch(/if \(cached\) return/)
+    expect(fn).toContain("threadMessages(worker.threadId)")
+    expect(fn).toContain("setCached(threadMessagesKey(worker.threadId), fresh)")
+  })
 })

@@ -279,7 +279,8 @@ export const IssueView = React.memo(function IssueView({
   const workersQuery = useCachedFetch(ISSUE_WORKERS_CACHE_KEY, fetchAllWorkers)
   const issues = issuesQuery.data ?? NO_ISSUES
   const workers = workersQuery.data ?? NO_WORKERS
-  const loading = issuesQuery.isValidating || issuesQuery.data === undefined
+  const loading =
+    issuesQuery.isValidating || (issuesQuery.data === undefined && !issuesQuery.error)
   // Keep showing cached issues when a background refresh fails
   const error =
     issuesQuery.data === undefined && issuesQuery.error && !issuesQuery.isValidating

@@ -681,17 +681,20 @@ export function ThreadView(props: ThreadViewProps) {
     setMode("chat")
     setWorkerMessages(cached ?? null)
     setLoadingWorker(!cached)
-    if (cached) return
 
+    // Always revalidate so a cached transcript picks up background messages
     void threadMessages(worker.threadId)
       .then((saved) => {
+        const fresh = saved as XirynMessage[]
+        setCached(threadMessagesKey(worker.threadId), fresh)
         if (loadSeqRef.current !== seq) return
-        setWorkerMessages(saved as XirynMessage[])
+        setWorkerMessages(fresh)
         setLoadingWorker(false)
       })
       .catch(() => {
         if (loadSeqRef.current !== seq) return
-        setWorkerMessages([])
+        // Keep the cached transcript when a background refresh fails
+        if (!cached) setWorkerMessages([])
         setLoadingWorker(false)
       })
   }, [])
