@@ -274,7 +274,7 @@ function refreshTray() {
   const petVisible = petState().visible
   state.tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Show BotDeck", click: () => focusMain() },
+      { label: "Show Ghost", click: () => focusMain() },
       {
         label: petVisible ? "Hide Floating Pet" : "Show Floating Pet",
         click: () => togglePet(),
@@ -294,17 +294,25 @@ function refreshTray() {
         click: () => setRoaming(!state.roaming),
       },
       { type: "separator" },
-      { label: "Quit BotDeck", click: () => app.quit() },
+      { label: "Quit Ghost", click: () => app.quit() },
     ])
   )
 }
 
+// Packaged builds ship public/ inside Resources/standalone (extraResources)
+function trayIconPath() {
+  const publicDir = app.isPackaged
+    ? path.join(process.resourcesPath, "standalone", "public")
+    : path.join(ROOT, "public")
+  return path.join(publicDir, "pets", "verdia", "avatar.png")
+}
+
 function createTray() {
   const icon = nativeImage
-    .createFromPath(path.join(ROOT, "public", "pets", "verdia", "avatar.png"))
+    .createFromPath(trayIconPath())
     .resize({ width: 18, height: 18 })
   state.tray = new Tray(icon)
-  state.tray.setToolTip("BotDeck")
+  state.tray.setToolTip("Ghost")
   refreshTray()
 }
 
@@ -319,7 +327,15 @@ async function shutdown(code) {
 }
 
 async function boot() {
-  state.server = await ensureBotDeckServer({ port: 6796, host: "127.0.0.1", cwd: ROOT })
+  state.server = await ensureBotDeckServer({
+    port: 6796,
+    host: "127.0.0.1",
+    cwd: ROOT,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    // The .app bundle is read-only: keep the database etc. in userData
+    ...(app.isPackaged ? { dataDir: path.join(app.getPath("userData"), "data") } : {}),
+  })
   registerIpc()
   for (const event of ["display-added", "display-removed", "display-metrics-changed"]) {
     screen.on(event, notifyDisplaysChanged)

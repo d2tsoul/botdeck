@@ -1,6 +1,8 @@
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
+  // Self-contained server bundle for the packaged macOS app (electron-builder)
+  output: "standalone",
   devIndicators: false,
   poweredByHeader: false,
   // Server action arguments can contain API keys; keep them out of the terminal

@@ -4,7 +4,8 @@
 // forwarded, and the unlock URL is only handed to Electron.
 
 import { spawn } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, readFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -54,15 +55,65 @@ function nextMode(cwd) {
   return existsSync(path.join(cwd, ".next", "BUILD_ID")) ? "start" : "dev"
 }
 
+// A Finder-launched .app inherits launchd's minimal PATH, so add the usual
+// homes of node, claude and agy (deduplicated, existing order first).
+export function augmentedPath(env = process.env, homeDir = os.homedir()) {
+  const extra = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(homeDir, ".local", "bin"),
+    path.join(homeDir, ".volta", "bin"),
+  ]
+  const current = String(env.PATH ?? "")
+    .split(path.delimiter)
+    .filter(Boolean)
+  return [...new Set([...current, ...extra])].join(path.delimiter)
+}
+
+// Packaged Ghost.app runs the Next.js standalone server from Resources;
+// a source checkout runs `next start` / `next dev`.
+export function resolveServerLaunch({
+  cwd = ROOT,
+  isPackaged = false,
+  resourcesPath,
+} = {}) {
+  const standaloneDir = resourcesPath ? path.join(resourcesPath, "standalone") : null
+  const entry = standaloneDir ? path.join(standaloneDir, "server.js") : null
+  if (standaloneDir && (isPackaged || existsSync(entry))) {
+    return { kind: "standalone", cwd: standaloneDir, entry }
+  }
+  return {
+    kind: "next",
+    cwd,
+    mode: nextMode(cwd),
+    entry: path.join(cwd, "node_modules", "next", "dist", "bin", "next"),
+  }
+}
+
+function isExecutable(file) {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Electron's own binary would load better-sqlite3 against the wrong ABI, so
 // the server runs under a real Node unless we already are one.
 function nodeBinary() {
   if (process.env.BOTDECK_NODE) return process.env.BOTDECK_NODE
-  return process.versions.electron ? "node" : process.execPath
+  if (!process.versions.electron) return process.execPath
+  for (const dir of augmentedPath().split(path.delimiter)) {
+    const candidate = path.join(dir, "node")
+    if (isExecutable(candidate)) return candidate
+  }
+  return "node"
 }
 
 function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+  if (!child || child.exitCode !== null || child.signalCode !== null)
+    return Promise.resolve()
   return new Promise((resolve) => {
     const force = setTimeout(() => child.kill("SIGKILL"), 5000)
     child.once("exit", () => {
@@ -77,22 +128,40 @@ export async function ensureBotDeckServer({
   port = 6796,
   host = "127.0.0.1",
   cwd = ROOT,
+  dataDir = path.resolve(cwd, process.env.XIRYN_DATA_DIR || "data"),
+  isPackaged = false,
+  resourcesPath,
   timeoutMs = 120_000,
 } = {}) {
   const baseUrl = `http://${host}:${port}`
-  const dataDir = path.resolve(cwd, process.env.XIRYN_DATA_DIR || "data")
+  mkdirSync(dataDir, { recursive: true })
   let logs = ""
   let ownedProcess = null
 
   if (!(await reachable(baseUrl))) {
-    const mode = nextMode(cwd)
-    const nextBin = path.join(cwd, "node_modules", "next", "dist", "bin", "next")
-    console.log(`[botdeck-desktop] starting next ${mode} on ${baseUrl}`)
-    ownedProcess = spawn(
-      nodeBinary(),
-      [nextBin, mode, "--hostname", host, "--port", String(port)],
-      { cwd, env: { ...process.env, XIRYN_URL: baseUrl }, stdio: ["ignore", "pipe", "pipe"] }
-    )
+    const launch = resolveServerLaunch({ cwd, isPackaged, resourcesPath })
+    const env = {
+      ...process.env,
+      XIRYN_URL: baseUrl,
+      XIRYN_DATA_DIR: dataDir,
+      PATH: augmentedPath(process.env),
+    }
+    const stdio = ["ignore", "pipe", "pipe"]
+    if (launch.kind === "standalone") {
+      console.log(`[botdeck-desktop] starting standalone server on ${baseUrl}`)
+      ownedProcess = spawn(nodeBinary(), [launch.entry], {
+        cwd: launch.cwd,
+        env: { ...env, HOSTNAME: host, PORT: String(port) },
+        stdio,
+      })
+    } else {
+      console.log(`[botdeck-desktop] starting next ${launch.mode} on ${baseUrl}`)
+      ownedProcess = spawn(
+        nodeBinary(),
+        [launch.entry, launch.mode, "--hostname", host, "--port", String(port)],
+        { cwd: launch.cwd, env, stdio }
+      )
+    }
     const forward = (stream) => (chunk) => {
       const text = chunk.toString()
       logs = (logs + text).slice(-20_000)
