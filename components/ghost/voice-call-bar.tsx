@@ -388,6 +388,9 @@ export function VoiceCallBar({
       a.player.src = url
       a.player.onended = finished
       setPhase("speaking")
+      // Strict autoplay policies (Safari) can leave the context suspended, which
+      // would silence the media-element source routed through it.
+      if (a.context?.state === "suspended") await a.context.resume().catch(() => {})
       await a.player.play().catch(finished)
       return
     }
