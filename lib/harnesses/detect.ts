@@ -1,0 +1,310 @@
+import { execFile } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import type { HarnessId } from "@/db/schema"
+
+// Finds the native CLI harnesses (Claude Code `claude`, Antigravity `agy`)
+// installed on this computer and the sessions they are running or ran
+// recently. Only non-sensitive metadata is returned: never environment
+// variables, never transcript contents.
+
+export type { HarnessId }
+
+export const HARNESS_LABELS: Record<HarnessId, string> = {
+  claude: "Claude Code",
+  agy: "Antigravity",
+}
+const HARNESS_ORDER: HarnessId[] = ["claude", "agy"]
+
+const EXEC_TIMEOUT_MS = 1500
+// Sessions on disk older than this are not worth listing
+const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_RECENT_PER_HARNESS = 20
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export type DetectedHarness = {
+  id: HarnessId
+  label: string
+  installed: boolean
+  binaryPath: string | null
+  version: string | null
+}
+
+export type DetectedSession = {
+  id: string
+  harness: HarnessId
+  status: "active" | "recent"
+  pid: number | null
+  cwd: string | null
+  projectName: string | null
+  title: string
+  updatedAt: string
+}
+
+export type ProcessInfo = {
+  pid: number
+  harness: HarnessId
+  sessionId: string | null
+  model: string | null
+}
+
+/* ───────────────────────────── parsers ──────────────────────────── */
+
+// "claude", "Claude Code", "antigravity", "AGY" → a harness id, else null
+export function normalizeHarnessId(id: string | null | undefined): HarnessId | null {
+  const value = (id ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "")
+  if (value === "claude" || value === "claudecode") return "claude"
+  if (value === "agy" || value === "antigravity" || value === "antigravitycli")
+    return "agy"
+  return null
+}
+
+const EXCLUDED_PROCESS = /\b(grep|rg|pgrep)\b|cmux[^\s]*hook|\bhooks?\b|disclaim/i
+
+function harnessOfToken(token: string | undefined): HarnessId | null {
+  if (!token) return null
+  const base = path.basename(token)
+  return base === "claude" || base === "agy" ? base : null
+}
+
+function flagValue(args: string[], flags: string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    for (const flag of flags) {
+      if (arg === flag && args[i + 1] && !args[i + 1].startsWith("-")) return args[i + 1]
+      if (arg.startsWith(`${flag}=`)) return arg.slice(flag.length + 1) || null
+    }
+  }
+  return null
+}
+
+// One line of `ps -eo pid,comm,args` → a running harness process, or null
+// for anything else (including grep, cmux hooks and disclaimer wrappers)
+export function parseProcessLine(line: string): ProcessInfo | null {
+  const match = /^\s*(\d+)\s+(\S+)\s*(.*)$/.exec(line)
+  if (!match) return null
+  const pid = Number(match[1])
+  const comm = match[2]
+  const args = match[3].trim().split(/\s+/).filter(Boolean)
+  if (!Number.isInteger(pid) || pid <= 0) return null
+  if (EXCLUDED_PROCESS.test(`${comm} ${match[3]}`)) return null
+
+  // The binary itself, or a runtime (node, bun) launching it
+  const harness =
+    harnessOfToken(comm) ??
+    harnessOfToken(args[0]) ??
+    (args[0] && /^(node|bun|deno)$/.test(path.basename(args[0]))
+      ? harnessOfToken(args[1])
+      : null)
+  if (!harness) return null
+
+  const session = flagValue(args, ["--session-id", "--resume", "-r"])
+  return {
+    pid,
+    harness,
+    sessionId: session && UUID.test(session) ? session : null,
+    model: flagValue(args, ["--model"]),
+  }
+}
+
+// Claude Code stores each project's sessions under a directory named after
+// its path with "/" (and ".") replaced by "-": "-Users-me-code-app". The
+// mapping is lossy, so the cwd is best effort.
+export function parseClaudeProjectDirName(
+  dirName: string
+): { cwd: string; projectName: string } | null {
+  if (!dirName.startsWith("-") || dirName.length < 2) return null
+  const cwd = dirName.replace(/-/g, "/")
+  const projectName = cwd.split("/").filter(Boolean).pop()
+  if (!projectName) return null
+  return { cwd, projectName }
+}
+
+/* ──────────────────────────── commands ──────────────────────────── */
+
+function run(file: string, args: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        file,
+        args,
+        {
+          encoding: "utf8",
+          timeout: EXEC_TIMEOUT_MS,
+          maxBuffer: 4 * 1024 * 1024,
+          // Only PATH (and NODE_ENV): no secrets from this process reach the child
+          env: { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH ?? "" },
+        },
+        (error, stdout) => resolve(error ? null : stdout)
+      )
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+function searchDirs(home: string): string[] {
+  const fromPath = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
+  const extra = [
+    path.join(home, ".local", "bin"),
+    "/Applications/cmux.app/Contents/Resources/bin",
+    "/opt/homebrew/bin",
+  ]
+  return [...new Set([...fromPath, ...extra])]
+}
+
+function findBinary(name: string, dirs: string[]): string | null {
+  for (const dir of dirs) {
+    const candidate = path.join(dir, name)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (fs.statSync(candidate).isFile()) return candidate
+    } catch {
+      // not here
+    }
+  }
+  return null
+}
+
+export async function detectInstalledHarnesses(
+  home: string = os.homedir()
+): Promise<DetectedHarness[]> {
+  const dirs = searchDirs(home)
+  return Promise.all(
+    HARNESS_ORDER.map(async (id) => {
+      const binaryPath = findBinary(id, dirs)
+      const output = binaryPath ? await run(binaryPath, ["--version"]) : null
+      const version = output?.match(/\d+\.\d+(\.\d+)?[^\s]*/)?.[0] ?? null
+      return {
+        id,
+        label: HARNESS_LABELS[id],
+        installed: binaryPath !== null,
+        binaryPath,
+        version,
+      }
+    })
+  )
+}
+
+async function processCwd(pid: number): Promise<string | null> {
+  const output = await run("lsof", ["-p", String(pid), "-a", "-d", "cwd", "-Fn"])
+  const line = output?.split("\n").find((l) => l.startsWith("n/"))
+  return line ? line.slice(1) : null
+}
+
+function listDir(dir: string): fs.Dirent[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+}
+
+function mtime(file: string): number | null {
+  try {
+    return fs.statSync(file).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+function newest(sessions: DetectedSession[]): DetectedSession[] {
+  return sessions
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_RECENT_PER_HARNESS)
+}
+
+// Recent sessions on disk: file names and times only, never their contents
+export function listRecentSessions(
+  home: string = os.homedir(),
+  now: number = Date.now()
+): DetectedSession[] {
+  const claude: DetectedSession[] = []
+  const projectsDir = path.join(home, ".claude", "projects")
+  for (const project of listDir(projectsDir)) {
+    if (!project.isDirectory()) continue
+    const parsed = parseClaudeProjectDirName(project.name)
+    for (const file of listDir(path.join(projectsDir, project.name))) {
+      if (!file.isFile() || !file.name.endsWith(".jsonl")) continue
+      const id = file.name.slice(0, -".jsonl".length)
+      const time = mtime(path.join(projectsDir, project.name, file.name))
+      if (!UUID.test(id) || time === null || now - time > RECENT_WINDOW_MS) continue
+      claude.push({
+        id,
+        harness: "claude",
+        status: "recent",
+        pid: null,
+        cwd: parsed?.cwd ?? null,
+        projectName: parsed?.projectName ?? null,
+        title: `Claude Code · ${parsed?.projectName ?? "session"}`,
+        updatedAt: new Date(time).toISOString(),
+      })
+    }
+  }
+
+  const agy: DetectedSession[] = []
+  const brainDir = path.join(home, ".gemini", "antigravity-cli", "brain")
+  for (const entry of listDir(brainDir)) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+    const time = mtime(path.join(brainDir, entry.name))
+    if (time === null || now - time > RECENT_WINDOW_MS) continue
+    agy.push({
+      id: entry.name,
+      harness: "agy",
+      status: "recent",
+      pid: null,
+      cwd: null,
+      projectName: null,
+      title: `Antigravity · ${entry.name.slice(0, 8)}`,
+      updatedAt: new Date(time).toISOString(),
+    })
+  }
+
+  return [...newest(claude), ...newest(agy)]
+}
+
+// Running harness processes plus recent sessions on disk. A running process
+// with a known session id replaces the matching session on disk.
+export async function detectActiveSessions(
+  home: string = os.homedir()
+): Promise<DetectedSession[]> {
+  const now = Date.now()
+  const output = await run("ps", ["-eo", "pid,comm,args"])
+  const processes = (output ?? "")
+    .split("\n")
+    .slice(1)
+    .map(parseProcessLine)
+    .filter((p): p is ProcessInfo => p !== null && p.pid !== process.pid)
+
+  const active = await Promise.all(
+    processes.map(async (proc): Promise<DetectedSession> => {
+      const cwd = await processCwd(proc.pid)
+      const projectName = cwd ? path.basename(cwd) || null : null
+      return {
+        id: proc.sessionId ?? `pid-${proc.pid}`,
+        harness: proc.harness,
+        status: "active",
+        pid: proc.pid,
+        cwd,
+        projectName,
+        title: `${HARNESS_LABELS[proc.harness]} · ${projectName ?? `pid ${proc.pid}`}`,
+        updatedAt: new Date(now).toISOString(),
+      }
+    })
+  )
+
+  const activeIds = new Set(active.map((s) => s.id))
+  const recent = listRecentSessions(home, now).filter((s) => !activeIds.has(s.id))
+  return [...active, ...recent]
+}
+
+// The harness new workers use: Claude Code when installed, else whichever is
+export function pickDefaultHarness(harnesses: DetectedHarness[]): HarnessId {
+  return harnesses.find((h) => h.installed)?.id ?? "claude"
+}

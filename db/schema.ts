@@ -78,6 +78,8 @@ export const threads = sqliteTable(
     squadId: text().references(() => squads.id, { onDelete: "cascade" }),
     title: text(),
     preview: text(),
+    // Native `claude` / `agy` session UUID, for `--resume`
+    externalSessionId: text("external_session_id"),
     activeAt: timestamp(),
     createdAt: timestamp(),
   },
@@ -318,6 +320,42 @@ export const issues = sqliteTable(
   ]
 )
 
+/* ──────────────────────────── workers ───────────────────────────── */
+
+export const HARNESS_IDS = ["claude", "agy"] as const
+export const WORKER_STATUSES = ["working", "finished", "failed"] as const
+
+// A worker session an agent spawned on a native CLI harness to do one piece
+// of work. Each has its own backing thread and is bound to an issue.
+export const workerSessions = sqliteTable(
+  "worker_sessions",
+  {
+    id: id(),
+    agentId: text()
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    threadId: text()
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    issueId: text().references(() => issues.id, { onDelete: "set null" }),
+    title: text().notNull(),
+    role: text().notNull().default("engineer"),
+    harness: text({ enum: HARNESS_IDS }).notNull().default("claude"),
+    externalSessionId: text(),
+    status: text({ enum: WORKER_STATUSES }).notNull().default("working"),
+    summary: text(),
+    cwd: text(),
+    startedAt: timestamp(),
+    finishedAt: integer({ mode: "timestamp_ms" }),
+    updatedAt: timestamp(),
+  },
+  (t) => [
+    index("worker_sessions_agent_idx").on(t.agentId),
+    index("worker_sessions_issue_idx").on(t.issueId),
+    index("worker_sessions_status_idx").on(t.status),
+  ]
+)
+
 /* ──────────────────────────── relations ─────────────────────────── */
 
 export const agentsRelations = relations(agents, ({ many }) => ({
@@ -453,3 +491,6 @@ export type MessageRow = typeof messages.$inferSelect
 export type Issue = typeof issues.$inferSelect
 export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
+export type WorkerSession = typeof workerSessions.$inferSelect
+export type HarnessId = (typeof HARNESS_IDS)[number]
+export type WorkerStatus = (typeof WORKER_STATUSES)[number]
