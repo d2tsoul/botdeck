@@ -137,25 +137,56 @@ export function localImageRefs(text: string, anyPath = false): string[] {
   return [...found]
 }
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // Drops raw local image markdown the UI already shows as an <ImageCard>:
-// `![alt](/abs/x.png)` is removed, `[name](file:///abs/x.png)` becomes `name`
-// and a bare `file:///abs/x.png` goes, so the markdown renderer never prints
-// "Image not available" or "[blocked]"
+// `![alt](/abs/x.png)`, `[name](file:///abs/x.png)` and a bare
+// `file:///abs/x.png` go, so the markdown renderer never prints "Image not
+// available" or "[blocked]"; so do "Saved at x.png." boilerplate and lines
+// holding only a captured file's name
 export function sanitizeLocalImageMarkdown(
   text: string,
   capturedPaths: ReadonlySet<string>
 ): string {
   if (!capturedPaths.size) return text
   const captured = (target: string) => capturedPaths.has(stripFileUrl(target))
+  const names = [...new Set([...capturedPaths].map((file) => path.basename(file)))]
+    .filter(Boolean)
+    .map(escapeRegExp)
+    .join("|")
+  const quoted = String.raw`[\`"']?(?:${names})[\`"']?`
+  // "Saved at x.png." / "Image saved to x.png" / "Saved at ." (link removed)
+  const savedAt = new RegExp(
+    String.raw`(?:\b(?:image|file)\s+)?\bsaved\s+(?:at|to)\s*(?:${quoted}\s*[.!]?|[.!]|$)`,
+    "gim"
+  )
+  const nameLine = new RegExp(String.raw`^[ \t]*${quoted}[.!,;:]?[ \t]*$`, "gim")
   const out = text
-    .replace(MD_IMAGE, (whole, _alt: string, target: string) => (captured(target) ? "" : whole))
-    .replace(MD_LINK, (whole, name: string, target: string) => (captured(target) ? name : whole))
+    .replace(MD_IMAGE, (whole, _alt: string, target: string) =>
+      captured(target) ? "" : whole
+    )
+    .replace(MD_LINK, (whole, _name: string, target: string) =>
+      captured(target) ? "" : whole
+    )
     .replace(FILE_URL, (whole) => (captured(whole) ? "" : whole))
+    .replace(savedAt, "")
+    .replace(nameLine, "")
   if (out === text) return text
   return out
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
+}
+
+// The reply a harness turn saves: once an image tool starts, the narration
+// before it ("generating now…") is dropped and only the cleaned text written
+// after it is kept (`postImage` is null when no image tool ran)
+export function cleanHarnessImageReply(
+  preImage: string,
+  postImage: string | null,
+  capturedSources: ReadonlySet<string>
+): string {
+  return sanitizeLocalImageMarkdown(postImage ?? preImage, capturedSources).trim()
 }
 
 // Absolute image paths in any string of an event, except the reply text

@@ -55,7 +55,7 @@ import {
   parseHarnessSpec,
   pickInstalledHarness,
   runHarnessTurn,
-  sanitizeLocalImageMarkdown,
+  cleanHarnessImageReply,
   type HarnessSpec,
 } from "@/lib/harnesses/runner"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
@@ -1148,7 +1148,9 @@ function startHarnessRun({
   })
 
   const messageId = nanoid()
-  const textId = nanoid()
+  // An image tool closes the open text part; text after it streams under a
+  // fresh id, so the pre-image narration never merges with the real reply
+  let textId: string | null = nanoid()
   publish(run, {
     type: "start",
     messageId,
@@ -1165,7 +1167,9 @@ function startHarnessRun({
   }
 
   void (async () => {
-    let text = ""
+    // Narration before the first image tool call, and the reply after it
+    let preImageText = ""
+    let postImageText: string | null = null
     let failure: string | null = null
     let exitCode = 1
     const imageParts: {
@@ -1192,11 +1196,21 @@ function startHarnessRun({
         cwd: worker?.cwd,
         signal: run.controller.signal,
         onText: (delta) => {
-          text += delta
+          if (postImageText === null) preImageText += delta
+          else postImageText += delta
+          if (!textId) {
+            textId = nanoid()
+            publish(run, { type: "text-start", id: textId })
+          }
           publish(run, { type: "text-delta", id: textId, delta })
         },
         onSessionId: keepSession,
         onImageStart: (imagePrompt) => {
+          if (postImageText === null) {
+            postImageText = ""
+            if (textId) publish(run, { type: "text-end", id: textId })
+            textId = null
+          }
           if (forming) return
           forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
           publishForming(forming.id, { prompt: forming.prompt, status: "forming" })
@@ -1228,13 +1242,14 @@ function startHarnessRun({
     const durationMs = Date.now() - run.startedAt
 
     try {
-      publish(run, { type: "text-end", id: textId })
+      if (textId) publish(run, { type: "text-end", id: textId })
       if (failure) publish(run, { type: "error", errorText: failure })
       const metadata = { agentId: agent.id, model, cost: 0, durationMs }
       publish(run, { type: "finish", messageMetadata: metadata })
 
-      // The image cards show the pictures: drop agy's raw local links to them
-      text = sanitizeLocalImageMarkdown(text, capturedSources)
+      // The image cards show the pictures: drop the pre-image narration and
+      // agy's raw local links / "Saved at" filenames
+      const text = cleanHarnessImageReply(preImageText, postImageText, capturedSources)
       if (text || imageParts.length) {
         saveMessage(threadId, {
           id: messageId,

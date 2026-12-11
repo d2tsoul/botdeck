@@ -39,7 +39,6 @@ import {
   type MarketSnapshot,
   type MarketWindow,
 } from "@/lib/market"
-import { estimateCost, formatUsd, isFree } from "@/lib/providers/pricing"
 import { cn } from "@/lib/utils"
 
 export type AgentLite = {
@@ -270,16 +269,35 @@ const LOCAL_MD_LINK = new RegExp(
   String.raw`\[([^\]]*)\]\(\s*<?file:\/\/[^)\s>]+>?\s*\)`,
   "g"
 )
-const BARE_FILE_URL = /file:\/\/[^\s"'()<>\]]+\.(?:png|jpe?g|webp|gif)/gi
+const IMAGE_EXT = String.raw`\.(?:png|jpe?g|webp|gif)`
+const LOCAL_IMAGE_LINK = new RegExp(
+  String.raw`\[[^\]]*\]\(\s*<?file:\/\/[^)\s>]+${IMAGE_EXT}>?\s*\)`,
+  "gi"
+)
+const BARE_FILE_URL = new RegExp(String.raw`file:\/\/[^\s"'()<>\]]+${IMAGE_EXT}`, "gi")
+const QUOTED_IMAGE_NAME = String.raw`[\`"']?[\w.-]+${IMAGE_EXT}[\`"']?`
+// "Saved at x.jpg." / "Image saved to x.jpg" / "Saved at ." (link removed)
+const SAVED_AT = new RegExp(
+  String.raw`(?:\b(?:image|file)\s+)?\bsaved\s+(?:at|to)\s*(?:${QUOTED_IMAGE_NAME}\s*[.!]?|[.!]|$)`,
+  "gim"
+)
+const IMAGE_NAME_LINE = new RegExp(
+  String.raw`^[ \t]*${QUOTED_IMAGE_NAME}[.!,;:]?[ \t]*$`,
+  "gim"
+)
 
 // Older turns may hold agy's raw `![a](/Users/…/x.jpg)` / `[x](file:///…)`
 // links, which the markdown renderer shows as "Image not available" /
-// "[blocked]": drop the images and keep only the link names
+// "[blocked]", plus "Saved at x.jpg." boilerplate: drop the images, local
+// image links and filename lines, and keep only other links' names
 export function stripLocalImageMarkdown(text: string): string {
   const out = text
     .replace(LOCAL_MD_IMAGE, "")
+    .replace(LOCAL_IMAGE_LINK, "")
     .replace(LOCAL_MD_LINK, "$1")
     .replace(BARE_FILE_URL, "")
+    .replace(SAVED_AT, "")
+    .replace(IMAGE_NAME_LINE, "")
   if (out === text) return text
   return out
     .replace(/[ \t]+$/gm, "")
@@ -336,30 +354,6 @@ function segments(message: XirynMessage, members: AgentLite[]) {
   const visible = (segment: (typeof result)[number]) =>
     segment.parts.some((part) => part.type !== "step-start")
   return result.filter((segment, i) => i === result.length - 1 || visible(segment))
-}
-
-// What a reply cost: priced when it ran, or estimated from today's prices
-// for replies saved before costs were recorded
-function ReplyCost({ meta }: { meta: NonNullable<XirynMessage["metadata"]> }) {
-  if (!meta.model) return null
-  if (isFree(meta.model)) {
-    return <span className="text-ok">free · local</span>
-  }
-  if (typeof meta.cost === "number") {
-    return (
-      <span title="What this reply cost, at the provider's price">
-        {formatUsd(meta.cost)}
-      </span>
-    )
-  }
-  if (meta.cost === null || !meta.usage) return null
-  const estimate = estimateCost(meta.model, meta.usage)
-  if (estimate === null) return null
-  return <span title="Estimated at today's prices">≈ {formatUsd(estimate)}</span>
-}
-
-function formatTokens(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n)
 }
 
 function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
@@ -791,7 +785,6 @@ export function AgentMessage({
   awaiting?: boolean
 }) {
   const parts = segments(message, members)
-  const meta = message.metadata
   const working =
     streaming &&
     parts.every((segment) => segment.parts.every((p) => p.type === "step-start"))
@@ -841,25 +834,6 @@ export function AgentMessage({
             glyph={activeAuthor?.glyph}
             mode="typing"
           />
-        </div>
-      )}
-      {!streaming && (meta?.usage || meta?.model) && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-faint",
-            showAuthor && "pl-[30px]"
-          )}
-        >
-          {meta.model && <span>{meta.model}</span>}
-          {meta.usage && (
-            <span>
-              {formatTokens(meta.usage.input)} in · {formatTokens(meta.usage.output)} out
-            </span>
-          )}
-          <ReplyCost meta={meta} />
-          {typeof meta.durationMs === "number" && (
-            <span>{(meta.durationMs / 1000).toFixed(1)}s</span>
-          )}
         </div>
       )}
     </div>
