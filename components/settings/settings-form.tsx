@@ -359,28 +359,7 @@ function GeneralSection({
             Reconnect
           </button>
         </SettingsRow>
-        <SettingsRow
-          title="Spotify"
-          subtitle={ghost.music.spotifyConnected ? "Connected" : "Not connected"}
-        >
-          <button
-            type="button"
-            className={ACTION_BTN}
-            disabled={savingKey === "ghost.spotify_connected"}
-            onClick={() =>
-              void onUpdate(
-                {
-                  "ghost.spotify_connected": ghost.music.spotifyConnected ? "off" : "on",
-                },
-                ghost.music.spotifyConnected
-                  ? "Spotify disconnected"
-                  : "Spotify connected"
-              )
-            }
-          >
-            {ghost.music.spotifyConnected ? "Disconnect" : "Connect"}
-          </button>
-        </SettingsRow>
+        <SpotifyConnectionRow initialConnected={ghost.music.spotifyConnected} />
       </SettingsGroup>
 
       <SettingsGroup title="Data">
@@ -881,6 +860,81 @@ function VoiceSection({
   )
 }
 
+// Spotify Connect / Disconnect, shared by General → Connections and Music.
+// Connect starts the PKCE flow at /api/spotify/auth; Disconnect clears tokens.
+function SpotifyConnectionRow({ initialConnected }: { initialConnected: boolean }) {
+  const router = useRouter()
+  const [connected, setConnected] = React.useState(initialConnected)
+  const [busy, setBusy] = React.useState(false)
+
+  React.useEffect(() => {
+    let cancelled = false
+    fetch("/api/spotify/state", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { connected?: boolean } | null) => {
+        if (!cancelled && body) setConnected(!!body.connected)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const connect = async () => {
+    setBusy(true)
+    try {
+      const res = await fetch("/api/spotify/auth", { cache: "no-store" })
+      const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
+      if (!res.ok || !body.url) throw new Error(body.error || "Couldn't start Spotify sign-in")
+      window.location.assign(body.url)
+    } catch (error) {
+      setBusy(false)
+      toast.add({
+        type: "error",
+        title: "Couldn't connect Spotify",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const disconnect = async () => {
+    setBusy(true)
+    try {
+      const res = await fetch("/api/spotify/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "disconnect" }),
+      })
+      if (!res.ok) throw new Error("Couldn't disconnect Spotify")
+      setConnected(false)
+      toast.add({ type: "success", title: "Spotify disconnected" })
+      router.refresh()
+    } catch (error) {
+      toast.add({
+        type: "error",
+        title: "Couldn't disconnect Spotify",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsRow title="Spotify" subtitle={connected ? "Connected" : "Not connected"}>
+      <button
+        type="button"
+        className={ACTION_BTN}
+        disabled={busy}
+        onClick={() => void (connected ? disconnect() : connect())}
+      >
+        {busy && <Spinner className="size-3" />}
+        {connected ? "Disconnect" : "Connect"}
+      </button>
+    </SettingsRow>
+  )
+}
+
 function MusicSection({
   ghost,
   onUpdate,
@@ -931,28 +985,7 @@ function MusicSection({
           </div>
         </div>
 
-        <SettingsRow
-          title="Spotify"
-          subtitle={ghost.music.spotifyConnected ? "Connected" : "Not connected"}
-        >
-          <button
-            type="button"
-            className={ACTION_BTN}
-            disabled={savingKey === "ghost.spotify_connected"}
-            onClick={() =>
-              void onUpdate(
-                {
-                  "ghost.spotify_connected": ghost.music.spotifyConnected ? "off" : "on",
-                },
-                ghost.music.spotifyConnected
-                  ? "Spotify disconnected"
-                  : "Spotify connected"
-              )
-            }
-          >
-            {ghost.music.spotifyConnected ? "Disconnect" : "Connect"}
-          </button>
-        </SettingsRow>
+        <SpotifyConnectionRow initialConnected={ghost.music.spotifyConnected} />
       </SettingsGroup>
     </div>
   )

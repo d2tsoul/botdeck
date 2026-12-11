@@ -58,13 +58,26 @@ const {
 const root = path.resolve(import.meta.dirname, "..")
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 
+// Keys a sourced .ghost/env.sh may export; isolated so results never depend on the shell
+const ISOLATED_ENV = ["OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "SPOTIFY_CLIENT_ID"] as const
+let savedEnv: Partial<Record<(typeof ISOLATED_ENV)[number], string>> = {}
+
 beforeEach(() => {
+  savedEnv = {}
+  for (const name of ISOLATED_ENV) {
+    if (process.env[name] !== undefined) savedEnv[name] = process.env[name]
+    delete process.env[name]
+  }
   current.conn = openTestDb()
 })
 
 afterEach(() => {
   current.conn?.sqlite.close()
   current.conn = null
+  for (const name of ISOLATED_ENV) {
+    if (savedEnv[name] === undefined) delete process.env[name]
+    else process.env[name] = savedEnv[name]
+  }
 })
 
 describe("Ghost Settings structure & design rules", () => {
@@ -100,6 +113,14 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("Spotify")
     expect(form).toContain("Clear all threads")
     expect(form).toContain("clearAllThreads")
+  })
+
+  it("wires Spotify Connect / Disconnect to the PKCE auth and control routes", () => {
+    expect(form).toContain('fetch("/api/spotify/auth"')
+    expect(form).toContain('fetch("/api/spotify/control"')
+    expect(form).toContain('JSON.stringify({ action: "disconnect" })')
+    expect(form.match(/<SpotifyConnectionRow /g)).toHaveLength(2)
+    expect(form).not.toContain('"ghost.spotify_connected": ghost.music.spotifyConnected')
   })
 
   it("wires Bots section to Edit Bot modal and 2-level Ghost memory", () => {
