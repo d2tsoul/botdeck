@@ -7,21 +7,8 @@ import { Toaster } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-// Fonts ship with the app (npm, SIL OFL); nothing is fetched from a font CDN
-const inter = localFont({
-  src: [
-    {
-      path: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
-      weight: "100 900",
-    },
-    {
-      path: "../node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2",
-      weight: "100 900",
-    },
-  ],
-  variable: "--font-inter",
-  display: "swap",
-})
+// Ghost sets type in Helvetica Neue (system font, see --font-sans in globals.css);
+// the monospace face ships with the app, nothing is fetched from a font CDN
 const mono = localFont({
   src: "../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
   weight: "100 800",
@@ -30,17 +17,16 @@ const mono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: { default: "BotDeck", template: "%s · BotDeck" },
+  title: { default: "Ghost", template: "%s · Ghost" },
   description:
     "Self-hosted AI agents on your own keys: a sandboxed Linux workstation, long-term memory and any model per agent, reachable from Telegram.",
-  applicationName: "BotDeck",
+  applicationName: "Ghost",
 }
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#14151a" },
-    { media: "(prefers-color-scheme: light)", color: "#fafbfc" },
-  ],
+  // Dark only: the Ghost ground colour
+  themeColor: "#0E0E10",
+  colorScheme: "dark",
 }
 
 // Everything is read from the local database at request time
@@ -51,7 +37,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn(inter.variable, mono.variable)}
+      className={cn("dark", mono.variable)}
+      style={{ backgroundColor: "#0E0E10" }}
     >
       {/* Browser extensions add attributes to <body> before React loads */}
       <body suppressHydrationWarning>

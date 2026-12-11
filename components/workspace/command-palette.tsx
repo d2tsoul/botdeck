@@ -4,20 +4,15 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
   ActivityIcon,
-  AlarmClockIcon,
   BugIcon,
   HomeIcon,
-  LayoutGridIcon,
-  MailIcon,
   MessageSquareIcon,
-  MoonIcon,
   PlusIcon,
   SettingsIcon,
+  SparklesIcon,
   UsersIcon,
 } from "lucide-react"
-import { useTheme } from "next-themes"
 
-import { useFeedbackContext } from "@/components/feedback/feedback-prompt"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { useWorkspace } from "@/components/workspace/context"
 import {
@@ -28,16 +23,20 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandShortcut,
 } from "@/components/ui/command"
-import { feedbackMailto, ISSUES_URL } from "@/lib/feedback"
+import { ISSUES_URL } from "@/lib/feedback"
 
 export function CommandPalette() {
   const router = useRouter()
-  const { nav, dialog, openPalette, closeDialog, openAgentDialog, openSquadDialog } =
-    useWorkspace()
-  const { resolvedTheme, setTheme } = useTheme()
-  const feedback = useFeedbackContext()
+  const {
+    nav,
+    dialog,
+    openPalette,
+    closeDialog,
+    openAgentDialog,
+    openSquadDialog,
+    openPlansDialog,
+  } = useWorkspace()
   const open = dialog?.kind === "palette"
 
   React.useEffect(() => {
@@ -133,9 +132,9 @@ export function CommandPalette() {
             </CommandGroup>
           )}
           <CommandGroup heading="Actions">
-            <CommandItem value="new agent create" onSelect={() => openAgentDialog()}>
+            <CommandItem value="new bot agent create" onSelect={() => openAgentDialog()}>
               <PlusIcon />
-              New agent
+              New bot
             </CommandItem>
             <CommandItem
               value="new squad create group"
@@ -143,20 +142,6 @@ export function CommandPalette() {
             >
               <UsersIcon />
               New squad
-            </CommandItem>
-            <CommandItem
-              value="templates agents squads ready-made shopping travel jobs"
-              onSelect={() => go("/templates")}
-            >
-              <LayoutGridIcon />
-              Templates
-            </CommandItem>
-            <CommandItem
-              value="routines schedule daily every morning automatic recurring cron"
-              onSelect={() => go("/routines")}
-            >
-              <AlarmClockIcon />
-              Routines
             </CommandItem>
             <CommandItem value="home overview" onSelect={() => go("/")}>
               <HomeIcon />
@@ -167,21 +152,18 @@ export function CommandPalette() {
               Usage
             </CommandItem>
             <CommandItem
+              value="plans pricing upgrade pro team billing"
+              onSelect={() => openPlansDialog()}
+            >
+              <SparklesIcon />
+              Plans
+            </CommandItem>
+            <CommandItem
               value="settings providers keys models"
               onSelect={() => go("/settings")}
             >
               <SettingsIcon />
               Settings
-            </CommandItem>
-            <CommandItem
-              value="send feedback email developer"
-              onSelect={() => {
-                closeDialog()
-                window.location.href = feedbackMailto(feedback)
-              }}
-            >
-              <MailIcon />
-              Send feedback
             </CommandItem>
             <CommandItem
               value="report a bug issue github"
@@ -192,19 +174,6 @@ export function CommandPalette() {
             >
               <BugIcon />
               Report a bug on GitHub
-            </CommandItem>
-            <CommandItem
-              value="toggle theme dark light"
-              onSelect={() => {
-                setTheme(resolvedTheme === "dark" ? "light" : "dark")
-                closeDialog()
-              }}
-            >
-              <MoonIcon />
-              Toggle theme
-              <CommandShortcut>
-                {resolvedTheme === "dark" ? "light" : "dark"}
-              </CommandShortcut>
             </CommandItem>
           </CommandGroup>
         </CommandList>

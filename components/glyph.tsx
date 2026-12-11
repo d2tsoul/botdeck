@@ -103,6 +103,60 @@ export function Glyph({
   )
 }
 
+export type BotAvatarSource =
+  { kind: "image"; src: string } | { kind: "letter"; letter: string }
+
+// What a Ghost avatar shows: the uploaded picture, a pet's portrait for
+// "pet:<id>" glyphs, else a quiet grey tile with the bot's first letter
+export function botAvatarSource({
+  name,
+  glyph,
+  avatarUrl,
+}: {
+  name: string
+  glyph?: string | null
+  avatarUrl?: string | null
+}): BotAvatarSource {
+  if (avatarUrl?.trim()) return { kind: "image", src: avatarUrl.trim() }
+  const pet = glyph ? PET_SEED.exec(glyph)?.[1] : undefined
+  if (pet) return { kind: "image", src: `/pets/${pet}/avatar.png` }
+  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?"
+  return { kind: "letter", letter }
+}
+
+// Ghost avatar tile (radius-sm, #222226, ink-2 letter); 32px by default
+export function BotAvatar({
+  name,
+  glyph,
+  avatarUrl,
+  className,
+}: {
+  name: string
+  glyph?: string | null
+  avatarUrl?: string | null
+  className?: string
+}) {
+  const source = botAvatarSource({ name, glyph, avatarUrl })
+  if (source.kind === "image") {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- local avatar or pet portrait
+      <img
+        data-slot="bot-avatar"
+        src={source.src}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className={cn("gh-avatar", className)}
+      />
+    )
+  }
+  return (
+    <span data-slot="bot-avatar" aria-hidden className={cn("gh-avatar", className)}>
+      {source.letter}
+    </span>
+  )
+}
+
 // A squad: its members' skies tiled into one square
 export function SquadGlyph({
   seeds,
