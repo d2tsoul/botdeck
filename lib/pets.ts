@@ -5,7 +5,7 @@ import { desc, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 
 import { db } from "@/db"
-import { agents, issues, routineRuns, threads, turns } from "@/db/schema"
+import { agents, issues, routineRuns, threads, turns, workerSessions } from "@/db/schema"
 import type { PetActivityState } from "@/lib/pet-engine"
 import { getAgentTemplate } from "@/lib/templates"
 
@@ -91,7 +91,8 @@ export function petGlyph(id: string) {
 export type PetActivity = PetActivityState | "idle"
 
 // What the pet should be doing, from what the agents are doing: a failed
-// latest turn or run first, then work in flight, then work awaiting review.
+// latest turn or run first, then work in flight (runs, worker sessions,
+// in-progress issues), then work awaiting review.
 export function getPetActivityState(): PetActivity {
   try {
     const lastTurn = db
@@ -108,6 +109,14 @@ export function getPetActivityState(): PetActivity {
       .get()
     if (lastTurn?.status === "failed" || lastRun?.status === "failed") return "failed"
     if (lastRun?.status === "running") return "running"
+
+    const working = db
+      .select({ id: workerSessions.id })
+      .from(workerSessions)
+      .where(eq(workerSessions.status, "working"))
+      .limit(1)
+      .get()
+    if (working) return "running"
 
     const open = db
       .select({ status: issues.status })
