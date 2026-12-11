@@ -50,10 +50,10 @@ export function filterSidebar<
 }
 
 // Resolve the active thread from the current route so ContextMeter's
-// Compact action operates on whichever conversation is open
+// Compact action operates strictly on the open thread (null on non-thread routes)
 export function resolveActiveThreadId(
   pathname: string,
-  nav: Pick<Navigation, "agents" | "squads" | "threads">
+  nav: Pick<Navigation, "agents" | "squads">
 ): string | null {
   const agentThread = pathname.match(/^\/a\/([^/]+)\/([^/]+)/)
   if (agentThread) return decodeURIComponent(agentThread[2])
@@ -73,7 +73,7 @@ export function resolveActiveThreadId(
     return nav.squads.find((s) => s.id === id)?.latestThreadId ?? null
   }
 
-  return nav.threads[0]?.id ?? nav.agents[0]?.latestThreadId ?? null
+  return null
 }
 
 // Inside the macOS Electron shell the native traffic lights sit over the

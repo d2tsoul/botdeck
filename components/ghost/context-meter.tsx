@@ -354,7 +354,7 @@ export function ContextMeter({
   const [compacting, setCompacting] = React.useState(false)
 
   const open = hovered || pinnedOpen
-  const effectiveData = threadId ? data : EMPTY_DATA
+  const effectiveData = threadId && data.threadId === threadId ? data : EMPTY_DATA
 
   React.useEffect(() => {
     if (!open || !threadId) return
@@ -364,7 +364,7 @@ export function ContextMeter({
     })
       .then((res) => (res.ok ? (res.json() as Promise<ContextMeterData>) : null))
       .then((payload) => {
-        if (!cancelled && payload) setData(payload)
+        if (!cancelled && payload) setData({ ...payload, threadId })
       })
       .catch(() => {
         // Offline or server restarting: retain last snapshot
@@ -420,7 +420,7 @@ export function ContextMeter({
   const handleCompact = async () => {
     if (!threadId || compacting) return
     setCompacting(true)
-    const previousTotal = data.total
+    const previousTotal = effectiveData.total
     try {
       const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/context`, {
         method: "POST",
@@ -435,7 +435,7 @@ export function ContextMeter({
       if (!res.ok || !payload || payload.error) {
         throw new Error(payload?.error || "Could not compact this thread.")
       }
-      setData(payload)
+      setData({ ...payload, threadId })
       if (payload.compacted) {
         const saved = Math.max(0, previousTotal - payload.total)
         toast.add({

@@ -52,8 +52,6 @@ import {
 } from "@/lib/market"
 import { GET as marketGet } from "@/app/api/market/route"
 import {
-  COMPACT_KEEP_RECENT,
-  CONTEXT_LIMIT,
   GET as contextGet,
   POST as contextPost,
 } from "@/app/api/threads/[threadId]/context/route"
@@ -456,7 +454,7 @@ describe("Thread Context API & Compact summarization", () => {
       canCompact: boolean
     }
 
-    expect(body.limit).toBe(CONTEXT_LIMIT)
+    expect(body.limit).toBe(200_000)
     expect(body.messageCount).toBe(8)
     expect(body.canCompact).toBe(true)
     expect(body.breakdown.chat).toBeGreaterThan(0)
@@ -504,7 +502,7 @@ describe("Thread Context API & Compact summarization", () => {
 
     expect(after.compacted).toBe(true)
     expect(after.removedCount).toBe(4)
-    expect(after.keptCount).toBe(COMPACT_KEEP_RECENT)
+    expect(after.keptCount).toBe(4)
     expect(after.summaryId).toBeTruthy()
     expect(after.total).toBeLessThan(before.total)
     expect(after.breakdown.chat).toBeLessThan(before.breakdown.chat)
@@ -517,7 +515,7 @@ describe("Thread Context API & Compact summarization", () => {
       .orderBy(asc(schema.messages.createdAt), asc(sql`rowid`))
       .all()
 
-    expect(remaining).toHaveLength(COMPACT_KEEP_RECENT + 1)
+    expect(remaining).toHaveLength(5)
     expect(remaining[0].id).toBe(after.summaryId)
     expect(remaining.slice(1).map((m) => m.id)).toEqual([
       "msg_05",
@@ -618,6 +616,10 @@ describe("ContextMeter zero-blue palette & Sidebar wiring", () => {
     expect(resolveActiveThreadId("/s/s1/t_s_open", nav)).toBe("t_s_open")
     expect(resolveActiveThreadId("/a/a1", nav)).toBe("t_latest")
     expect(resolveActiveThreadId("/s/s1", nav)).toBe("t_squad")
-    expect(resolveActiveThreadId("/", nav)).toBe("t_recent")
+    expect(resolveActiveThreadId("/", nav)).toBeNull()
+    expect(resolveActiveThreadId("/settings", nav)).toBeNull()
+    expect(resolveActiveThreadId("/usage", nav)).toBeNull()
+    expect(resolveActiveThreadId("/routines", nav)).toBeNull()
+    expect(resolveActiveThreadId("/templates", nav)).toBeNull()
   })
 })

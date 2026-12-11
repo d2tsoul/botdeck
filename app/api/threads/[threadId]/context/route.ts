@@ -13,10 +13,10 @@ import {
 } from "@/db/schema"
 import { listBotMemories, listSharedMemories } from "@/lib/agent/instructions"
 
-export const CONTEXT_LIMIT = 200_000
-export const COMPACT_KEEP_RECENT = 4
+const CONTEXT_LIMIT = 200_000
+const COMPACT_KEEP_RECENT = 4
 
-export type ContextBreakdown = {
+type ContextBreakdown = {
   chat: number
   files: number
   tools: number
@@ -24,7 +24,7 @@ export type ContextBreakdown = {
   memory: number
 }
 
-export type ThreadContextSnapshot = {
+type ThreadContextSnapshot = {
   threadId: string
   limit: number
   total: number
@@ -33,7 +33,7 @@ export type ThreadContextSnapshot = {
   canCompact: boolean
 }
 
-export type CompactContextResult = ThreadContextSnapshot & {
+type CompactContextResult = ThreadContextSnapshot & {
   compacted: boolean
   removedCount: number
   keptCount: number
@@ -41,7 +41,7 @@ export type CompactContextResult = ThreadContextSnapshot & {
 }
 
 // Fast, deterministic ~4 chars/token heuristic for local context accounting
-export function estimateTokens(text: string | null | undefined): number {
+function estimateTokens(text: string | null | undefined): number {
   if (!text) return 0
   const trimmed = text.trim()
   if (!trimmed) return 0
@@ -125,7 +125,7 @@ function loadThreadMessages(threadId: string, database: DB): MessageRow[] {
     .all()
 }
 
-export function computeThreadContext(
+function computeThreadContext(
   threadId: string,
   database: DB = db
 ): ThreadContextSnapshot | null {
@@ -256,7 +256,7 @@ function buildCompactSummary(older: MessageRow[]): {
   return { checkpointText, memoryNote }
 }
 
-export function compactThreadContext(
+function compactThreadContext(
   threadId: string,
   database: DB = db
 ): CompactContextResult | null {
