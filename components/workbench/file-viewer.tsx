@@ -543,9 +543,9 @@ function TreeNodes({
   onSelectFile: (filePath: string) => void
 }) {
   return (
-    <ul className="flex flex-col" role={depth === 0 ? "tree" : "group"}>
+    <ul className="flex flex-col gap-0.5" role={depth === 0 ? "tree" : "group"}>
       {entries.map((entry) => {
-        const paddingLeft = 8 + depth * 14
+        const paddingLeft = 10 + depth * 14
         if (entry.kind === "dir") {
           const isOpen = forceExpand || expandedDirs.has(entry.path)
           const children = entry.children ?? []
@@ -560,7 +560,7 @@ function TreeNodes({
                 type="button"
                 onClick={() => onToggleDir(entry.path)}
                 style={{ paddingLeft }}
-                className="group/dir interactive-row flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-1 pr-2 text-left text-[12px] text-foreground/90"
+                className="group/dir interactive-row flex w-full cursor-pointer items-center gap-1.5 rounded-xl py-1.5 pr-2.5 text-left text-[12px] text-foreground/90"
               >
                 <ChevronRightIcon
                   className={cn(
@@ -603,7 +603,7 @@ function TreeNodes({
               style={{ paddingLeft: paddingLeft + 16 }}
               title={entry.path}
               className={cn(
-                "group/file interactive-row flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-1 pr-2 text-left text-[12px]",
+                "group/file interactive-row flex w-full cursor-pointer items-center gap-1.5 rounded-xl py-1.5 pr-2.5 text-left text-[12px]",
                 isSelected
                   ? "bg-rigel-soft font-medium text-foreground hover:bg-rigel-soft"
                   : "text-muted-foreground hover:text-foreground"
@@ -621,7 +621,7 @@ function TreeNodes({
                 {entry.name}
               </span>
               {typeof entry.size === "number" && (
-                <span className="shrink-0 font-mono text-[10px] text-faint">
+                <span className="shrink-0 font-mono text-[10px] text-faint tabular-nums">
                   {formatFileSize(entry.size)}
                 </span>
               )}
@@ -820,14 +820,16 @@ export function FileViewer({
   )
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col", className)}>
-      {/* Header + live filter */}
-      <div className="flex shrink-0 flex-col gap-2 border-b p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="label-mono truncate">{rootName || "Workspace"}</span>
+    <div className={cn("flex h-full min-h-0 flex-col gap-2.5 p-3", className)}>
+      {/* Header + pill live filter */}
+      <div className="flex shrink-0 flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[12.5px] font-medium text-foreground">
+              {rootName || "Workspace"}
+            </span>
             {!treeLoading && !treeError && (
-              <span className="shrink-0 font-mono text-[10px] text-faint">
+              <span className="shrink-0 font-mono text-[10.5px] text-faint tabular-nums">
                 {totalFiles} {totalFiles === 1 ? "file" : "files"}
               </span>
             )}
@@ -840,7 +842,7 @@ export function FileViewer({
             disabled={treeLoading}
             aria-label="Refresh files"
             title="Refresh files"
-            className="group/refresh transition-[background-color,color,transform] duration-150 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="group/refresh rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 hover:text-foreground active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100"
           >
             <RefreshCwIcon
               className={cn(
@@ -854,21 +856,21 @@ export function FileViewer({
         </div>
 
         <div className="relative flex items-center">
-          <SearchIcon className="pointer-events-none absolute left-2 size-3.5 text-faint" />
+          <SearchIcon className="pointer-events-none absolute left-3 size-3.5 text-faint" />
           <input
             type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter files by name or path…"
             aria-label="Filter files"
-            className="h-7 w-full rounded-md border border-input bg-transparent pr-7 pl-7 text-[12px] outline-none placeholder:text-faint focus-visible:border-ring dark:bg-input/30"
+            className="h-8 w-full rounded-full border border-border/60 bg-elevated/80 pr-8 pl-8.5 text-[12px] text-foreground transition-[background-color,border-color,box-shadow] duration-150 outline-none placeholder:text-faint hover:border-foreground/15 focus-visible:border-ring/70 focus-visible:bg-elevated focus-visible:ring-2 focus-visible:ring-ring/20"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear filter"
-              className="absolute right-1.5 grid size-4 place-items-center rounded-sm text-faint transition-[color,transform] duration-150 hover:text-foreground active:scale-90 motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="absolute right-2 grid size-5 cursor-pointer place-items-center rounded-full text-faint transition-[background-color,color,transform] duration-150 hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               <XIcon className="size-3" />
             </button>
@@ -879,8 +881,8 @@ export function FileViewer({
       {/* Collapsible directory tree */}
       <div
         className={cn(
-          "min-h-0 overflow-y-auto px-1.5 py-1.5",
-          selectedPath ? "max-h-[40%] shrink-0 border-b" : "flex-1"
+          "min-h-0 overflow-y-auto rounded-2xl border border-border/60 bg-elevated/55 p-1.5",
+          selectedPath ? "max-h-[40%] shrink-0" : "flex-1"
         )}
       >
         {treeLoading && entries.length === 0 ? (
@@ -894,7 +896,7 @@ export function FileViewer({
               type="button"
               size="xs"
               variant="outline"
-              className="transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+              className="rounded-xl transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
               onClick={triggerTreeReload}
             >
               Retry
@@ -922,11 +924,11 @@ export function FileViewer({
         )}
       </div>
 
-      {/* File preview pane */}
+      {/* Soft rounded-2xl file preview card */}
       {selectedPath ? (
-        <div className="flex min-h-0 flex-1 flex-col bg-background/40">
-          {/* Breadcrumb + metadata bar */}
-          <div className="flex shrink-0 flex-col gap-1.5 border-b bg-surface/60 px-2.5 py-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60 bg-elevated/70">
+          {/* Crisp header: breadcrumb + metadata + copy button */}
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border/50 bg-surface/55 px-3.5 py-2.5">
             <nav
               aria-label="File path breadcrumb"
               className="flex min-w-0 flex-wrap items-center gap-1 font-mono text-[11px]"
@@ -955,16 +957,16 @@ export function FileViewer({
                 className="flex animate-panel-enter items-center justify-between gap-2"
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="rounded-sm bg-rigel-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-rigel uppercase">
+                  <span className="rounded-full bg-rigel-soft px-2 py-0.5 font-mono text-[10px] font-medium text-rigel uppercase">
                     {file.language}
                   </span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">
+                  <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                     {formatFileSize(file.size)}
                   </span>
                   {!file.binary && (
                     <>
                       <span className="text-faint">·</span>
-                      <span className="font-mono text-[10.5px] text-muted-foreground">
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                         {file.lineCount} {file.lineCount === 1 ? "line" : "lines"}
                       </span>
                     </>
@@ -978,7 +980,7 @@ export function FileViewer({
                     variant="ghost"
                     onClick={handleCopyContent}
                     aria-label="Copy file content"
-                    className="h-6 shrink-0 px-1.5 font-mono text-[10.5px] text-muted-foreground transition-[background-color,color,transform] duration-150 hover:text-foreground active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+                    className="h-6 shrink-0 rounded-full border border-border/50 bg-elevated/80 px-2.5 font-mono text-[10.5px] text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/15 hover:bg-muted hover:text-foreground active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
                   >
                     {copied ? (
                       <>
@@ -1001,7 +1003,7 @@ export function FileViewer({
           {file && !fileLoading && !fileError && file.truncated && (
             <div
               role="status"
-              className="flex shrink-0 items-center gap-1.5 border-b bg-betelgeuse-soft px-2.5 py-1.5 text-[11.5px] text-betelgeuse"
+              className="flex shrink-0 items-center gap-1.5 border-b border-border/50 bg-betelgeuse-soft px-3.5 py-2 text-[11.5px] text-betelgeuse"
             >
               <AlertTriangleIcon className="size-3.5 shrink-0" />
               <span>
@@ -1012,7 +1014,7 @@ export function FileViewer({
           )}
 
           {/* Body: loading, error, binary notice, or line-numbered code */}
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="min-h-0 flex-1 overflow-auto bg-background/35">
             {fileLoading ? (
               <div className="grid place-items-center p-8">
                 <Spinner className="text-muted-foreground" />
@@ -1024,7 +1026,7 @@ export function FileViewer({
                   type="button"
                   size="xs"
                   variant="outline"
-                  className="transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                  className="rounded-xl transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                   onClick={() => handleSelectFile(selectedPath)}
                 >
                   Retry
@@ -1056,7 +1058,7 @@ export function FileViewer({
             ) : file ? (
               <pre
                 key={file.path}
-                className="m-0 min-w-max animate-panel-enter py-2 font-mono text-[12px] leading-[1.6]"
+                className="m-0 min-w-max animate-panel-enter py-2.5 font-mono text-[12px] leading-[1.6]"
               >
                 <code>
                   {codeLines.map((line, index) => {
@@ -1064,7 +1066,7 @@ export function FileViewer({
                     return (
                       <div
                         key={index}
-                        className="flex px-2 transition-colors duration-100 hover:bg-accent/40"
+                        className="flex px-2.5 transition-colors duration-100 hover:bg-accent/35"
                       >
                         <span
                           aria-hidden="true"
@@ -1092,7 +1094,7 @@ export function FileViewer({
           </div>
         </div>
       ) : (
-        <div className="flex shrink-0 flex-col items-center gap-1 border-t bg-background/40 px-4 py-6 text-center">
+        <div className="flex shrink-0 flex-col items-center gap-1 rounded-2xl border border-border/50 bg-elevated/45 px-4 py-5 text-center">
           <span className="font-mono text-[11px] text-faint">{"// preview"}</span>
           <p className="text-[12px] text-muted-foreground">
             Select a file from the tree to inspect its contents.
