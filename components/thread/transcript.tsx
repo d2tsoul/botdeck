@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
+import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
 import { ImageCard } from "@/components/ghost/image-card"
 import { PriceCard } from "@/components/ghost/price-card"
 import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
@@ -556,6 +557,7 @@ function AgentMessage({
   const working =
     streaming &&
     parts.every((segment) => segment.parts.every((p) => p.type === "step-start"))
+  const activeAuthor = parts[parts.length - 1]?.author
 
   return (
     <div className="flex flex-col gap-4">
@@ -579,7 +581,11 @@ function AgentMessage({
           )}
           <div className={cn("text-[15px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
             {working && i === 0 ? (
-              <span className="shimmer-text font-mono text-[12px]">working…</span>
+              <BotThinkingSticker
+                botName={segment.author?.name}
+                glyph={segment.author?.glyph}
+                mode="thinking"
+              />
             ) : (
               <Parts
                 parts={segment.parts}
@@ -590,6 +596,15 @@ function AgentMessage({
           </div>
         </div>
       ))}
+      {streaming && !working && (
+        <div className={cn("flex", showAuthor && "pl-[30px]")}>
+          <BotThinkingSticker
+            botName={activeAuthor?.name}
+            glyph={activeAuthor?.glyph}
+            mode="typing"
+          />
+        </div>
+      )}
       {!streaming && (meta?.usage || meta?.model) && (
         <div
           className={cn(
@@ -683,9 +698,12 @@ export function Transcript({
           )
         })}
         {status === "submitted" && last?.role === "user" && (
-          <div className="flex items-center gap-2 pl-[30px] font-mono text-[12px]">
-            <span className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
-            <span className="shimmer-text">booting turn…</span>
+          <div className="flex">
+            <BotThinkingSticker
+              botName={members[0]?.name}
+              glyph={members[0]?.glyph}
+              mode="thinking"
+            />
           </div>
         )}
         {footer}
