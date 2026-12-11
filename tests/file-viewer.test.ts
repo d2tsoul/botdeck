@@ -8,6 +8,8 @@ import {
   fileRowSubtitle,
   filterFileTree,
   flattenWorkspace,
+  isPreviewCloseKey,
+  previewBreadcrumb,
 } from "@/components/workbench/file-viewer"
 import type { WorkspaceFileEntry } from "@/lib/files"
 
@@ -294,5 +296,47 @@ describe("Ghost Files panel", () => {
     expect(opened.map((r) => r.entry.path)).not.toContain("app/api/files")
     const all = flattenWorkspace(SAMPLE_TREE, new Set(), true)
     expect(all.map((r) => r.entry.path)).toContain("app/api/files/route.ts")
+  })
+
+  it("opens previews in a portal modal with a top-right Close button", () => {
+    expect(src).toContain("createPortal(")
+    expect(src).toContain("document.body")
+    expect(src).toContain("fixed inset-0 z-50")
+    expect(src).toContain("bg-black/60 backdrop-blur-[2px]")
+    expect(src).toContain(
+      "max-h-[84vh] w-[90vw] max-w-[920px] animate-panel-enter flex-col overflow-hidden rounded-[24px] bg-[#141416] shadow-[var(--shadow-pop)]"
+    )
+    expect(src).toContain('aria-label="Close file preview"')
+    expect(src).toContain("gh-icon-btn gh-icon-btn-round size-8")
+    // Close sits after the Copy button, at the right end of the header
+    expect(src.indexOf('aria-label="Close file preview"')).toBeGreaterThan(
+      src.indexOf('aria-label="Copy file content"')
+    )
+  })
+
+  it("closes on Escape only", () => {
+    expect(isPreviewCloseKey("Escape")).toBe(true)
+    expect(isPreviewCloseKey("Enter")).toBe(false)
+    expect(src).toContain("isPreviewCloseKey(event.key)")
+  })
+
+  it("keeps no inline preview pane in the sidebar", () => {
+    expect(src).not.toContain("Select a file from the tree to inspect its contents.")
+    expect(src).not.toContain('"max-h-[45%]"')
+    expect(src).not.toContain("window.open(")
+    const workspace = src.indexOf('aria-label="Workspace"')
+    expect(src.slice(workspace, workspace + 80)).toContain("flex min-h-0 flex-1 flex-col")
+  })
+
+  it("breadcrumbs workspace paths and names thread files", () => {
+    expect(previewBreadcrumb({ kind: "workspace", path: "actions/machines.ts" })).toEqual(
+      ["actions", "machines.ts"]
+    )
+    expect(
+      previewBreadcrumb({
+        kind: "thread",
+        file: { id: "1", name: "cat.png", url: "/api/uploads/cat.png", kind: "Picture" },
+      })
+    ).toEqual(["cat.png"])
   })
 })

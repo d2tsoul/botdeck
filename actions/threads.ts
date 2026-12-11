@@ -91,6 +91,23 @@ export async function deleteThread(threadId: string) {
   revalidatePath("/", "layout")
 }
 
+// Swipe left on a thread: hide it from Threads under "Archived (N)"
+export async function archiveThread(threadId: string) {
+  setArchived(threadId, new Date())
+}
+
+export async function unarchiveThread(threadId: string) {
+  setArchived(threadId, null)
+}
+
+function setArchived(threadId: string, archivedAt: Date | null) {
+  db.update(threads)
+    .set({ archivedAt })
+    .where(eq(threads.id, z.string().min(1).parse(threadId)))
+    .run()
+  revalidatePath("/", "layout")
+}
+
 export async function stopThread(threadId: string) {
   return stopRun(threadId)
 }

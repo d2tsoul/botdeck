@@ -20,7 +20,7 @@ import type { NavAgent } from "@/queries/workspace"
 // The two models a Ghost bot runs on, each through its native CLI harness
 export const BOT_MODEL_OPTIONS = [
   { id: "claude", label: "Claude", spec: "harness:claude/claude-opus-5-5" },
-  { id: "agy", label: "Gemini", spec: "harness:agy/gemini-4-neon-high" },
+  { id: "agy", label: "Gemini", spec: "harness:agy/gemini-4-neon-medium" },
 ] as const
 export type BotModelId = (typeof BOT_MODEL_OPTIONS)[number]["id"]
 

@@ -252,11 +252,11 @@ describe("memoized Left Sidebar wiring", () => {
     expect(meter).toContain("invalidateCache(key)")
   })
 
-  it("only revalidates the whole layout when threads are created, deleted or cleared", () => {
+  it("only revalidates the whole layout when threads are created, deleted, archived or cleared", () => {
     const actions = read("actions/threads.ts")
     const rename = actions.slice(actions.indexOf("export async function renameThread"))
     const renameBody = rename.slice(0, rename.indexOf("\n}\n"))
     expect(renameBody).not.toContain('revalidatePath("/", "layout")')
-    expect(actions.match(/revalidatePath\("\/", "layout"\)/g)).toHaveLength(3)
+    expect(actions.match(/revalidatePath\("\/", "layout"\)/g)).toHaveLength(4)
   })
 })

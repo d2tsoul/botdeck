@@ -64,6 +64,13 @@
       "when": 1797100000000,
       "tag": "0008_ghost_memory_and_bot_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797200000000,
+      "tag": "0009_thread_archive",
+      "breakpoints": true
     }
   ]
 }

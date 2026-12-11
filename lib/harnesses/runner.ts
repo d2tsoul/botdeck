@@ -49,7 +49,7 @@ export type HarnessArgsInput = {
 // The model each harness runs on when the spec names none
 export const DEFAULT_HARNESS_MODELS: Record<HarnessId, string> = {
   claude: "claude-opus-5-5",
-  agy: "gemini-4-neon-high",
+  agy: "gemini-4-neon-medium",
 }
 export const DEFAULT_CLAUDE_EFFORT = "medium"
 

@@ -97,6 +97,7 @@ export function getNavigation() {
       title: threads.title,
       preview: threads.preview,
       activeAt: threads.activeAt,
+      archivedAt: threads.archivedAt,
     })
     .from(threads)
     .orderBy(desc(threads.activeAt))
@@ -108,7 +109,13 @@ export function getNavigation() {
   // Each bot's recent threads, newest first
   const agentThreads = new Map<
     string,
-    { id: string; title: string | null; preview: string | null; activeAt: string }[]
+    {
+      id: string
+      title: string | null
+      preview: string | null
+      activeAt: string
+      archivedAt: string | null
+    }[]
   >()
   for (const thread of threadRows) {
     const owner = thread.agentId ?? thread.squadId
@@ -123,6 +130,7 @@ export function getNavigation() {
           title: thread.title,
           preview: thread.preview,
           activeAt: thread.activeAt.toISOString(),
+          archivedAt: thread.archivedAt?.toISOString() ?? null,
         })
         agentThreads.set(thread.agentId, list)
       }
@@ -168,6 +176,7 @@ export function getNavigation() {
     threads: threadRows.slice(0, 60).map((thread) => ({
       ...thread,
       activeAt: thread.activeAt.toISOString(),
+      archivedAt: thread.archivedAt?.toISOString() ?? null,
       busy: running.has(thread.id),
     })),
   }
