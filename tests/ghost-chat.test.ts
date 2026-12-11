@@ -215,12 +215,64 @@ describe("ImageCard live forming", () => {
   it("strips legacy local image markdown from stored replies", () => {
     const reply =
       "Here is your banana:\n\n![Banana](/Users/me/x/banana.jpg)\n\nSaved at [banana.jpg](file:///Users/me/x/banana.jpg)."
-    expect(stripLocalImageMarkdown(reply)).toBe("Here is your banana:\n\nSaved at banana.jpg.")
+    expect(stripLocalImageMarkdown(reply)).toBe("Here is your banana:")
     const safe = "![cat](/api/media/generated/c.png) ![dog](https://x.dev/d.png)"
     expect(stripLocalImageMarkdown(safe)).toBe(safe)
     const out = agentHtml([{ type: "text", text: reply }], false)
     expect(out).not.toContain("/Users/me")
-    expect(out).toContain("Saved at banana.jpg.")
+    expect(out).not.toContain("banana.jpg")
+    expect(out).toContain("Here is your banana:")
+  })
+
+  it("strips 'Saved at' filenames and standalone filename lines from history", () => {
+    const name = "ripe_yellow_banana_1797028604319.jpg"
+    expect(stripLocalImageMarkdown(`Here is your banana! Saved at ${name}.`)).toBe(
+      "Here is your banana!"
+    )
+    expect(stripLocalImageMarkdown(`Here is your banana!\n\n${name}\n\nEnjoy.`)).toBe(
+      "Here is your banana!\n\nEnjoy."
+    )
+    expect(stripLocalImageMarkdown("Saved at .")).toBe("")
+    expect(stripLocalImageMarkdown("See [notes](file:///Users/me/notes.md).")).toBe(
+      "See notes."
+    )
+    const prose = "Saved to your desktop. Let me know if you want a different style."
+    expect(stripLocalImageMarkdown(prose)).toBe(prose)
+  })
+
+  it("renders no model, token, cost or duration footer under a reply", () => {
+    const out = html(
+      React.createElement(AgentMessage, {
+        message: {
+          id: "m",
+          role: "assistant",
+          parts: [{ type: "text", text: "Hi there." }],
+          metadata: {
+            agentId: "a",
+            model: "harness:agy/gemini-4-neon-medium",
+            cost: 0,
+            durationMs: 30_000,
+            usage: { input: 1200, output: 340 },
+          },
+        } as never,
+        members: [{ id: "a", name: "Gemini", role: "bot", glyph: "g", model: null }],
+        streaming: false,
+      })
+    )
+    expect(out).toContain("Hi there.")
+    expect(out).not.toContain("harness:agy")
+    expect(out).not.toContain("$0")
+    expect(out).not.toContain("free · local")
+    expect(out).not.toContain("30.0s")
+    expect(out).not.toMatch(/ in · .* out/)
+  })
+
+  it("tells bots to skip pre-image narration and 'Saved at' filenames", async () => {
+    const { ghostFormattingPrompt } = await import("@/lib/agent/instructions")
+    const prompt = ghostFormattingPrompt()
+    expect(prompt).toMatch(/image tool immediately with no pre-tool narration/)
+    expect(prompt).toContain("I'll share it as soon as it's ready")
+    expect(prompt).toContain('"Saved at ..."')
   })
 })
 

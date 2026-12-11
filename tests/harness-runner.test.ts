@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
   buildHarnessArgs,
+  cleanHarnessImageReply,
   DEFAULT_HARNESS_MODELS,
   harnessSpecString,
   parseHarnessSpec,
@@ -371,9 +372,51 @@ describe("local image markdown", () => {
 
   it("removes captured image tags and file:// links, keeping the prose", () => {
     expect(sanitizeLocalImageMarkdown(REPLY, new Set([FILE]))).toBe(
-      "Here is your banana:\n\nSaved at ripe_yellow_banana_1797027894560.jpg."
+      "Here is your banana:"
     )
-    expect(sanitizeLocalImageMarkdown(`Done: file://${FILE}`, new Set([FILE]))).toBe("Done:")
+    expect(sanitizeLocalImageMarkdown(`Done: file://${FILE}`, new Set([FILE]))).toBe(
+      "Done:"
+    )
+  })
+
+  it("strips captured file links, 'Saved at' sentences and filename lines", () => {
+    const captured = new Set([FILE])
+    const name = "ripe_yellow_banana_1797027894560.jpg"
+    const clean = (text: string) => sanitizeLocalImageMarkdown(text, captured)
+    expect(clean(`![alt](${FILE})`)).toBe("")
+    expect(clean(`[${name}](file://${FILE})`)).toBe("")
+    expect(clean(`Saved at [${name}](file://${FILE}).`)).toBe("")
+    expect(clean(`Here is your banana! Saved at ${name}.`)).toBe("Here is your banana!")
+    expect(
+      clean(`Image saved to \`${name}\`.\nLet me know if you want a different style.`)
+    ).toBe("Let me know if you want a different style.")
+    expect(
+      clean(
+        `Here is your banana!\n\n${name}\n\nLet me know if you want a different style.`
+      )
+    ).toBe("Here is your banana!\n\nLet me know if you want a different style.")
+    expect(clean(`"${name}".`)).toBe("")
+    expect(clean("Saved to your desktop as requested.")).toBe(
+      "Saved to your desktop as requested."
+    )
+    expect(clean("The other.jpg file is untouched.")).toBe(
+      "The other.jpg file is untouched."
+    )
+  })
+
+  it("keeps only the cleaned post-image reply once an image tool started", () => {
+    const captured = new Set([FILE])
+    const filler =
+      "Growing a fresh banana image for you now — I'll share it as soon as it's ready."
+    expect(cleanHarnessImageReply(filler, "", captured)).toBe("")
+    expect(
+      cleanHarnessImageReply(
+        filler,
+        `Here is your banana!\n\nSaved at [x](file://${FILE}).`,
+        captured
+      )
+    ).toBe("Here is your banana!")
+    expect(cleanHarnessImageReply("Just text.", null, new Set())).toBe("Just text.")
   })
 
   it("leaves text alone when nothing was captured or nothing matches", () => {

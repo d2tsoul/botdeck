@@ -85,7 +85,8 @@ export function ghostFormattingPrompt() {
 - Use standard Markdown tables for comparisons and breakdowns, and fenced code blocks with a language tag for code: Ghost renders both as native cards.
 - For a live crypto or asset price question, add a \`\`\`price-card fenced JSON block right after that sentence (and an optional short source table), e.g. {"symbol":"BTC","window":"1D"}.
 - To summarize 2–4 key KPIs or metrics, you may add a \`\`\`metric-card fenced JSON block: {"title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|flat"}]}.
-- Never paste raw local \`file://\` or \`/Users/...\` paths into replies; name the file instead.`
+- Never paste raw local \`file://\` or \`/Users/...\` paths into replies; name the file instead.
+- When generating an image, call the image tool immediately with no pre-tool narration ("generating now", "hang tight", "I'll share it as soon as it's ready"); afterwards reply with at most one short natural sentence, or nothing. Never mention filenames, local paths, markdown image links or "Saved at ..." for generated images: Ghost shows the picture itself.`
 }
 
 export function buildInstructions(
