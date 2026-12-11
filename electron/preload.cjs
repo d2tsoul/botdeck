@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
   setPetPositionFast: (x, y) => ipcRenderer.send("pet:set-position-fast", x, y),
   setIgnoreMouse: (ignore) => ipcRenderer.send("pet:set-ignore-mouse", Boolean(ignore)),
   startPetDrag: () => ipcRenderer.invoke("pet:drag-start"),
+  stepPetDrag: () => ipcRenderer.send("pet:drag-step"),
   endPetDrag: () => ipcRenderer.invoke("pet:drag-end"),
   getAllWorkAreas: () => ipcRenderer.invoke("pet:get-all-work-areas"),
   getVirtualWorkArea: () => ipcRenderer.invoke("pet:get-virtual-work-area"),

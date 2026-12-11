@@ -1,3 +1,7 @@
+import fs from "node:fs"
+import path from "node:path"
+
+
 import { isValidElement, type ReactElement } from "react"
 import { describe, expect, it } from "vitest"
 
@@ -17,6 +21,7 @@ import {
   getElectronQuickMenuRect,
   getPetQuickMenuLayout,
   isOpaquePixel,
+  isPrimaryButtonHeld,
   PET_HIT_ALPHA_THRESHOLD,
   PetStage,
   resolveNextPetId,
@@ -357,5 +362,40 @@ describe("shouldIgnoreMouse click-through", () => {
     expect(shouldIgnoreMouse({ ...idle, dragging: true })).toBe(false)
     expect(shouldIgnoreMouse({ ...idle, menuOpen: true })).toBe(false)
     expect(shouldIgnoreMouse({ menuOpen: true, dragging: true, overCharacter: false })).toBe(false)
+  })
+})
+
+describe("isPrimaryButtonHeld", () => {
+  it("is true only while the primary button bit is set", () => {
+    expect(isPrimaryButtonHeld(0)).toBe(false)
+    expect(isPrimaryButtonHeld(1)).toBe(true)
+    expect(isPrimaryButtonHeld(2)).toBe(false)
+    expect(isPrimaryButtonHeld(3)).toBe(true)
+  })
+})
+
+describe("pet stage drag release failsafes", () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, "../components/pet/pet-stage.tsx"),
+    "utf8"
+  )
+
+  it("ends the drag on pointermove once the primary button is no longer held", () => {
+    expect(source).toMatch(
+      /if \(!isPrimaryButtonHeld\(event\.buttons\)\) \{\s+cancelActiveDrag\(event\.nativeEvent\)/
+    )
+  })
+
+  it("listens on window for release, cancel, blur and Escape while dragging", () => {
+    expect(source).toContain('["pointerup", "mouseup", "pointercancel", "blur"] as const')
+    expect(source).toContain('window.addEventListener("keydown", onKeyDown)')
+    expect(source).toContain('if (event.key === "Escape") cancelActiveDrag(event)')
+  })
+
+  it("steps the native drag per pointermove and always tells main the drag ended", () => {
+    expect(source).toContain("stepPetDrag()")
+    expect(source).toContain("getDesktopBridge()?.setIgnoreMouse?.(true)")
+    expect(source).toContain("void readDesktop(getDesktopBridge()?.endPetDrag)")
+    expect(source).toContain("readDesktop(desktop?.endPetDrag ?? desktop?.getPetBounds)")
   })
 })
