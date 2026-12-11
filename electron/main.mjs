@@ -37,10 +37,9 @@ const state = {
   quitting: false,
   // createPetWindow starts the pet click-through
   petIgnoreMouse: true,
+  // { grabOffset } while a drag is active
   drag: null,
 }
-
-const PET_DRAG_INTERVAL_MS = 16
 
 const alive = (win) => Boolean(win && !win.isDestroyed())
 
@@ -80,30 +79,29 @@ function setPetIgnoreMouse(ignore) {
   state.pet.setIgnoreMouseEvents(next, { forward: true })
 }
 
-// Follow the OS cursor directly: immune to mixed-DPI renderer screenX drift
+// Records where she was grabbed; she only moves when the renderer reports a
+// pointermove (pet:drag-step), so she can never chase the cursor on her own
 function startPetDrag() {
-  stopPetDrag()
   if (!alive(state.pet)) return null
   const cursor = screen.getCursorScreenPoint()
   const bounds = state.pet.getBounds()
-  const grabOffset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+  state.drag = { grabOffset: { x: cursor.x - bounds.x, y: cursor.y - bounds.y } }
   setPetIgnoreMouse(false)
-  state.drag = setInterval(() => {
-    if (!alive(state.pet)) return stopPetDrag()
-    const point = screen.getCursorScreenPoint()
-    movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)
-  }, PET_DRAG_INTERVAL_MS)
   return bounds
 }
 
-function stopPetDrag() {
-  if (state.drag) clearInterval(state.drag)
-  state.drag = null
+// Reads the OS cursor directly: immune to mixed-DPI renderer screenX drift
+function stepPetDrag() {
+  if (!state.drag || !alive(state.pet)) return
+  const { grabOffset } = state.drag
+  const point = screen.getCursorScreenPoint()
+  movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)
 }
 
-// Leaves her exactly where she was dropped
+// Idempotent: leaves her where she was dropped and restores click-through
 function endPetDrag() {
-  stopPetDrag()
+  state.drag = null
+  setPetIgnoreMouse(true)
   return alive(state.pet) ? state.pet.getBounds() : null
 }
 
@@ -169,9 +167,12 @@ async function openPet() {
   })
   state.pet.on("show", syncPetState)
   state.pet.on("hide", syncPetState)
+  // Failsafes: losing focus or hiding always releases the drag
+  state.pet.on("blur", endPetDrag)
+  state.pet.on("hide", endPetDrag)
   state.petIgnoreMouse = true
   state.pet.on("closed", () => {
-    stopPetDrag()
+    state.drag = null
     state.pet = null
     syncPetState()
   })
@@ -229,6 +230,7 @@ function registerIpc() {
   ipcMain.on("pet:set-position-fast", (_e, x, y) => void movePetTo(Number(x), Number(y)))
   ipcMain.on("pet:set-ignore-mouse", (_e, ignore) => setPetIgnoreMouse(ignore))
   ipcMain.handle("pet:drag-start", () => startPetDrag())
+  ipcMain.on("pet:drag-step", () => stepPetDrag())
   ipcMain.handle("pet:drag-end", () => endPetDrag())
   ipcMain.handle("pet:get-all-work-areas", () => allWorkAreas())
   ipcMain.handle("pet:get-virtual-work-area", () => computeVirtualWorkArea(allWorkAreas()))
@@ -283,7 +285,7 @@ function createTray() {
 
 async function shutdown(code) {
   state.quitting = true
-  stopPetDrag()
+  state.drag = null
   for (const win of [state.pet, state.main]) if (alive(win)) win.destroy()
   state.tray?.destroy()
   state.tray = null

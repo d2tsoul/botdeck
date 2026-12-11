@@ -121,6 +121,7 @@ type BotdeckDesktopBridge = {
   setPetRoaming?: (enabled: boolean) => unknown
   setIgnoreMouse?: (ignore: boolean) => void
   startPetDrag?: () => MaybePromise<DesktopWorkArea | null>
+  stepPetDrag?: () => void
   endPetDrag?: () => MaybePromise<DesktopWorkArea | null>
 }
 
@@ -177,6 +178,11 @@ function sendDesktopMoveBy(dx: number, dy: number) {
   const desktop = getDesktopBridge()
   if (desktop?.movePetByFast) desktop.movePetByFast(dx, dy)
   else void desktop?.movePetBy?.(dx, dy)
+}
+
+// PointerEvent.buttons bitmask: bit 0 is the primary (left) button
+export function isPrimaryButtonHeld(buttons: number): boolean {
+  return (buttons & 1) === 1
 }
 
 // Canvas alpha (0-255) above which a pixel belongs to her silhouette
@@ -389,6 +395,8 @@ export function PetStage({
     lastClientY: number
     didDrag: boolean
   } | null>(null)
+  // Removes the window-level drag release failsafes while a drag is active
+  const detachDragFailsafesRef = React.useRef<(() => void) | null>(null)
 
   React.useEffect(() => {
     activityRef.current = activityState === "idle" ? null : activityState
@@ -819,7 +827,25 @@ export function PetStage({
       lastClientY: event.clientY,
       didDrag: false,
     }
+    attachDragFailsafes()
     syncIgnoreMouse()
+  }
+
+  // Releasing anywhere, blurring the window or pressing Escape always ends the
+  // drag, even when the canvas never sees its pointerup
+  const attachDragFailsafes = () => {
+    detachDragFailsafesRef.current?.()
+    const release = (event: Event) => cancelActiveDrag(event)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancelActiveDrag(event)
+    }
+    const events = ["pointerup", "mouseup", "pointercancel", "blur"] as const
+    for (const name of events) window.addEventListener(name, release)
+    window.addEventListener("keydown", onKeyDown)
+    detachDragFailsafesRef.current = () => {
+      for (const name of events) window.removeEventListener(name, release)
+      window.removeEventListener("keydown", onKeyDown)
+    }
   }
 
   const startDrag = () => {
@@ -855,6 +881,11 @@ export function PetStage({
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragPointerRef.current
     if (drag && drag.pointerId === event.pointerId) {
+      // The release was missed (blur, edge of screen...): never keep dragging
+      if (!isPrimaryButtonHeld(event.buttons)) {
+        cancelActiveDrag(event.nativeEvent)
+        return
+      }
       const totalDist =
         mode === "electron"
           ? Math.hypot(
@@ -871,7 +902,11 @@ export function PetStage({
         startDrag()
       }
 
-      if (drag.didDrag && !nativeDragRef.current) {
+      const stepPetDrag = getDesktopBridge()?.stepPetDrag
+      if (drag.didDrag && mode === "electron" && nativeDragRef.current && stepPetDrag) {
+        // Main moves her to the OS cursor, once per real pointermove
+        stepPetDrag()
+      } else if (drag.didDrag) {
         if (mode === "electron") {
           const dx = event.screenX - drag.lastScreenX
           const dy = event.screenY - drag.lastScreenY
@@ -923,30 +958,60 @@ export function PetStage({
   const finishPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragPointerRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
+    endActiveDrag(event.timeStamp, !drag.didDrag)
+  }
+
+  // Ends a drag missed by the canvas (window release, blur, Escape, no buttons)
+  const cancelActiveDrag = (event: Event) => endActiveDrag(event.timeStamp, false)
+
+  // Single teardown for every way a pointer session can end
+  const endActiveDrag = (timeStamp: number, clicked: boolean) => {
+    const drag = dragPointerRef.current
+    if (!drag) return
+    detachDragFailsafesRef.current?.()
+    detachDragFailsafesRef.current = null
     dragPointerRef.current = null
     draggingRef.current = false
-    const nativeDrag = nativeDragRef.current
     nativeDragRef.current = false
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
+    const canvas = canvasRef.current
+    if (canvas?.hasPointerCapture?.(drag.pointerId)) {
+      canvas.releasePointerCapture(drag.pointerId)
     }
-    syncIgnoreMouse()
+    if (mode === "electron") {
+      // Main's endPetDrag restores click-through; mirror it so hovering her
+      // silhouette again is what re-enables hit-testing
+      ignoreMouseRef.current = true
+      getDesktopBridge()?.setIgnoreMouse?.(true)
+      setPointerOverCharacter(false)
+    } else {
+      syncIgnoreMouse()
+    }
     if (!drag.didDrag) {
-      triggerReaction("jumping", "❤️")
+      if (mode === "electron") void readDesktop(getDesktopBridge()?.endPetDrag)
+      if (clicked) triggerReaction("jumping", "❤️")
       return
     }
     // Event timestamps share performance.now()'s clock used by the rAF loop
-    restUntilRef.current = event.timeStamp + DROP_REST_MS
-    if (mode === "electron") void resyncDesktopPosition(nativeDrag)
+    restUntilRef.current = timeStamp + DROP_REST_MS
+    if (mode === "electron") void resyncDesktopPosition()
   }
 
+  // Never leave a drag (or its window listeners) behind on unmount
+  React.useEffect(
+    () => () => {
+      detachDragFailsafesRef.current?.()
+      detachDragFailsafesRef.current = null
+      if (dragPointerRef.current) void readDesktop(getDesktopBridge()?.endPetDrag)
+    },
+    []
+  )
+
   // After a drag the OS window may have been clamped onto another monitor;
-  // resume roaming from where it actually is
-  const resyncDesktopPosition = async (nativeDrag: boolean) => {
+  // resume roaming from where it actually is. endPetDrag is idempotent, so it
+  // is always called to guarantee main released the drag
+  const resyncDesktopPosition = async () => {
     const desktop = getDesktopBridge()
-    const bounds = await readDesktop(
-      nativeDrag ? desktop?.endPetDrag : desktop?.getPetBounds
-    )
+    const bounds = await readDesktop(desktop?.endPetDrag ?? desktop?.getPetBounds)
     if (!isUsableArea(bounds) || draggingRef.current) return
     posRef.current = { x: bounds.x, y: bounds.y }
     roamRef.current = { ...roamRef.current, x: bounds.x }

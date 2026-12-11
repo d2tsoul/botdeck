@@ -192,15 +192,15 @@ export async function createPetWindow({ baseUrl, unlockUrl, petId, preloadPath, 
   // Transparent pixels must never steal clicks, scrolls or hovers from apps
   // underneath; the page turns hit-testing back on over her silhouette only
   win.setIgnoreMouseEvents(true, { forward: true })
+  // "floating" (not "screen-saver") keeps her above apps without ever covering
+  // macOS system dialogs, Spotlight or Force Quit
+  win.setAlwaysOnTop(true, "floating")
   if (process.platform === "darwin") {
-    // Above fullscreen apps and on every Desktop Space / monitor
-    win.setAlwaysOnTop(true, "screen-saver", 1)
+    // On every Desktop Space / monitor, including over fullscreen apps
     win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,
       skipTransformProcessType: true,
     })
-  } else {
-    win.setAlwaysOnTop(true, "floating")
   }
   win.once("ready-to-show", () => win.showInactive())
 

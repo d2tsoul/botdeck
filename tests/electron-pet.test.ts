@@ -508,8 +508,9 @@ describe("pet window click-through and Spaces", () => {
     expect(source).toContain("win.setIgnoreMouseEvents(true, { forward: true })")
   })
 
-  it("floats above fullscreen apps on every macOS Space", () => {
-    expect(source).toContain('win.setAlwaysOnTop(true, "screen-saver", 1)')
+  it("floats at the safe level on every macOS Space without covering system dialogs", () => {
+    expect(source).toContain('win.setAlwaysOnTop(true, "floating")')
+    expect(source).not.toContain(`"screen-saver",`)
     expect(source).toMatch(/visibleOnFullScreen: true,\s+skipTransformProcessType: true/)
   })
 })
@@ -530,25 +531,55 @@ describe("electron main click-through and native drag wiring", () => {
     expect(main).toContain("state.pet.setIgnoreMouseEvents(next, { forward: true })")
   })
 
-  it("drags by following the OS cursor and stops on drag-end", () => {
+  const fnBody = (name: string) => {
+    const start = main.indexOf(`function ${name}(`)
+    expect(start).toBeGreaterThanOrEqual(0)
+    return main.slice(start, main.indexOf("\n}\n", start))
+  }
+
+  it("never runs a timer loop that chases the cursor on its own", () => {
+    expect(main).not.toMatch(/setInterval|clearInterval|PET_DRAG_INTERVAL_MS/)
+    expect(fnBody("startPetDrag")).toContain(
+      "state.drag = { grabOffset: { x: cursor.x - bounds.x, y: cursor.y - bounds.y } }"
+    )
+    expect(fnBody("startPetDrag")).toContain("setPetIgnoreMouse(false)")
+  })
+
+  it("moves her to the OS cursor only on a pet:drag-step while a drag is active", () => {
     expect(main).toContain('ipcMain.handle("pet:drag-start", () => startPetDrag())')
+    expect(main).toContain('ipcMain.on("pet:drag-step", () => stepPetDrag())')
+    const step = fnBody("stepPetDrag")
+    expect(step).toContain("if (!state.drag || !alive(state.pet)) return")
+    expect(step).toContain("screen.getCursorScreenPoint()")
+    expect(step).toContain("movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)")
+  })
+
+  it("endPetDrag clears the drag and restores click-through", () => {
     expect(main).toContain('ipcMain.handle("pet:drag-end", () => endPetDrag())')
-    expect(main).toContain("movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)")
-    expect(main).toContain("const PET_DRAG_INTERVAL_MS = 16")
+    const end = fnBody("endPetDrag")
+    expect(end).toContain("state.drag = null")
+    expect(end).toContain("setPetIgnoreMouse(true)")
+  })
+
+  it("releases the drag when the pet window blurs or hides", () => {
+    expect(main).toContain('state.pet.on("blur", endPetDrag)')
+    expect(main).toContain('state.pet.on("hide", endPetDrag)')
   })
 })
 
 describe("preload click-through and drag bridge", () => {
-  it("sends setIgnoreMouse fire-and-forget and invokes drag start/end", () => {
+  it("sends setIgnoreMouse and drag steps fire-and-forget and invokes drag start/end", () => {
     const { bridge, calls } = loadPreloadBridge()
     bridge.setIgnoreMouse(1)
     bridge.setIgnoreMouse(false)
     bridge.startPetDrag()
+    bridge.stepPetDrag()
     bridge.endPetDrag()
     expect(calls).toEqual([
       { kind: "send", channel: "pet:set-ignore-mouse", args: [true] },
       { kind: "send", channel: "pet:set-ignore-mouse", args: [false] },
       { kind: "invoke", channel: "pet:drag-start", args: [] },
+      { kind: "send", channel: "pet:drag-step", args: [] },
       { kind: "invoke", channel: "pet:drag-end", args: [] },
     ])
   })
