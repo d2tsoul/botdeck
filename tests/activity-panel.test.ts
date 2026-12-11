@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest"
+import path from "node:path"
 
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { listAgentRoutines } from "@/actions/routines"
 import {
   findWorkerForIssue,
   formatHarnessBadge,
@@ -9,6 +15,35 @@ import {
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
+import * as schema from "@/db/schema"
+import { agents, routines } from "@/db/schema"
+
+const current = vi.hoisted(() => ({
+  conn: null as null | { sqlite: Database.Database; db: ReturnType<typeof drizzle> },
+}))
+
+vi.mock("@/db", () => ({
+  DATA_DIR: "/tmp",
+  DB_PATH: ":memory:",
+  get db() {
+    return current.conn!.db
+  },
+  get sqlite() {
+    return current.conn!.sqlite
+  },
+}))
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+}))
+
+function openTestDb() {
+  const sqlite = new Database(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+  migrate(db, { migrationsFolder: path.join(process.cwd(), "db", "migrations") })
+  return { sqlite, db }
+}
 
 function makeWorker(overrides: Partial<WorkerView> & { id: string }): WorkerView {
   return {
@@ -147,5 +182,86 @@ describe("worker routing and ownership helpers", () => {
     expect(isWorkerOwnedByAgent(worker, null)).toBe(false)
     expect(isWorkerOwnedByAgent(worker, undefined)).toBe(false)
     expect(isWorkerOwnedByAgent(worker, "")).toBe(false)
+  })
+})
+
+describe("listAgentRoutines", () => {
+  let conn: ReturnType<typeof openTestDb>
+
+  beforeEach(() => {
+    conn = openTestDb()
+    current.conn = conn
+  })
+
+  afterEach(() => {
+    conn.sqlite.close()
+    current.conn = null
+  })
+
+  it("returns only the requested agent's routines with scheduleLabel, enabled, and running", async () => {
+    const base = Date.UTC(2026, 0, 1)
+    conn.db
+      .insert(agents)
+      .values([
+        { id: "agent-1", name: "Nova", role: "Engineer", glyph: "g1" },
+        { id: "agent-2", name: "Scout", role: "Research", glyph: "g2" },
+      ])
+      .run()
+
+    conn.db
+      .insert(routines)
+      .values([
+        {
+          id: "rt-1",
+          name: "Morning triage",
+          agentId: "agent-1",
+          prompt: "Check open issues",
+          schedule: { kind: "daily", time: "09:00" },
+          enabled: true,
+          createdAt: new Date(base),
+        },
+        {
+          id: "rt-2",
+          name: "Hourly pulse",
+          agentId: "agent-1",
+          prompt: "Check build status",
+          schedule: { kind: "hourly", every: 2 },
+          enabled: false,
+          createdAt: new Date(base + 1000),
+        },
+        {
+          id: "rt-other",
+          name: "Other agent routine",
+          agentId: "agent-2",
+          prompt: "Digest",
+          schedule: { kind: "weekdays", time: "08:30" },
+          enabled: true,
+          createdAt: new Date(base),
+        },
+      ])
+      .run()
+
+    const list = await listAgentRoutines("agent-1")
+    expect(list).toEqual([
+      {
+        id: "rt-1",
+        name: "Morning triage",
+        scheduleLabel: "Every day at 09:00",
+        enabled: true,
+        running: false,
+      },
+      {
+        id: "rt-2",
+        name: "Hourly pulse",
+        scheduleLabel: "Every 2 hours",
+        enabled: false,
+        running: false,
+      },
+    ])
+  })
+
+  it("returns an empty list when the agent has no routines and rejects blank agentId", async () => {
+    expect(await listAgentRoutines("agent-none")).toEqual([])
+    await expect(listAgentRoutines("   ")).rejects.toThrow()
   })
 })

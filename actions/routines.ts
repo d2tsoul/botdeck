@@ -1,6 +1,6 @@
 "use server"
 
-import { eq } from "drizzle-orm"
+import { asc, eq } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 
@@ -12,10 +12,40 @@ import {
   squads,
   type RoutineSchedule,
 } from "@/db/schema"
-import { runRoutine, threadHref } from "@/lib/routines"
-import { nextRun } from "@/lib/schedule"
+import { isRoutineRunning, runRoutine, threadHref } from "@/lib/routines"
+import { describeSchedule, nextRun } from "@/lib/schedule"
 
 const idSchema = z.string().trim().min(1).max(40)
+
+export type AgentRoutineSummary = {
+  id: string
+  name: string
+  scheduleLabel: string
+  enabled: boolean
+  running: boolean
+}
+
+export async function listAgentRoutines(agentId: string): Promise<AgentRoutineSummary[]> {
+  const parsedAgentId = idSchema.parse(agentId)
+  return db
+    .select({
+      id: routines.id,
+      name: routines.name,
+      schedule: routines.schedule,
+      enabled: routines.enabled,
+    })
+    .from(routines)
+    .where(eq(routines.agentId, parsedAgentId))
+    .orderBy(asc(routines.createdAt))
+    .all()
+    .map((routine) => ({
+      id: routine.id,
+      name: routine.name,
+      scheduleLabel: describeSchedule(routine.schedule),
+      enabled: routine.enabled,
+      running: isRoutineRunning(routine.id),
+    }))
+}
 
 function load(id: string) {
   const routine = db

@@ -16,8 +16,14 @@ import {
   XIcon,
 } from "lucide-react"
 
+import {
+  listAgentRoutines,
+  setRoutineEnabled,
+  type AgentRoutineSummary,
+} from "@/actions/routines"
 import { Glyph } from "@/components/glyph"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -238,7 +244,15 @@ export function ActivityPanel({
     []
   )
   const [loading, setLoading] = React.useState(Boolean(agentId))
+  const [routinesState, setRoutinesState] = React.useState<{
+    agentId: string | null
+    items: AgentRoutineSummary[]
+  }>({ agentId: null, items: [] })
+  const [togglingRoutineId, setTogglingRoutineId] = React.useState<string | null>(null)
   const [localTick, setLocalTick] = React.useState(0)
+
+  const routines = routinesState.agentId === agentId ? routinesState.items : []
+  const routinesLoading = Boolean(agentId) && routinesState.agentId !== agentId
 
   // Inline "+ Spawn" form state
   const [spawnOpen, setSpawnOpen] = React.useState(false)
@@ -288,6 +302,31 @@ export function ActivityPanel({
       cancelled = true
       controller.abort()
       window.clearInterval(timer)
+    }
+  }, [agentId, refreshKey, localTick])
+
+  React.useEffect(() => {
+    if (!agentId) return
+
+    let cancelled = false
+
+    const fetchRoutines = async () => {
+      try {
+        const rows = await listAgentRoutines(agentId)
+        if (!cancelled) setRoutinesState({ agentId, items: rows })
+      } catch {
+        if (!cancelled) {
+          setRoutinesState((current) =>
+            current.agentId === agentId ? current : { agentId, items: [] }
+          )
+        }
+      }
+    }
+
+    void fetchRoutines()
+
+    return () => {
+      cancelled = true
     }
   }, [agentId, refreshKey, localTick])
 
@@ -376,6 +415,34 @@ export function ActivityPanel({
       })
     } finally {
       setAttachingId(null)
+    }
+  }
+
+  const handleToggleRoutine = async (routine: AgentRoutineSummary, enabled: boolean) => {
+    if (togglingRoutineId) return
+    setTogglingRoutineId(routine.id)
+    setRoutinesState((current) => ({
+      ...current,
+      items: current.items.map((item) =>
+        item.id === routine.id ? { ...item, enabled } : item
+      ),
+    }))
+    try {
+      await setRoutineEnabled(routine.id, enabled)
+    } catch (error) {
+      setRoutinesState((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === routine.id ? { ...item, enabled: routine.enabled } : item
+        ),
+      }))
+      toast.add({
+        type: "error",
+        title: "Couldn't update routine",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      setTogglingRoutineId(null)
     }
   }
 
@@ -641,6 +708,11 @@ export function ActivityPanel({
           <div className="flex items-center gap-1.5">
             <AlarmClockIcon className="size-3.5 text-muted-foreground" />
             <h3 className="text-[12.5px] font-medium text-foreground">Routines</h3>
+            {routines.length > 0 && (
+              <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {routines.length}
+              </span>
+            )}
           </div>
           <Link
             href="/routines"
@@ -650,9 +722,61 @@ export function ActivityPanel({
             <ArrowUpRightIcon className="size-3" />
           </Link>
         </div>
-        <p className="text-[12px] text-muted-foreground">
-          Schedule recurring runs for {agent.name} in Routines.
-        </p>
+
+        {routinesLoading && routines.length === 0 ? (
+          <div className="flex items-center justify-center py-3">
+            <Spinner className="size-4 text-muted-foreground" />
+          </div>
+        ) : routines.length === 0 ? (
+          <p className="text-[12px] text-muted-foreground">
+            No routines scheduled for {agent.name} yet.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {routines.map((routine) => (
+              <div
+                key={routine.id}
+                className="flex items-center gap-2.5 rounded-xl border border-border/50 bg-surface/65 px-2.5 py-2"
+              >
+                <span
+                  aria-label={
+                    routine.running ? "Running" : routine.enabled ? "Enabled" : "Paused"
+                  }
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    routine.running
+                      ? "animate-pulse-dot bg-emerald-400 text-emerald-400"
+                      : routine.enabled
+                        ? "bg-rigel/80"
+                        : "bg-muted-foreground/35"
+                  )}
+                />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span
+                    className={cn(
+                      "truncate text-[12px] leading-snug font-medium",
+                      routine.enabled ? "text-foreground/90" : "text-muted-foreground"
+                    )}
+                  >
+                    {routine.name}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-muted-foreground">
+                    {routine.scheduleLabel}
+                    {routine.running ? " · running" : ""}
+                  </span>
+                </div>
+                <Checkbox
+                  checked={routine.enabled}
+                  disabled={togglingRoutineId === routine.id}
+                  aria-label={`Toggle ${routine.name}`}
+                  onCheckedChange={(checked) =>
+                    void handleToggleRoutine(routine, Boolean(checked))
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Compact Issues Summary Footer Button */}
