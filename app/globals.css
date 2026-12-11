@@ -12,34 +12,35 @@
  *
  * Two accents, named after Orion: Rigel (cool, the brand and focus color)
  * and Betelgeuse (warm, for hand-offs and attention). Everything else is
- * a near-neutral ramp with a faint blue cast, separated by hairlines.
+ * a pure matte neutral ramp (no blue cast), separated by hairlines.
  * ─────────────────────────────────────────────────────────────────── */
 
 :root {
   --radius: 0.4rem;
 
-  --background: oklch(0.985 0.002 250);
-  --foreground: oklch(0.2 0.01 260);
-  --surface: oklch(1 0 0);
-  --elevated: oklch(0.97 0.003 250);
+  /* Clean matte light neutral */
+  --background: #ffffff;
+  --foreground: #17171a;
+  --surface: #f6f6f8;
+  --elevated: #ededf1;
   --card: var(--surface);
   --card-foreground: var(--foreground);
-  --popover: oklch(1 0 0);
+  --popover: #ffffff;
   --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.22 0.012 260);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.955 0.004 250);
+  --primary: #17171a;
+  --primary-foreground: #fafafa;
+  --secondary: #ededf1;
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.955 0.004 250);
-  --muted-foreground: oklch(0.52 0.012 260);
-  --faint: oklch(0.68 0.01 260);
-  --accent: oklch(0.94 0.008 245);
+  --muted: #ededf1;
+  --muted-foreground: #6b6b73;
+  --faint: #9d9da5;
+  --accent: #e6e6eb;
   --accent-foreground: var(--foreground);
 
-  --border: oklch(0.2 0.02 260 / 10%);
-  --hairline: oklch(0.2 0.02 260 / 7%);
-  --input: oklch(0.2 0.02 260 / 14%);
+  --border: rgba(0, 0, 0, 0.07);
+  --hairline: rgba(0, 0, 0, 0.05);
+  --input: rgba(0, 0, 0, 0.12);
   --ring: oklch(0.6 0.15 240);
 
   --rigel: oklch(0.56 0.16 242);
@@ -50,32 +51,33 @@
   --warn: oklch(0.7 0.15 75);
   --destructive: oklch(0.58 0.21 25);
 
-  --grid-dot: oklch(0.2 0.02 260 / 9%);
+  --grid-dot: rgba(0, 0, 0, 0.08);
 }
 
+/* Calm pure matte charcoal: neutral near-black, no blue cast */
 .dark {
-  --background: oklch(0.155 0.006 265);
-  --foreground: oklch(0.945 0.005 250);
-  --surface: oklch(0.175 0.007 265);
-  --elevated: oklch(0.205 0.008 265);
+  --background: #0e0e10;
+  --foreground: #ececee;
+  --surface: #131316;
+  --elevated: #1b1b1f;
   --card: var(--surface);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.2 0.008 265);
+  --popover: #1b1b1f;
   --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.95 0.005 250);
-  --primary-foreground: oklch(0.17 0.008 265);
-  --secondary: oklch(0.23 0.008 265);
+  --primary: #ececee;
+  --primary-foreground: #131316;
+  --secondary: #1b1b1f;
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.225 0.008 265);
-  --muted-foreground: oklch(0.66 0.012 260);
-  --faint: oklch(0.5 0.012 260);
-  --accent: oklch(0.25 0.012 260);
+  --muted: #1b1b1f;
+  --muted-foreground: #9a9aa2;
+  --faint: #6a6a72;
+  --accent: #242429;
   --accent-foreground: var(--foreground);
 
-  --border: oklch(1 0 0 / 8%);
-  --hairline: oklch(1 0 0 / 5.5%);
-  --input: oklch(1 0 0 / 11%);
+  --border: rgba(255, 255, 255, 0.07);
+  --hairline: rgba(255, 255, 255, 0.05);
+  --input: rgba(255, 255, 255, 0.1);
   --ring: oklch(0.75 0.13 235);
 
   --rigel: oklch(0.79 0.12 232);
@@ -86,7 +88,7 @@
   --warn: oklch(0.82 0.14 80);
   --destructive: oklch(0.68 0.19 24);
 
-  --grid-dot: oklch(1 0 0 / 6.5%);
+  --grid-dot: rgba(255, 255, 255, 0.06);
 }
 
 @theme inline {

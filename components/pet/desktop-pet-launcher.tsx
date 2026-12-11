@@ -225,7 +225,22 @@ const PET_TABS: ReadonlyArray<AnimatedTabItem<CompanionPetId>> = COMPANION_PET_I
 const PET_ACTION_CLASS =
   "inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background/80 px-2 text-[11.5px] font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-input hover:bg-accent active:scale-[0.97] disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100"
 
-export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) {
+export type CompanionPetControls = {
+  isElectron: boolean
+  activePetId: CompanionPetId
+  activeMeta: PetDisplayMeta
+  visible: boolean
+  openingChat: boolean
+  selectPet: (petId: CompanionPetId) => void
+  openChat: () => Promise<void>
+  toggleFloatingPet: () => void
+}
+
+// Live companion pet controls, synced with the Electron pet window when present
+// and with the browser floating pet (localStorage + same-tab events) otherwise
+export function useCompanionPet({
+  onNavigate,
+}: { onNavigate?: () => void } = {}): CompanionPetControls {
   const router = useRouter()
   const browserState = useBrowserPetState()
   const { isElectron } = browserState
@@ -236,7 +251,7 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
   const [openingChat, setOpeningChat] = React.useState(false)
   const activeMeta = getPetDisplayMeta(activePetId)
 
-  const handleSelectPet = (petId: CompanionPetId) => {
+  const selectPet = (petId: CompanionPetId) => {
     writeBrowserPetState({ petId })
     const desktop = getDesktopBridge()
     if (desktop?.isElectron) {
@@ -245,7 +260,7 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
     }
   }
 
-  const handleOpenChat = async () => {
+  const openChat = async () => {
     if (openingChat) return
     setOpeningChat(true)
     try {
@@ -274,7 +289,7 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
     }
   }
 
-  const handleToggleFloatingPet = () => {
+  const toggleFloatingPet = () => {
     const desktop = getDesktopBridge()
     if (desktop?.isElectron) {
       void Promise.resolve(desktop.togglePet?.()).catch(() => {})
@@ -282,6 +297,29 @@ export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) 
     }
     writeBrowserPetState({ petId: activePetId, visible: !visible })
   }
+
+  return {
+    isElectron,
+    activePetId,
+    activeMeta,
+    visible,
+    openingChat,
+    selectPet,
+    openChat,
+    toggleFloatingPet,
+  }
+}
+
+export function DesktopPetLauncher({ onNavigate }: { onNavigate?: () => void }) {
+  const {
+    activePetId,
+    activeMeta,
+    visible,
+    openingChat,
+    selectPet: handleSelectPet,
+    openChat: handleOpenChat,
+    toggleFloatingPet: handleToggleFloatingPet,
+  } = useCompanionPet({ onNavigate })
 
   return (
     <div className="border-t px-2.5 py-2.5">

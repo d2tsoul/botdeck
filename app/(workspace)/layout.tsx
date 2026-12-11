@@ -8,7 +8,6 @@ import { WorkspaceProvider } from "@/components/workspace/context"
 import { MobileNav } from "@/components/workspace/mobile-nav"
 import { NotificationsProvider } from "@/components/workspace/notifier"
 import { Sidebar } from "@/components/workspace/sidebar"
-import { StatusBar } from "@/components/workspace/status-bar"
 import { getNavigation, getSystemStatus } from "@/queries/workspace"
 
 export default async function WorkspaceLayout({
@@ -22,17 +21,14 @@ export default async function WorkspaceLayout({
   return (
     <WorkspaceProvider nav={nav} status={status}>
       <NotificationsProvider>
-        <div className="flex h-svh flex-col">
-          <div className="flex min-h-0 flex-1">
-            <div className="hidden w-[256px] shrink-0 border-r md:flex">
-              <Sidebar />
-            </div>
-            <main className="flex min-w-0 flex-1 flex-col">
-              <MobileNav />
-              {children}
-            </main>
+        <div className="flex h-svh">
+          <div className="hidden shrink-0 border-r border-border/60 md:flex">
+            <Sidebar />
           </div>
-          <StatusBar />
+          <main className="flex min-w-0 flex-1 flex-col">
+            <MobileNav />
+            {children}
+          </main>
         </div>
         <CommandPalette />
         <AgentDialog />
