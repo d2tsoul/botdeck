@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 
 import { setCached, useCachedFetch } from "@/lib/client-cache"
@@ -159,50 +158,9 @@ export const NowPlaying = React.memo(function NowPlaying({
     }
   }
 
-  // Not connected yet: the same full card silhouette, with Play leading to
-  // Settings → Music to connect Spotify
-  if (!connected) {
-    return (
-      <section aria-label="Now playing" className={cn(CARD_CLASS, className)}>
-        <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className={ART_CLASS}>
-            <MusicNote />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-medium">Spotify</span>
-            <span className="truncate text-[12px] text-[var(--ink-muted,#9A9AA0)]">
-              Connect in Settings
-            </span>
-          </span>
-        </div>
-        <div aria-hidden="true" className={RAIL_CLASS} />
-        <div className="flex items-center justify-center gap-3">
-          <button type="button" aria-label="Previous" className={KEY_CLASS} disabled>
-            <KeyIcon>
-              <path d="M19 20 9 12l10-8z" />
-              <path d="M5 19V5" />
-            </KeyIcon>
-          </button>
-          <Link
-            href="/settings?section=music"
-            aria-label="Play"
-            title="Connect Spotify in Settings"
-            className={PLAY_CLASS}
-          >
-            <KeyIcon>
-              <path d="M6.5 4 20 12 6.5 20z" />
-            </KeyIcon>
-          </Link>
-          <button type="button" aria-label="Next" className={KEY_CLASS} disabled>
-            <KeyIcon>
-              <path d="M5 4l10 8-10 8z" />
-              <path d="M19 5v14" />
-            </KeyIcon>
-          </button>
-        </div>
-      </section>
-    )
-  }
+  // Not connected (or status still loading): render nothing so the sidebar
+  // stays clean; the player only appears once Spotify is connected
+  if (!connected) return null
 
   const track = state?.track ?? null
   const trackKey = track ? `${track.title}·${track.artist}` : "idle"
