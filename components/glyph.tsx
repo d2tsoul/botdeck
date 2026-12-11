@@ -12,7 +12,8 @@ function Sky({
   y?: number
   size?: number
 }) {
-  const { hue, stars, edges } = glyphSpec(seed)
+  // Monochrome: Ghost avatars are neutral greys, never coloured
+  const { stars, edges } = glyphSpec(seed)
   return (
     <svg
       x={x}
@@ -22,13 +23,9 @@ function Sky({
       viewBox="0 0 32 32"
       preserveAspectRatio="xMidYMid slice"
     >
-      <rect width="32" height="32" fill={`oklch(0.25 0.06 ${hue})`} />
-      <rect width="32" height="18" fill={`oklch(0.32 0.07 ${hue} / 0.55)`} />
-      <g
-        stroke={`oklch(0.88 0.08 ${hue} / 0.5)`}
-        strokeWidth="0.85"
-        strokeLinecap="round"
-      >
+      <rect width="32" height="32" fill="#222226" />
+      <rect width="32" height="18" fill="#303034" fillOpacity="0.55" />
+      <g stroke="#B4B4B8" strokeOpacity="0.5" strokeWidth="0.85" strokeLinecap="round">
         {edges.map(([a, b], i) => (
           <line key={i} x1={stars[a].x} y1={stars[a].y} x2={stars[b].x} y2={stars[b].y} />
         ))}
@@ -36,22 +33,11 @@ function Sky({
       {stars.map((star, i) =>
         star.r >= 2 ? (
           <g key={i}>
-            <circle
-              cx={star.x}
-              cy={star.y}
-              r={4.2}
-              fill={`oklch(0.9 0.1 ${hue} / 0.22)`}
-            />
-            <circle cx={star.x} cy={star.y} r={star.r} fill={`oklch(0.98 0.03 ${hue})`} />
+            <circle cx={star.x} cy={star.y} r={4.2} fill="#F2F2F3" fillOpacity="0.22" />
+            <circle cx={star.x} cy={star.y} r={star.r} fill="#F2F2F3" />
           </g>
         ) : (
-          <circle
-            key={i}
-            cx={star.x}
-            cy={star.y}
-            r={star.r}
-            fill={`oklch(0.93 0.05 ${hue})`}
-          />
+          <circle key={i} cx={star.x} cy={star.y} r={star.r} fill="#B4B4B8" />
         )
       )}
     </svg>

@@ -442,6 +442,8 @@ export function IssueView({
           </button>
         )}
       </div>
+      {/* Search stays a quiet, unfilled icon so the header reads as
+          Issues · N open on the left, [List | Board] + New issue on the right */}
       <div className="flex items-center gap-3">
         {searchOpen ? (
           <input
@@ -467,7 +469,7 @@ export function IssueView({
             type="button"
             aria-label="Filter issues"
             onClick={() => setSearchOpen(true)}
-            className="flex size-8 items-center justify-center rounded-full bg-[#222226] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3] active:bg-[#303034]"
+            className="flex size-8 items-center justify-center rounded-full bg-transparent text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3] active:bg-[#272729]"
           >
             <svg
               aria-hidden="true"

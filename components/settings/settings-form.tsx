@@ -27,6 +27,7 @@ import { BotAvatar } from "@/components/glyph"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
+import { useMacElectron } from "@/components/workspace/sidebar"
 import { cn } from "@/lib/utils"
 import type { SettingsData } from "@/queries/workspace"
 
@@ -884,8 +885,12 @@ function SpotifyConnectionRow({ initialConnected }: { initialConnected: boolean 
     setBusy(true)
     try {
       const res = await fetch("/api/spotify/auth", { cache: "no-store" })
-      const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
-      if (!res.ok || !body.url) throw new Error(body.error || "Couldn't start Spotify sign-in")
+      const body = (await res.json().catch(() => ({}))) as {
+        url?: string
+        error?: string
+      }
+      if (!res.ok || !body.url)
+        throw new Error(body.error || "Couldn't start Spotify sign-in")
       window.location.assign(body.url)
     } catch (error) {
       setBusy(false)
@@ -1208,6 +1213,7 @@ export function SettingsForm({
     }
   }
 
+  const macElectron = useMacElectron()
   const activeLabel =
     SETTINGS_SECTIONS.find((item) => item.id === section)?.label ?? "General"
 
@@ -1217,7 +1223,14 @@ export function SettingsForm({
         aria-label="Settings"
         className="flex w-[232px] shrink-0 flex-col gap-6 bg-[#141416] p-3"
       >
-        <div className="flex h-8 items-center gap-[10px]">
+        {/* hiddenInset chrome: drag strip, and on macOS Electron clear the
+            native traffic lights so they never overlap Back */}
+        <div
+          className={cn(
+            "gh-drag flex h-8 items-center gap-[10px]",
+            macElectron && "box-content pt-10"
+          )}
+        >
           <Link
             href="/"
             aria-label="Back to chat"

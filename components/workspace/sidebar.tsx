@@ -79,7 +79,7 @@ export function resolveActiveThreadId(
 // Inside the macOS Electron shell the native traffic lights sit over the
 // sidebar's top-left corner (hiddenInset, 14/14), so its header leaves room
 const subscribeNever = () => () => {}
-function useMacElectron() {
+export function useMacElectron() {
   return React.useSyncExternalStore(
     subscribeNever,
     () => /Electron/.test(navigator.userAgent) && /Mac/.test(navigator.platform),
@@ -133,23 +133,14 @@ function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
   const [open, setOpen] = React.useState(false)
   return (
     <div className="flex items-center gap-2.5 px-2 py-1">
-      {/* eslint-disable-next-line @next/next/no-img-element -- static pet portrait */}
-      <img
-        src={pet.activeMeta.avatarUrl}
-        alt=""
-        aria-hidden
-        draggable={false}
-        className={cn("gh-avatar", !pet.visible && "opacity-40")}
-      />
-      <span className="gh-row-text flex-1">
+      <span className={cn("gh-row-text min-w-0 flex-1", !pet.visible && "opacity-40")}>
         <span className="gh-row-sub">On your desktop</span>
-        <span className="gh-row-title truncate">{pet.activeMeta.name}</span>
+        <span className="gh-row-title truncate text-[13px] text-[var(--ink)]">
+          {pet.activeMeta.name}
+        </span>
       </span>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          aria-label="Switch desktop pet"
-          className="gh-btn h-7 rounded-[var(--radius-full)] px-3"
-        >
+        <PopoverTrigger aria-label="Switch desktop pet" className="gh-btn">
           Switch
         </PopoverTrigger>
         <PopoverContent side="top" align="end" className={POP_CLASS}>

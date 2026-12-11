@@ -53,7 +53,10 @@ export function animatedLevels(time: number, state: VoiceCallState): number[] {
   return Array.from({ length: LEVEL_BAR_COUNT }, (_, i) => {
     const wave = Math.sin(time * speed + i * 0.7) * 0.5 + 0.5
     const ripple = Math.sin(time * speed * 1.9 + i * 1.3) * 0.5 + 0.5
-    return state === "speaking" ? 0.25 + 0.75 * wave * ripple : 0.2 * wave
+    // Listening idles as a gentle 4–10px wave (#9A9AA0), never flat dots
+    return state === "speaking"
+      ? 0.25 + 0.75 * wave * ripple
+      : 0.6 * wave * (0.5 + 0.5 * ripple)
   })
 }
 

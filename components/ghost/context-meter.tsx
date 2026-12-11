@@ -374,27 +374,31 @@ export function ContextMeter({
     }
   }, [open, threadId])
 
-  // Close pinned popover on outside click or Escape
+  // Close the popover (pinned or hover-opened) on outside click, Escape or
+  // window blur, so it never stays stuck open over Chat or Issues
   React.useEffect(() => {
-    if (!pinnedOpen) return
+    if (!open) return
+    const close = () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+      setPinnedOpen(false)
+      setHovered(false)
+    }
     const onPointerDown = (e: PointerEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
-        setPinnedOpen(false)
-      }
+      if (!containerRef.current?.contains(e.target as Node)) close()
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPinnedOpen(false)
-        setHovered(false)
-      }
+      if (e.key === "Escape") close()
     }
     document.addEventListener("pointerdown", onPointerDown)
     document.addEventListener("keydown", onKeyDown)
+    window.addEventListener("blur", close)
     return () => {
       document.removeEventListener("pointerdown", onPointerDown)
       document.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("blur", close)
     }
-  }, [pinnedOpen])
+  }, [open])
 
   React.useEffect(() => {
     return () => {
