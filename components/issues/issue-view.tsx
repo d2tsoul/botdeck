@@ -194,6 +194,8 @@ export function resolveInitialIssueScope(
   return defaultScope ?? "bot"
 }
 
+const SEGMENTED = "rounded-full border-border/70 bg-elevated/60"
+
 export function IssueView({
   activeAgentId = null,
   agents,
@@ -312,8 +314,8 @@ export function IssueView({
       className={cn(
         "group/issue flex cursor-pointer gap-2 outline-none focus-visible:bg-accent/40",
         compact
-          ? "interactive-card flex-col rounded-lg border bg-card p-2.5"
-          : "interactive-row items-center border-b px-3 py-1.5 last:border-b-0"
+          ? "interactive-card flex-col rounded-2xl border border-border/70 bg-elevated/70 p-3"
+          : "interactive-row items-center rounded-2xl px-3 py-2 hover:bg-elevated/60"
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
@@ -342,7 +344,7 @@ export function IssueView({
   )
 
   const groupHeader = (group: IssueGroup<IssueRecord>) => (
-    <div className="flex items-center gap-2 px-3 py-1.5">
+    <div className="flex items-center gap-2 px-3 py-2">
       <span className={cn("size-2 rounded-full", STATUS_DOT[group.status])} />
       <span className="text-[12px] font-medium">{group.label}</span>
       <span className="font-mono text-[11px] text-muted-foreground">
@@ -351,7 +353,7 @@ export function IssueView({
       <Button
         variant="ghost"
         size="icon-xs"
-        className="ml-auto text-muted-foreground transition-[color,background-color,transform] duration-150 hover:scale-105 hover:text-foreground active:scale-95 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
+        className="ml-auto rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 hover:scale-105 hover:text-foreground active:scale-95 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
         aria-label={`New ${group.label} issue`}
         onClick={() => setDialog({ issue: null, status: group.status })}
       >
@@ -362,10 +364,11 @@ export function IssueView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <AnimatedTabs
           ariaLabel="Layout"
           size="sm"
+          className={SEGMENTED}
           value={layout}
           onChange={setLayout}
           items={[
@@ -377,6 +380,7 @@ export function IssueView({
           <AnimatedTabs
             ariaLabel="Scope"
             size="sm"
+            className={SEGMENTED}
             value={scope}
             onChange={setScope}
             items={[
@@ -394,13 +398,13 @@ export function IssueView({
           />
         )}
         <div className="relative min-w-40 flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search issues…"
             aria-label="Search issues"
-            className="h-7 pl-7 text-[13px]"
+            className="h-8 rounded-full border-border/70 bg-elevated/60 pl-8 text-[13px]"
           />
         </div>
         <Button
@@ -409,7 +413,7 @@ export function IssueView({
           aria-label="Refresh issues"
           onClick={load}
           disabled={loading}
-          className="group/refresh transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="group/refresh rounded-full transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100"
         >
           {loading ? (
             <Spinner />
@@ -420,7 +424,7 @@ export function IssueView({
         <Button
           size="sm"
           onClick={() => setDialog({ issue: null })}
-          className="transition-[background-color,box-shadow,transform] duration-150 hover:shadow-xs active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="rounded-full bg-foreground text-background transition-[background-color,box-shadow,transform] duration-150 hover:bg-foreground/90 hover:shadow-xs active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
         >
           <PlusIcon data-icon="inline-start" />
           New issue
@@ -430,7 +434,7 @@ export function IssueView({
       {error ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
           <p role="alert">{error}</p>
-          <Button size="sm" variant="outline" onClick={load}>
+          <Button size="sm" variant="outline" className="rounded-full" onClick={load}>
             Retry
           </Button>
         </div>
@@ -439,10 +443,17 @@ export function IssueView({
           <Spinner />
         </div>
       ) : layout === "list" ? (
-        <div key="list" className="min-h-0 flex-1 animate-panel-enter overflow-y-auto">
+        <div
+          key="list"
+          className="flex min-h-0 flex-1 animate-panel-enter flex-col gap-3 overflow-y-auto px-4 pb-4"
+        >
           {groups.map((group) => (
-            <section key={group.status} aria-label={group.label}>
-              <div className="sticky top-0 z-10 border-b bg-muted/60 backdrop-blur">
+            <section
+              key={group.status}
+              aria-label={group.label}
+              className="rounded-2xl border border-border/70 bg-surface/50 p-1"
+            >
+              <div className="sticky top-0 z-10 rounded-xl bg-surface/80 backdrop-blur">
                 {groupHeader(group)}
               </div>
               {group.issues.map((issue) => renderIssue(issue, false))}
@@ -452,13 +463,13 @@ export function IssueView({
       ) : (
         <div
           key="board"
-          className="flex min-h-0 flex-1 animate-panel-enter gap-3 overflow-x-auto p-3"
+          className="flex min-h-0 flex-1 animate-panel-enter gap-3 overflow-x-auto px-4 pb-4"
         >
           {groups.map((group) => (
             <section
               key={group.status}
               aria-label={group.label}
-              className="flex min-w-[210px] flex-1 flex-col rounded-xl bg-muted/40"
+              className="flex min-w-[210px] flex-1 flex-col rounded-2xl border border-border/70 bg-surface/50"
             >
               {groupHeader(group)}
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">

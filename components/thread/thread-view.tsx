@@ -9,7 +9,6 @@ import { formatDistanceToNowStrict } from "date-fns"
 import {
   BotIcon,
   BrainIcon,
-  ChevronDownIcon,
   CopyIcon,
   CpuIcon,
   DownloadIcon,
@@ -19,12 +18,12 @@ import {
   MessageSquarePlusIcon,
   MonitorIcon,
   MoreHorizontalIcon,
-  PanelRightCloseIcon,
-  PanelRightOpenIcon,
+  PanelRightIcon,
   PencilIcon,
-  SlidersHorizontalIcon,
+  SettingsIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react"
 
 import {
@@ -35,7 +34,6 @@ import {
 } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
 import { Glyph, SquadGlyph } from "@/components/glyph"
-import { ModelSpecLabel } from "@/components/model-picker"
 import { Composer } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
 import type { VaultMarker } from "@/lib/vault-requests"
@@ -96,19 +94,20 @@ function errorText(error: Error) {
 
 /* ─────────────────────────── workbench ─────────────────────────── */
 
-const TABS = [
-  { id: "info", label: "Bot Info", icon: BotIcon },
-  { id: "files", label: "Files", icon: FolderTreeIcon },
-  { id: "screen", label: "Screen", icon: MonitorIcon },
-  { id: "memory", label: "Memory", icon: BrainIcon },
-  { id: "machine", label: "Machine", icon: CpuIcon },
-] as const
+type WorkbenchTab = "info" | "files" | "computer"
+type ComputerTab = "screen" | "machine" | "memory"
 
-const WORKBENCH_TABS = TABS.map(({ id, label, icon: Icon }) => ({
-  id,
-  label,
-  icon: <Icon className="size-3.5" />,
-}))
+const WORKBENCH_TABS: ReadonlyArray<AnimatedTabItem<WorkbenchTab>> = [
+  { id: "info", label: "Info", icon: <BotIcon className="size-3.5" /> },
+  { id: "files", label: "Files", icon: <FolderTreeIcon className="size-3.5" /> },
+  { id: "computer", label: "Computer", icon: <MonitorIcon className="size-3.5" /> },
+]
+
+const COMPUTER_TABS: ReadonlyArray<AnimatedTabItem<ComputerTab>> = [
+  { id: "screen", label: "Screen", icon: <MonitorIcon className="size-3.5" /> },
+  { id: "machine", label: "Machine", icon: <CpuIcon className="size-3.5" /> },
+  { id: "memory", label: "Memory", icon: <BrainIcon className="size-3.5" /> },
+]
 
 type MiddleMode = "chat" | "issues"
 
@@ -116,6 +115,42 @@ const MODE_TABS: ReadonlyArray<AnimatedTabItem<MiddleMode>> = [
   { id: "chat", label: "Chat", icon: <MessageSquareIcon className="size-3.5" /> },
   { id: "issues", label: "Issues", icon: <ListTodoIcon className="size-3.5" /> },
 ]
+
+const PILL_TABS = "rounded-full border-border/70 bg-background/40"
+
+function CornerButton({
+  label,
+  onClick,
+  children,
+  pressed,
+}: {
+  label: string
+  onClick: () => void
+  children: React.ReactNode
+  pressed?: boolean
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-pressed={pressed}
+            onClick={onClick}
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-full border border-transparent text-muted-foreground transition-[color,background-color,transform] duration-150 hover:border-border/70 hover:bg-elevated hover:text-foreground active:scale-95 motion-reduce:transition-none [&_svg]:size-4",
+              pressed && "border-border/70 bg-elevated text-foreground"
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
 
 function Workbench({
   agentId,
@@ -127,6 +162,8 @@ function Workbench({
   onHandBack,
   onLeaveTakeover,
   onOpenIssues,
+  onEditBot,
+  onClose,
 }: {
   agentId: string
   agentName: string
@@ -137,19 +174,36 @@ function Workbench({
   onHandBack: (note: string) => void
   onLeaveTakeover: () => void
   onOpenIssues: () => void
+  onEditBot: () => void
+  onClose: () => void
 }) {
-  const [chosenTab, setTab] = React.useState<(typeof TABS)[number]["id"]>("info")
+  const [chosenTab, setTab] = React.useState<WorkbenchTab>("info")
+  const [chosenComputerTab, setComputerTab] = React.useState<ComputerTab>("screen")
   // A take-over always happens on the screen
-  const tab = takeover ? "screen" : chosenTab
+  const tab = takeover ? "computer" : chosenTab
+  const computerTab = takeover ? "screen" : chosenComputerTab
+  const openComputer = (next: ComputerTab) => {
+    setComputerTab(next)
+    setTab("computer")
+  }
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface/40">
-      <div className="hairline-b flex h-10 shrink-0 items-center overflow-x-auto px-2">
-        <AnimatedTabs
-          ariaLabel="Workbench"
-          value={tab}
-          onChange={setTab}
-          items={WORKBENCH_TABS}
-        />
+      <div className="flex h-12 shrink-0 items-center gap-2 px-2.5">
+        <CornerButton label="Edit bot" onClick={onEditBot}>
+          <SettingsIcon />
+        </CornerButton>
+        <div className="flex min-w-0 flex-1 justify-center overflow-x-auto">
+          <AnimatedTabs
+            ariaLabel="Workbench"
+            className={PILL_TABS}
+            value={tab}
+            onChange={setTab}
+            items={WORKBENCH_TABS}
+          />
+        </div>
+        <CornerButton label="Close panel" onClick={onClose}>
+          <XIcon />
+        </CornerButton>
       </div>
       {/* Panels stay mounted so the desktop stream and open files survive tab switches */}
       <div
@@ -159,6 +213,9 @@ function Workbench({
           agentId={agentId}
           refreshKey={refreshKey}
           onOpenIssues={onOpenIssues}
+          onOpenComputer={() => openComputer("screen")}
+          onOpenMemory={() => openComputer("memory")}
+          workstationReady={workstationEnabled}
         />
       </div>
       <div
@@ -168,32 +225,46 @@ function Workbench({
       </div>
       <div
         className={cn(
-          "min-h-0 flex-1 animate-panel-enter overflow-y-auto",
-          tab !== "screen" && "hidden"
+          "flex min-h-0 flex-1 animate-panel-enter flex-col",
+          tab !== "computer" && "hidden"
         )}
       >
-        <Screen
-          agentId={agentId}
-          agentName={agentName}
-          enabled={workstationEnabled}
-          takeover={takeover}
-          onTakeover={onTakeover}
-          onHandBack={onHandBack}
-          onLeaveTakeover={onLeaveTakeover}
-        />
-      </div>
-      <div
-        className={cn("min-h-0 flex-1 animate-panel-enter", tab !== "memory" && "hidden")}
-      >
-        <MemoryPanel agentId={agentId} refreshKey={refreshKey} />
-      </div>
-      <div
-        className={cn(
-          "min-h-0 flex-1 animate-panel-enter overflow-y-auto",
-          tab !== "machine" && "hidden"
-        )}
-      >
-        <Machine agentId={agentId} refreshKey={refreshKey} />
+        <div className="flex shrink-0 justify-center px-2 pb-2">
+          <AnimatedTabs
+            ariaLabel="Computer"
+            className={PILL_TABS}
+            value={computerTab}
+            onChange={setComputerTab}
+            items={COMPUTER_TABS}
+          />
+        </div>
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto",
+            computerTab !== "screen" && "hidden"
+          )}
+        >
+          <Screen
+            agentId={agentId}
+            agentName={agentName}
+            enabled={workstationEnabled}
+            takeover={takeover}
+            onTakeover={onTakeover}
+            onHandBack={onHandBack}
+            onLeaveTakeover={onLeaveTakeover}
+          />
+        </div>
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto",
+            computerTab !== "machine" && "hidden"
+          )}
+        >
+          <Machine agentId={agentId} refreshKey={refreshKey} />
+        </div>
+        <div className={cn("min-h-0 flex-1", computerTab !== "memory" && "hidden")}>
+          <MemoryPanel agentId={agentId} refreshKey={refreshKey} />
+        </div>
       </div>
     </div>
   )
@@ -265,6 +336,8 @@ function ThreadHeader({
   messages,
   mode,
   onModeChange,
+  onNewThread,
+  onConfigure,
   workbenchOpen,
   onToggleWorkbench,
 }: {
@@ -272,35 +345,16 @@ function ThreadHeader({
   messages: XirynMessage[]
   mode: MiddleMode
   onModeChange: (mode: MiddleMode) => void
+  onNewThread: () => void
+  onConfigure: () => void
   workbenchOpen: boolean
   onToggleWorkbench?: () => void
 }) {
   const router = useRouter()
-  const { nav, status, openAgentDialog, openSquadDialog } = useWorkspace()
   const { threadId, kind, owner, threads, title } = props
   const base = kind === "agent" ? `/a/${owner.id}` : `/s/${owner.id}`
   const [renaming, setRenaming] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
-
-  const configure = () => {
-    if (kind === "agent") {
-      const agent = nav.agents.find((a) => a.id === owner.id)
-      if (agent) openAgentDialog({ agent })
-    } else {
-      const squad = nav.squads.find((s) => s.id === owner.id)
-      if (squad) openSquadDialog({ squad })
-    }
-  }
-
-  const newThread = async () => {
-    const id = await createThread(
-      kind === "agent" ? { agentId: owner.id } : { squadId: owner.id }
-    )
-    router.push(`${base}/${id}`)
-  }
-
-  const agentModel =
-    kind === "agent" ? (props.members[0]?.model ?? status.defaultModel) : null
 
   const markdown = () =>
     threadToMarkdown({ title, owner: owner.name, members: props.members, messages })
@@ -324,109 +378,64 @@ function ThreadHeader({
   }
 
   return (
-    <header className="hairline-b flex h-12 shrink-0 items-center gap-3 px-4">
-      <button
-        type="button"
-        onClick={configure}
-        className="interactive-row flex min-w-0 items-center gap-2.5 rounded-md py-1 pr-2 text-left hover:bg-accent/50"
-      >
-        {kind === "agent" ? (
-          <Glyph seed={owner.glyphs[0]} className="size-7" />
-        ) : (
-          <SquadGlyph seeds={owner.glyphs} className="size-7" />
-        )}
-        <span className="flex min-w-0 flex-col leading-tight">
-          <span className="truncate text-[13.5px] font-semibold">{owner.name}</span>
-          <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-            {owner.subtitle}
+    <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-4">
+      <span aria-hidden="true" />
+      <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
+        <button
+          type="button"
+          onClick={onConfigure}
+          title={`${owner.name} · ${owner.subtitle}`}
+          className="flex min-w-0 items-center gap-2 rounded-full py-0.5 pr-2 pl-0.5 text-left transition-colors hover:bg-accent/50"
+        >
+          {kind === "agent" ? (
+            <Glyph seed={owner.glyphs[0]} className="size-6 rounded-full" />
+          ) : (
+            <SquadGlyph seeds={owner.glyphs} className="size-6" />
+          )}
+          <span className="max-w-40 truncate text-[13px] font-semibold">
+            {owner.name}
           </span>
-        </span>
-      </button>
+        </button>
+        <AnimatedTabs
+          ariaLabel="Workspace view"
+          className={cn("shrink-0", PILL_TABS)}
+          value={mode}
+          onChange={onModeChange}
+          items={MODE_TABS}
+        />
+      </div>
 
-      <span className="hidden h-5 w-px bg-border sm:block" />
-
-      <DropdownMenu>
-        <DropdownMenuTrigger className="hidden min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-muted-foreground hover:bg-accent/50 hover:text-foreground sm:flex">
-          <span className="max-w-72 truncate">{title ?? "New thread"}</span>
-          <ChevronDownIcon className="size-3.5 shrink-0" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-80">
-          <DropdownMenuItem onClick={newThread}>
-            <MessageSquarePlusIcon />
-            New thread
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup className="max-h-80 overflow-y-auto">
-            <DropdownMenuLabel className="label-mono">Threads</DropdownMenuLabel>
-            {threads.map((thread) => (
-              <DropdownMenuItem
-                key={thread.id}
-                onClick={() => router.push(`${base}/${thread.id}`)}
-                className={cn(thread.id === threadId && "bg-accent")}
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {thread.title ?? "New thread"}
-                </span>
-                <span className="shrink-0 font-mono text-[10px] text-faint">
-                  {formatDistanceToNowStrict(new Date(thread.activeAt))}
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <AnimatedTabs
-        ariaLabel="Workspace view"
-        className="shrink-0"
-        value={mode}
-        onChange={onModeChange}
-        items={MODE_TABS}
-      />
-
-      <div className="ml-auto flex items-center gap-1">
-        {agentModel && (
-          <span className="mr-1 hidden rounded-md border px-2 py-0.5 lg:inline-flex">
-            <ModelSpecLabel spec={agentModel} className="text-[11px]" />
-          </span>
-        )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="New thread"
-                onClick={newThread}
-              />
-            }
-          >
-            <MessageSquarePlusIcon />
-          </TooltipTrigger>
-          <TooltipContent>New thread</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Configure"
-                onClick={configure}
-              />
-            }
-          >
-            <SlidersHorizontalIcon />
-          </TooltipTrigger>
-          <TooltipContent>Configure {kind}</TooltipContent>
-        </Tooltip>
+      <div className="flex items-center justify-end gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button size="icon-sm" variant="ghost" aria-label="Thread options" />}
+            aria-label="Thread options"
+            className="grid size-8 place-items-center rounded-full border border-transparent text-muted-foreground transition-[color,background-color,transform] duration-150 hover:border-border/70 hover:bg-elevated hover:text-foreground active:scale-95 motion-reduce:transition-none"
           >
-            <MoreHorizontalIcon />
+            <MoreHorizontalIcon className="size-4" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuContent align="end" className="w-72">
+            <DropdownMenuGroup className="max-h-72 overflow-y-auto">
+              <DropdownMenuLabel className="label-mono">Threads</DropdownMenuLabel>
+              {threads.map((thread) => (
+                <DropdownMenuItem
+                  key={thread.id}
+                  onClick={() => router.push(`${base}/${thread.id}`)}
+                  className={cn(thread.id === threadId && "bg-accent")}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {thread.title ?? "New thread"}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] text-faint">
+                    {formatDistanceToNowStrict(new Date(thread.activeAt))}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onNewThread}>
+              <MessageSquarePlusIcon />
+              New thread
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setRenaming(true)}>
               <PencilIcon />
               Rename
@@ -439,6 +448,10 @@ function ThreadHeader({
               <DownloadIcon />
               Export as Markdown
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={onConfigure}>
+              <SettingsIcon />
+              Edit {kind === "agent" ? "bot" : "squad"}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
               <Trash2Icon />
@@ -447,24 +460,13 @@ function ThreadHeader({
           </DropdownMenuContent>
         </DropdownMenu>
         {onToggleWorkbench && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant={workbenchOpen ? "secondary" : "ghost"}
-                  aria-label="Toggle workbench"
-                  aria-pressed={workbenchOpen}
-                  onClick={onToggleWorkbench}
-                />
-              }
-            >
-              {workbenchOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
-            </TooltipTrigger>
-            <TooltipContent>
-              Workbench · bot info, files, screen, memory, machine
-            </TooltipContent>
-          </Tooltip>
+          <CornerButton
+            label={workbenchOpen ? "Close panel" : "Open panel"}
+            pressed={workbenchOpen}
+            onClick={onToggleWorkbench}
+          >
+            {workbenchOpen ? <PanelRightIcon /> : <MonitorIcon />}
+          </CornerButton>
         )}
       </div>
       <Confirm
@@ -551,8 +553,34 @@ function EmptyThread({
 export function ThreadView(props: ThreadViewProps) {
   const { threadId, kind, members, initialMessages } = props
   const router = useRouter()
-  const { nav, status } = useWorkspace()
+  const { nav, status, openAgentDialog, openSquadDialog } = useWorkspace()
   const [mode, setMode] = React.useState<MiddleMode>("chat")
+  const base = kind === "agent" ? `/a/${props.owner.id}` : `/s/${props.owner.id}`
+
+  const configure = () => {
+    if (kind === "agent") {
+      const agent = nav.agents.find((a) => a.id === props.owner.id)
+      if (agent) openAgentDialog({ agent })
+    } else {
+      const squad = nav.squads.find((s) => s.id === props.owner.id)
+      if (squad) openSquadDialog({ squad })
+    }
+  }
+
+  const newThread = async () => {
+    try {
+      const id = await createThread(
+        kind === "agent" ? { agentId: props.owner.id } : { squadId: props.owner.id }
+      )
+      router.push(`${base}/${id}`)
+    } catch (error) {
+      toast.add({
+        type: "error",
+        title: "Couldn't start a new thread",
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
   const [addresseeId, setAddresseeId] = React.useState(members[0]?.id)
   const [refreshKey, setRefreshKey] = React.useState(0)
   // Remembered in a cookie so the server renders the right layout first time
@@ -781,6 +809,7 @@ export function ThreadView(props: ThreadViewProps) {
         addressee={kind === "squad" ? addressee : undefined}
         onAddresseeChange={setAddresseeId}
         modelSpec={modelSpec}
+        onNewThread={newThread}
       />
     </div>
   )
@@ -806,6 +835,8 @@ export function ThreadView(props: ThreadViewProps) {
           messages={messages}
           mode={mode}
           onModeChange={setMode}
+          onNewThread={newThread}
+          onConfigure={configure}
           workbenchOpen={workbenchOpen}
           onToggleWorkbench={kind === "agent" ? toggleWorkbench : undefined}
         />
@@ -826,6 +857,8 @@ export function ThreadView(props: ThreadViewProps) {
                 onHandBack={handBack}
                 onLeaveTakeover={() => setTakeover(false)}
                 onOpenIssues={() => setMode("issues")}
+                onEditBot={configure}
+                onClose={toggleWorkbench}
               />
             </ResizablePanel>
           </ResizablePanelGroup>
