@@ -171,7 +171,7 @@ export function Composer({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[680px] flex-col items-center gap-2 px-4 pb-4">
+    <div className="mx-auto flex w-full max-w-[920px] flex-col items-center gap-2 px-6 pb-4">
       <form
         onSubmit={(event) => {
           event.preventDefault()

@@ -799,7 +799,7 @@ export function Transcript({
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
-      <StickToBottom.Content className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-4 py-8">
+      <StickToBottom.Content className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {messages.map((message, index) => {
           const voiceMs = voiceCallDuration(message)
