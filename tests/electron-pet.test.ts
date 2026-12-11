@@ -9,6 +9,7 @@ import {
   clampPetToDisplays,
   computeInitialPetBounds,
   computeVirtualWorkArea,
+  hasAdjacentDisplay,
   PET_WINDOW_SIZE,
   // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
 } from "../electron/pet-window.mjs"
@@ -151,9 +152,9 @@ describe("clampPetToDisplays", () => {
     expect(clampPetToDisplays(-900, 600, PET_WINDOW_SIZE, trio)).toEqual({ x: -900, y: 600 })
   })
 
-  it("lets the pet cross onto the right monitor once her center is over it", () => {
-    // center x = 1340 + 110 = 1450, inside the right display
-    expect(clampPetToDisplays(1340, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1440, y: 400 })
+  it("lets the pet straddle the seam onto the right monitor without snapping", () => {
+    // center x = 1340 + 110 = 1450, inside the right display: no 110px jump
+    expect(clampPetToDisplays(1340, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1340, y: 400 })
     // center still on the main display: no jump yet
     expect(clampPetToDisplays(1200, 400, PET_WINDOW_SIZE, trio)).toEqual({ x: 1200, y: 400 })
   })
@@ -344,5 +345,211 @@ describe("electron main pet state wiring", () => {
       'ipcMain.handle("pet:set-roaming", (e, enabled) => setRoaming(enabled, e.sender))'
     )
     expect(main).toContain("origin !== state.pet.webContents")
+  })
+})
+
+// Real macOS layouts: Electron-like { bounds, workArea } descriptors
+const laptop = {
+  bounds: { x: 0, y: 0, width: 1728, height: 1117 },
+  workArea: { x: 0, y: 38, width: 1728, height: 1079 },
+}
+const leftMonitor = {
+  bounds: { x: -1920, y: 0, width: 1920, height: 1080 },
+  workArea: { x: -1920, y: 25, width: 1920, height: 1055 },
+}
+// Dock pinned to the right edge of the laptop: 63px gap in the work area
+const dockedLaptop = {
+  bounds: { x: 0, y: 0, width: 1728, height: 1117 },
+  workArea: { x: 0, y: 38, width: 1665, height: 1079 },
+}
+const display2 = {
+  bounds: { x: 1728, y: 0, width: 1920, height: 1080 },
+  workArea: { x: 1728, y: 25, width: 1920, height: 1055 },
+}
+const aboveMonitor = {
+  bounds: { x: 0, y: -1080, width: 1920, height: 1080 },
+  workArea: { x: 0, y: -1055, width: 1920, height: 1055 },
+}
+
+// Walk 1px per step and require every clamp to be a no-op (zero wall)
+function walk(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  displays: unknown[]
+) {
+  const stepX = Math.sign(to.x - from.x)
+  const stepY = Math.sign(to.y - from.y)
+  let x = from.x
+  let y = from.y
+  while (x !== to.x || y !== to.y) {
+    if (x !== to.x) x += stepX
+    if (y !== to.y) y += stepY
+    const next = clampPetToDisplays(x, y, PET_WINDOW_SIZE, displays)
+    if (next.x !== x || next.y !== y) return { blockedAt: { x, y }, next }
+  }
+  return { blockedAt: null }
+}
+
+describe("hasAdjacentDisplay", () => {
+  it("finds side-by-side neighbours only on the shared side", () => {
+    const pair = [laptop, display2]
+    expect(hasAdjacentDisplay(laptop, pair, "right")).toBe(true)
+    expect(hasAdjacentDisplay(laptop, pair, "left")).toBe(false)
+    expect(hasAdjacentDisplay(display2, pair, "left")).toBe(true)
+    expect(hasAdjacentDisplay(display2, pair, "right")).toBe(false)
+  })
+
+  it("finds a negative-x left monitor", () => {
+    const pair = [laptop, leftMonitor]
+    expect(hasAdjacentDisplay(laptop, pair, "left")).toBe(true)
+    expect(hasAdjacentDisplay(leftMonitor, pair, "right")).toBe(true)
+    expect(hasAdjacentDisplay(leftMonitor, pair, "left")).toBe(false)
+  })
+
+  it("bridges a right-side Dock gap with bounds or plain work areas", () => {
+    expect(hasAdjacentDisplay(dockedLaptop, [dockedLaptop, display2], "right")).toBe(true)
+    const workAreas = [dockedLaptop.workArea, display2.workArea]
+    expect(hasAdjacentDisplay(dockedLaptop.workArea, workAreas, "right")).toBe(true)
+    expect(hasAdjacentDisplay(display2.workArea, workAreas, "left")).toBe(true)
+  })
+
+  it("finds vertically stacked monitors", () => {
+    const stack = [laptop, aboveMonitor]
+    expect(hasAdjacentDisplay(laptop, stack, "top")).toBe(true)
+    expect(hasAdjacentDisplay(aboveMonitor, stack, "bottom")).toBe(true)
+    expect(hasAdjacentDisplay(laptop, stack, "bottom")).toBe(false)
+    expect(hasAdjacentDisplay(laptop, stack, "right")).toBe(false)
+  })
+
+  it("ignores far-apart or non-overlapping displays and bad input", () => {
+    const far = { x: 1728 + 200, y: 0, width: 1920, height: 1080 }
+    expect(hasAdjacentDisplay(laptop, [laptop, far], "right")).toBe(false)
+    const diagonal = { x: 1728, y: 1117, width: 800, height: 600 }
+    expect(hasAdjacentDisplay(laptop, [laptop, diagonal], "right")).toBe(false)
+    expect(hasAdjacentDisplay(laptop, [laptop, display2], "diagonal")).toBe(false)
+    expect(hasAdjacentDisplay(null, [laptop], "left")).toBe(false)
+    expect(hasAdjacentDisplay(laptop, undefined, "left")).toBe(false)
+  })
+})
+
+describe("clampPetToDisplays seam crossing", () => {
+  const { width, height } = PET_WINDOW_SIZE
+
+  it("walks 1px at a time from Display 1 onto Display 2 with no seam wall", () => {
+    const displays = [laptop, display2]
+    expect(walk({ x: 100, y: 400 }, { x: 3000, y: 400 }, displays)).toEqual({ blockedAt: null })
+    expect(walk({ x: 3000, y: 400 }, { x: 100, y: 400 }, displays)).toEqual({ blockedAt: null })
+  })
+
+  it("walks right-to-left onto a negative-x monitor", () => {
+    const displays = [laptop, leftMonitor]
+    expect(walk({ x: 1000, y: 500 }, { x: -1800, y: 500 }, displays)).toEqual({ blockedAt: null })
+  })
+
+  it("crosses a 63px right-side Dock gap in both directions", () => {
+    for (const displays of [
+      [dockedLaptop, display2],
+      [dockedLaptop.workArea, display2.workArea],
+    ]) {
+      expect(walk({ x: 1000, y: 400 }, { x: 2500, y: 400 }, displays)).toEqual({ blockedAt: null })
+      expect(walk({ x: 2500, y: 400 }, { x: 1000, y: 400 }, displays)).toEqual({ blockedAt: null })
+    }
+  })
+
+  it("walks vertically across stacked displays", () => {
+    const displays = [laptop, aboveMonitor]
+    expect(walk({ x: 500, y: 600 }, { x: 500, y: -900 }, displays)).toEqual({ blockedAt: null })
+    expect(walk({ x: 500, y: -900 }, { x: 500, y: 600 }, displays)).toEqual({ blockedAt: null })
+  })
+
+  it("still walls in the outer edges of the work area", () => {
+    const displays = [dockedLaptop, display2, leftMonitor]
+    // Far left of the negative-x monitor
+    expect(clampPetToDisplays(-5000, 400, PET_WINDOW_SIZE, displays).x).toBe(-1920)
+    // Right edge of Display 2
+    expect(clampPetToDisplays(9000, 400, PET_WINDOW_SIZE, displays).x).toBe(1728 + 1920 - width)
+    // Under the laptop menu bar and below its work area
+    expect(clampPetToDisplays(500, -50, PET_WINDOW_SIZE, displays).y).toBe(38)
+    expect(clampPetToDisplays(500, 5000, PET_WINDOW_SIZE, displays).y).toBe(1117 - height)
+  })
+
+  it("never loses her center in dead space past a partially shared seam", () => {
+    // A short monitor beside the bottom half of the laptop only
+    const short = {
+      bounds: { x: 1728, y: 600, width: 1280, height: 517 },
+      workArea: { x: 1728, y: 600, width: 1280, height: 517 },
+    }
+    const displays = [laptop, short]
+    // Top half of the laptop has no neighbour: her center stops at the seam
+    const next = clampPetToDisplays(1700, 100, PET_WINDOW_SIZE, displays)
+    expect(next.x + width / 2).toBeLessThanOrEqual(1728)
+    // Pushed far right she lands on the short monitor, fully inside it
+    expect(clampPetToDisplays(5000, 100, PET_WINDOW_SIZE, displays)).toEqual({
+      x: 1728 + 1280 - width,
+      y: 600,
+    })
+  })
+
+  it("clamps only the perpendicular axis into the display she is entering", () => {
+    const displays = [laptop, display2]
+    const y = 1117 - height // valid on the laptop, too low for Display 2
+    expect(clampPetToDisplays(1600, y, PET_WINDOW_SIZE, displays)).toEqual({ x: 1600, y })
+    expect(clampPetToDisplays(1700, y, PET_WINDOW_SIZE, displays)).toEqual({
+      x: 1700,
+      y: 25 + 1055 - height,
+    })
+  })
+})
+
+describe("pet window click-through and Spaces", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../electron/pet-window.mjs"), "utf8")
+
+  it("starts click-through with forwarded mouse moves", () => {
+    expect(source).toContain("win.setIgnoreMouseEvents(true, { forward: true })")
+  })
+
+  it("floats above fullscreen apps on every macOS Space", () => {
+    expect(source).toContain('win.setAlwaysOnTop(true, "screen-saver", 1)')
+    expect(source).toMatch(/visibleOnFullScreen: true,\s+skipTransformProcessType: true/)
+  })
+})
+
+describe("electron main click-through and native drag wiring", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
+
+  it("clamps with full display descriptors so Dock gaps never block crossing", () => {
+    expect(main).toContain(
+      "screen.getAllDisplays().map((d) => ({ bounds: d.bounds, workArea: d.workArea }))"
+    )
+    expect(main).toContain("clampPetToDisplays(x, y, PET_WINDOW_SIZE, allDisplays())")
+  })
+
+  it("deduplicates pet:set-ignore-mouse before calling Electron", () => {
+    expect(main).toContain('ipcMain.on("pet:set-ignore-mouse"')
+    expect(main).toContain("next === state.petIgnoreMouse) return")
+    expect(main).toContain("state.pet.setIgnoreMouseEvents(next, { forward: true })")
+  })
+
+  it("drags by following the OS cursor and stops on drag-end", () => {
+    expect(main).toContain('ipcMain.handle("pet:drag-start", () => startPetDrag())')
+    expect(main).toContain('ipcMain.handle("pet:drag-end", () => endPetDrag())')
+    expect(main).toContain("movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)")
+    expect(main).toContain("const PET_DRAG_INTERVAL_MS = 16")
+  })
+})
+
+describe("preload click-through and drag bridge", () => {
+  it("sends setIgnoreMouse fire-and-forget and invokes drag start/end", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    bridge.setIgnoreMouse(1)
+    bridge.setIgnoreMouse(false)
+    bridge.startPetDrag()
+    bridge.endPetDrag()
+    expect(calls).toEqual([
+      { kind: "send", channel: "pet:set-ignore-mouse", args: [true] },
+      { kind: "send", channel: "pet:set-ignore-mouse", args: [false] },
+      { kind: "invoke", channel: "pet:drag-start", args: [] },
+      { kind: "invoke", channel: "pet:drag-end", args: [] },
+    ])
   })
 })

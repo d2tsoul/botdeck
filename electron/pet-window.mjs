@@ -50,25 +50,110 @@ function distanceToArea(px, py, area) {
   return Math.hypot(px - cx, py - cy)
 }
 
-// Clamp inside the display under (or nearest to) the pet's center, so she can
-// cross between monitors but never get lost in the gaps between them
-export function clampPetToDisplays(x, y, size, workAreas) {
-  const areas = Array.isArray(workAreas) ? workAreas.filter(isWorkArea) : []
-  if (areas.length === 0) {
+// Max gap (px) between two displays that still counts as a shared seam, so a
+// side Dock (workArea narrower than bounds) never splits two monitors apart
+export const PET_SEAM_TOLERANCE = 80
+
+// Accept Electron-like { bounds, workArea } displays or plain work-area rects
+function normalizeDisplays(displays) {
+  if (!Array.isArray(displays)) return []
+  return displays.flatMap((d) => {
+    if (isWorkArea(d)) return [{ bounds: d, workArea: d }]
+    if (!d || !isWorkArea(d.workArea)) return []
+    return [{ bounds: isWorkArea(d.bounds) ? d.bounds : d.workArea, workArea: d.workArea }]
+  })
+}
+
+// Per side: the target's edge, the neighbour's facing edge, and the axis on
+// which the two displays must overlap to really touch
+const SIDES = {
+  left: {
+    edge: (r) => r.x,
+    facing: (r) => r.x + r.width,
+    overlap: (a, b) => Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y),
+  },
+  right: {
+    edge: (r) => r.x + r.width,
+    facing: (r) => r.x,
+    overlap: (a, b) => Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y),
+  },
+  top: {
+    edge: (r) => r.y,
+    facing: (r) => r.y + r.height,
+    overlap: (a, b) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+  },
+  bottom: {
+    edge: (r) => r.y + r.height,
+    facing: (r) => r.y,
+    overlap: (a, b) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+  },
+}
+
+// Displays sharing the target's seam on `side` (left | right | top | bottom)
+function adjacentDisplays(target, displays, side) {
+  const spec = SIDES[side]
+  if (!spec || !target) return []
+  const [t] = normalizeDisplays([target])
+  if (!t) return []
+  return normalizeDisplays(displays).filter((d) => {
+    if (d.bounds.x === t.bounds.x && d.bounds.y === t.bounds.y) return false
+    const gap = spec.facing(d.bounds) - spec.edge(t.bounds)
+    return Math.abs(gap) <= PET_SEAM_TOLERANCE && spec.overlap(t.bounds, d.bounds) > 0
+  })
+}
+
+export function hasAdjacentDisplay(target, allDisplays, side) {
+  return adjacentDisplays(target, allDisplays, side).length > 0
+}
+
+// Allowed [min, max] window origin on one axis: outer edges keep the whole
+// window inside the work area, shared seams only stop her center at the
+// neighbour's facing edge so she can straddle the seam 1px at a time
+function axisRange(display, displays, size, axis) {
+  const [lowSide, highSide] = axis === "x" ? ["left", "right"] : ["top", "bottom"]
+  const extent = axis === "x" ? size.width : size.height
+  const half = extent / 2
+  const wa = display.workArea
+  const start = axis === "x" ? wa.x : wa.y
+  const end = start + (axis === "x" ? wa.width : wa.height)
+  // Furthest seam edge on a side (covers side-Dock gaps between displays)
+  const seam = (side, pick) => {
+    const neighbours = adjacentDisplays(display, displays, side)
+    if (neighbours.length === 0) return null
+    return pick(SIDES[side].edge(display.bounds), ...neighbours.map((d) => SIDES[side].facing(d.bounds)))
+  }
+  const lowSeam = seam(lowSide, Math.min)
+  const highSeam = seam(highSide, Math.max)
+  const min = lowSeam === null ? start : lowSeam - half
+  const max = highSeam === null ? end - extent : highSeam - half
+  return [min, max]
+}
+
+// Clamp against the display under (or nearest to) the pet's center. Outer
+// edges are walls; shared seams are not, so she crosses monitors smoothly
+// (dragging or walking) but never gets lost in the dead space around them
+export function clampPetToDisplays(x, y, size, displaysOrWorkAreas) {
+  const displays = normalizeDisplays(displaysOrWorkAreas)
+  if (displays.length === 0) {
     return { x: Math.round(Number.isFinite(x) ? x : 0), y: Math.round(Number.isFinite(y) ? y : 0) }
   }
-  const centerX = (Number.isFinite(x) ? x : areas[0].x) + size.width / 2
-  const centerY = (Number.isFinite(y) ? y : areas[0].y) + size.height / 2
-  let best = areas[0]
-  let bestDistance = distanceToArea(centerX, centerY, best)
-  for (const area of areas.slice(1)) {
-    const distance = distanceToArea(centerX, centerY, area)
+  const centerX = (Number.isFinite(x) ? x : displays[0].workArea.x) + size.width / 2
+  const centerY = (Number.isFinite(y) ? y : displays[0].workArea.y) + size.height / 2
+  let best = displays[0]
+  let bestDistance = distanceToArea(centerX, centerY, best.bounds)
+  for (const display of displays.slice(1)) {
+    const distance = distanceToArea(centerX, centerY, display.bounds)
     if (distance < bestDistance) {
-      best = area
+      best = display
       bestDistance = distance
     }
   }
-  return clampPetPosition(x, y, size, best)
+  const [minX, maxX] = axisRange(best, displays, size, "x")
+  const [minY, maxY] = axisRange(best, displays, size, "y")
+  return {
+    x: Math.round(clamp(Number.isFinite(x) ? x : best.workArea.x, minX, maxX)),
+    y: Math.round(clamp(Number.isFinite(y) ? y : best.workArea.y, minY, maxY)),
+  }
 }
 
 // Bottom-right of the primary display's work area, a little off the edges
@@ -104,9 +189,18 @@ export async function createPetWindow({ baseUrl, unlockUrl, petId, preloadPath, 
     backgroundColor: "#00000000",
     webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
   })
-  win.setAlwaysOnTop(true, "floating")
+  // Transparent pixels must never steal clicks, scrolls or hovers from apps
+  // underneath; the page turns hit-testing back on over her silhouette only
+  win.setIgnoreMouseEvents(true, { forward: true })
   if (process.platform === "darwin") {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // Above fullscreen apps and on every Desktop Space / monitor
+    win.setAlwaysOnTop(true, "screen-saver", 1)
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    })
+  } else {
+    win.setAlwaysOnTop(true, "floating")
   }
   win.once("ready-to-show", () => win.showInactive())
 

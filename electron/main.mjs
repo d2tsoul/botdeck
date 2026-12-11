@@ -35,7 +35,12 @@ const state = {
   petId: "verdia",
   roaming: true,
   quitting: false,
+  // createPetWindow starts the pet click-through
+  petIgnoreMouse: true,
+  drag: null,
 }
+
+const PET_DRAG_INTERVAL_MS = 16
 
 const alive = (win) => Boolean(win && !win.isDestroyed())
 
@@ -48,9 +53,14 @@ function allWorkAreas() {
   return screen.getAllDisplays().map((d) => d.workArea)
 }
 
+// Full descriptors so side-Dock gaps never block crossing between monitors
+function allDisplays() {
+  return screen.getAllDisplays().map((d) => ({ bounds: d.bounds, workArea: d.workArea }))
+}
+
 function movePetTo(x, y) {
   if (!alive(state.pet)) return null
-  const next = clampPetToDisplays(x, y, PET_WINDOW_SIZE, allWorkAreas())
+  const next = clampPetToDisplays(x, y, PET_WINDOW_SIZE, allDisplays())
   // setPosition (not setBounds) avoids macOS resize jitter while moving
   state.pet.setPosition(next.x, next.y, false)
   return state.pet.getBounds()
@@ -60,6 +70,41 @@ function movePetBy(dx, dy) {
   if (!alive(state.pet)) return null
   const { x, y } = state.pet.getBounds()
   return movePetTo(x + (Number(dx) || 0), y + (Number(dy) || 0))
+}
+
+// Only call Electron when the click-through state actually changes
+function setPetIgnoreMouse(ignore) {
+  const next = Boolean(ignore)
+  if (!alive(state.pet) || next === state.petIgnoreMouse) return
+  state.petIgnoreMouse = next
+  state.pet.setIgnoreMouseEvents(next, { forward: true })
+}
+
+// Follow the OS cursor directly: immune to mixed-DPI renderer screenX drift
+function startPetDrag() {
+  stopPetDrag()
+  if (!alive(state.pet)) return null
+  const cursor = screen.getCursorScreenPoint()
+  const bounds = state.pet.getBounds()
+  const grabOffset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+  setPetIgnoreMouse(false)
+  state.drag = setInterval(() => {
+    if (!alive(state.pet)) return stopPetDrag()
+    const point = screen.getCursorScreenPoint()
+    movePetTo(point.x - grabOffset.x, point.y - grabOffset.y)
+  }, PET_DRAG_INTERVAL_MS)
+  return bounds
+}
+
+function stopPetDrag() {
+  if (state.drag) clearInterval(state.drag)
+  state.drag = null
+}
+
+// Leaves her exactly where she was dropped
+function endPetDrag() {
+  stopPetDrag()
+  return alive(state.pet) ? state.pet.getBounds() : null
 }
 
 function notifyDisplaysChanged() {
@@ -124,7 +169,9 @@ async function openPet() {
   })
   state.pet.on("show", syncPetState)
   state.pet.on("hide", syncPetState)
+  state.petIgnoreMouse = true
   state.pet.on("closed", () => {
+    stopPetDrag()
     state.pet = null
     syncPetState()
   })
@@ -180,6 +227,9 @@ function registerIpc() {
   // Fire-and-forget variants so 60fps roaming/dragging never queue promises
   ipcMain.on("pet:move-by-fast", (_e, dx, dy) => void movePetBy(dx, dy))
   ipcMain.on("pet:set-position-fast", (_e, x, y) => void movePetTo(Number(x), Number(y)))
+  ipcMain.on("pet:set-ignore-mouse", (_e, ignore) => setPetIgnoreMouse(ignore))
+  ipcMain.handle("pet:drag-start", () => startPetDrag())
+  ipcMain.handle("pet:drag-end", () => endPetDrag())
   ipcMain.handle("pet:get-all-work-areas", () => allWorkAreas())
   ipcMain.handle("pet:get-virtual-work-area", () => computeVirtualWorkArea(allWorkAreas()))
   ipcMain.handle("pet:get-bounds", () => (alive(state.pet) ? state.pet.getBounds() : null))
@@ -233,6 +283,7 @@ function createTray() {
 
 async function shutdown(code) {
   state.quitting = true
+  stopPetDrag()
   for (const win of [state.pet, state.main]) if (alive(win)) win.destroy()
   state.tray?.destroy()
   state.tray = null

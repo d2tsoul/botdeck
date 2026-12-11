@@ -44,6 +44,8 @@ export {
 
 const ALTERNATE_PET_ID = "gpt-chan"
 const DRAG_THRESHOLD_PX = 4
+// After a drop she rests where she was placed before roaming again
+const DROP_REST_MS = 3500
 const ACTIVITY_POLL_MS = 8000
 const STAGE_WIDTH = PET_FRAME_WIDTH
 const STAGE_HEIGHT = PET_FRAME_HEIGHT
@@ -117,6 +119,9 @@ type BotdeckDesktopBridge = {
   hidePet?: () => unknown
   switchPet?: (petId: string) => unknown
   setPetRoaming?: (enabled: boolean) => unknown
+  setIgnoreMouse?: (ignore: boolean) => void
+  startPetDrag?: () => MaybePromise<DesktopWorkArea | null>
+  endPetDrag?: () => MaybePromise<DesktopWorkArea | null>
 }
 
 type PetApiSummary = {
@@ -172,6 +177,37 @@ function sendDesktopMoveBy(dx: number, dy: number) {
   const desktop = getDesktopBridge()
   if (desktop?.movePetByFast) desktop.movePetByFast(dx, dy)
   else void desktop?.movePetBy?.(dx, dy)
+}
+
+// Canvas alpha (0-255) above which a pixel belongs to her silhouette
+export const PET_HIT_ALPHA_THRESHOLD = 20
+
+export function isOpaquePixel(alpha: number, threshold = PET_HIT_ALPHA_THRESHOLD): boolean {
+  return Number.isFinite(alpha) && alpha > threshold
+}
+
+// The Electron window is click-through unless the pointer is on her
+// silhouette, she is being dragged, or the quick menu is open
+export function shouldIgnoreMouse(state: {
+  menuOpen: boolean
+  dragging: boolean
+  overCharacter: boolean
+}): boolean {
+  return !(state.menuOpen || state.dragging || state.overCharacter)
+}
+
+// Alpha of the 1×1 canvas pixel under a client point (0 when off-canvas)
+function canvasAlphaAt(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
+  const rect = canvas.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return 0
+  const px = Math.floor(((clientX - rect.left) * canvas.width) / rect.width)
+  const py = Math.floor(((clientY - rect.top) * canvas.height) / rect.height)
+  if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return 0
+  try {
+    return canvas.getContext("2d")?.getImageData(px, py, 1, 1).data[3] ?? 0
+  } catch {
+    return 0
+  }
 }
 
 // Inset (px) between the Electron pet window edge and its quick menu (Tailwind 1.5)
@@ -309,6 +345,7 @@ export function PetStage({
   const [hidden, setHidden] = React.useState(false)
   const [bubble, setBubble] = React.useState<string | null>("Hi!")
   const [openingChat, setOpeningChat] = React.useState(false)
+  const [overCharacter, setOverCharacter] = React.useState(false)
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null)
   const stageRef = React.useRef<HTMLDivElement | null>(null)
@@ -321,6 +358,11 @@ export function PetStage({
   const petWidthRef = React.useRef<number>(STAGE_WIDTH)
   const lastSentDesktopPosRef = React.useRef<FloatingPosition | null>(null)
   const draggingRef = React.useRef(false)
+  // Mirrors the main process: createPetWindow starts click-through
+  const ignoreMouseRef = React.useRef(true)
+  const overCharacterRef = React.useRef(false)
+  const nativeDragRef = React.useRef(false)
+  const restUntilRef = React.useRef(0)
   const lookDirectionRef = React.useRef<number | null>(null)
   const activityRef = React.useRef<PetActivityState | null>(null)
   const overrideRef = React.useRef<PetStateOverride>("auto")
@@ -387,6 +429,36 @@ export function PetStage({
     },
     [knownPets, triggerReaction]
   )
+
+  // Deduplicated so IPC only fires when the click-through state flips
+  const syncIgnoreMouse = React.useCallback(() => {
+    if (mode !== "electron") return
+    const ignore = shouldIgnoreMouse({
+      menuOpen: menuOpenRef.current,
+      dragging: draggingRef.current || dragPointerRef.current !== null,
+      overCharacter: overCharacterRef.current,
+    })
+    if (ignore === ignoreMouseRef.current) return
+    ignoreMouseRef.current = ignore
+    getDesktopBridge()?.setIgnoreMouse?.(ignore)
+  }, [mode])
+
+  const setPointerOverCharacter = React.useCallback(
+    (over: boolean) => {
+      if (overCharacterRef.current !== over) {
+        overCharacterRef.current = over
+        setOverCharacter(over)
+      }
+      syncIgnoreMouse()
+    },
+    [syncIgnoreMouse]
+  )
+
+  // An open quick menu must stay clickable even over transparent pixels
+  React.useEffect(() => {
+    menuOpenRef.current = menuOpen
+    syncIgnoreMouse()
+  }, [menuOpen, syncIgnoreMouse])
 
   const applyFloatingTransform = React.useCallback((pos: FloatingPosition) => {
     const el = stageRef.current
@@ -664,7 +736,7 @@ export function PetStage({
         animState = overrideRef.current
         animElapsed = overrideElapsedRef.current
         if (animState === "idle") look = lookDirectionRef.current
-      } else if (menuOpenRef.current || roamPausedRef.current) {
+      } else if (menuOpenRef.current || roamPausedRef.current || now < restUntilRef.current) {
         overrideElapsedRef.current += dtMs
         animState = activityRef.current ?? "idle"
         animElapsed = overrideElapsedRef.current
@@ -747,6 +819,37 @@ export function PetStage({
       lastClientY: event.clientY,
       didDrag: false,
     }
+    syncIgnoreMouse()
+  }
+
+  const startDrag = () => {
+    draggingRef.current = true
+    setMenuOpen(false)
+    syncIgnoreMouse()
+    const desktop = getDesktopBridge()
+    if (mode === "electron" && desktop?.startPetDrag) {
+      // Main follows the OS cursor itself; no renderer screenX deltas needed
+      nativeDragRef.current = true
+      void readDesktop(desktop.startPetDrag)
+    }
+  }
+
+  // Track her silhouette so transparent pixels stay click-through
+  const handleStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== "electron" || dragPointerRef.current) return
+    const target = event.target as Element | null
+    const canvas = canvasRef.current
+    const overButton = Boolean(target?.closest?.("button, [role='menu']"))
+    const over =
+      overButton ||
+      (canvas !== null &&
+        isOpaquePixel(canvasAlphaAt(canvas, event.clientX, event.clientY)))
+    setPointerOverCharacter(over)
+  }
+
+  const handleStagePointerLeave = () => {
+    if (dragPointerRef.current || draggingRef.current) return
+    setPointerOverCharacter(false)
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -765,11 +868,10 @@ export function PetStage({
 
       if (!drag.didDrag && totalDist > DRAG_THRESHOLD_PX) {
         drag.didDrag = true
-        draggingRef.current = true
-        setMenuOpen(false)
+        startDrag()
       }
 
-      if (drag.didDrag) {
+      if (drag.didDrag && !nativeDragRef.current) {
         if (mode === "electron") {
           const dx = event.screenX - drag.lastScreenX
           const dy = event.screenY - drag.lastScreenY
@@ -823,20 +925,28 @@ export function PetStage({
     if (!drag || drag.pointerId !== event.pointerId) return
     dragPointerRef.current = null
     draggingRef.current = false
+    const nativeDrag = nativeDragRef.current
+    nativeDragRef.current = false
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    syncIgnoreMouse()
     if (!drag.didDrag) {
       triggerReaction("jumping", "❤️")
       return
     }
-    if (mode === "electron") void resyncDesktopPosition()
+    // Event timestamps share performance.now()'s clock used by the rAF loop
+    restUntilRef.current = event.timeStamp + DROP_REST_MS
+    if (mode === "electron") void resyncDesktopPosition(nativeDrag)
   }
 
   // After a drag the OS window may have been clamped onto another monitor;
   // resume roaming from where it actually is
-  const resyncDesktopPosition = async () => {
-    const bounds = await readDesktop(getDesktopBridge()?.getPetBounds)
+  const resyncDesktopPosition = async (nativeDrag: boolean) => {
+    const desktop = getDesktopBridge()
+    const bounds = await readDesktop(
+      nativeDrag ? desktop?.endPetDrag : desktop?.getPetBounds
+    )
     if (!isUsableArea(bounds) || draggingRef.current) return
     posRef.current = { x: bounds.x, y: bounds.y }
     roamRef.current = { ...roamRef.current, x: bounds.x }
@@ -923,6 +1033,8 @@ export function PetStage({
   return (
     <div
       ref={stageRef}
+      onPointerMove={handleStagePointerMove}
+      onPointerLeave={handleStagePointerLeave}
       data-pet-mode={mode}
       data-pet-id={petId}
       className={cn(
@@ -980,7 +1092,10 @@ export function PetStage({
           onPointerLeave={() => {
             lookDirectionRef.current = null
           }}
-          className="block cursor-grab touch-none active:cursor-grabbing"
+          className={cn(
+            "block touch-none",
+            mode !== "electron" || overCharacter ? "cursor-grab active:cursor-grabbing" : "cursor-default"
+          )}
           style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}
         />
       </div>
