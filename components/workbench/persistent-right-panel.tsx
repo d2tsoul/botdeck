@@ -1,0 +1,119 @@
+"use client"
+
+import * as React from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { XIcon } from "lucide-react"
+
+import {
+  ActivityPanel,
+  workerSessionHref,
+  type WorkerView,
+} from "@/components/workbench/activity-panel"
+import { FileViewer } from "@/components/workbench/file-viewer"
+import { useWorkspace, type RightPanelTab } from "@/components/workspace/context"
+import { cn } from "@/lib/utils"
+
+export const RIGHT_PANEL_WIDTH = 336
+
+export const RIGHT_PANEL_TABS = [
+  { id: "activity", label: "Activity" },
+  { id: "files", label: "Files" },
+] as const satisfies ReadonlyArray<{ id: RightPanelTab; label: string }>
+
+export type RightPanelRoute = { agentId: string; threadId: string | null }
+
+// The panel belongs to bot sessions only: /a/[agentId] and /a/[agentId]/[threadId].
+// Everything else (/settings, /usage, squads, templates, home) hides it.
+export function parseRightPanelRoute(pathname: string | null): RightPanelRoute | null {
+  if (!pathname) return null
+  const segments = pathname.split("?")[0].split("/").filter(Boolean)
+  if (segments[0] !== "a" || segments.length < 2 || segments.length > 3) return null
+  try {
+    return {
+      agentId: decodeURIComponent(segments[1]),
+      threadId: segments[2] ? decodeURIComponent(segments[2]) : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+// Lives in the workspace layout next to <main>, so thread / bot / Chat <-> Issues
+// navigation never unmounts the <aside> nor resets ActivityPanel / FileViewer
+export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const router = useRouter()
+  const {
+    nav,
+    rightPanelOpen,
+    setRightPanelOpen,
+    rightPanelTab,
+    setRightPanelTab,
+    activeThreadFiles,
+    refreshWorkersKey,
+  } = useWorkspace()
+
+  const route = parseRightPanelRoute(pathname)
+  const agentId =
+    route && nav.agents.some((agent) => agent.id === route.agentId) ? route.agentId : null
+  const threadId = route?.threadId ?? null
+  const activeWorkerId = agentId ? searchParams.get("worker") : null
+
+  const selectWorker = React.useCallback(
+    (worker: WorkerView) => {
+      React.startTransition(() => router.push(workerSessionHref(worker)))
+    },
+    [router]
+  )
+  const close = React.useCallback(() => setRightPanelOpen(false), [setRightPanelOpen])
+
+  if (!route || !rightPanelOpen) return null
+
+  return (
+    <aside
+      aria-label="Right panel"
+      data-slot="persistent-right-panel"
+      style={{ width: RIGHT_PANEL_WIDTH }}
+      className="hidden h-full min-h-0 shrink-0 flex-col border-l border-[var(--line)] md:flex"
+    >
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-3">
+        <div role="group" aria-label="Panel" className="gh-switch">
+          {RIGHT_PANEL_TABS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-current={rightPanelTab === option.id ? "true" : undefined}
+              onClick={() => setRightPanelTab(option.id)}
+              className="transition-colors duration-150"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-label="Close panel"
+          title="Close panel"
+          onClick={close}
+          className="gh-icon-btn gh-icon-btn-round"
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      {/* Both tabs stay mounted so open files and worker polling survive switches */}
+      <div className={cn("min-h-0 flex-1", rightPanelTab !== "activity" && "hidden")}>
+        <ActivityPanel
+          agentId={agentId}
+          activeThreadId={threadId}
+          activeWorkerId={activeWorkerId}
+          refreshKey={refreshWorkersKey}
+          onSelectWorker={selectWorker}
+        />
+      </div>
+      <div className={cn("min-h-0 flex-1", rightPanelTab !== "files" && "hidden")}>
+        <FileViewer threadFiles={activeThreadFiles} />
+      </div>
+    </aside>
+  )
+})

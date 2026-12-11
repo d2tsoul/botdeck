@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useCachedFetch } from "@/lib/client-cache"
 import type { WorkspaceFileContent, WorkspaceFileEntry } from "@/lib/files"
 import { cn } from "@/lib/utils"
 
@@ -588,10 +589,54 @@ const SECTION_HEAD =
 
 /* ─────────────────────────── FileViewer ─────────────────────────── */
 
-export function FileViewer({
+export function filesTreeKey(dir = ""): string {
+  return `files:tree:${dir}`
+}
+
+export function filesContentKey(filePath: string): string {
+  return `files:content:${filePath}`
+}
+
+const NO_ENTRIES: WorkspaceFileEntry[] = []
+const NO_THREAD_FILES: readonly ThreadFileView[] = []
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+async function fetchFileTree(): Promise<FileTreeResponse> {
+  const response = await fetch("/api/files", { cache: "no-store" })
+  const payload = (await response.json()) as Partial<FileTreeResponse> & {
+    error?: string
+  }
+  if (!response.ok) {
+    throw new Error(payload.error || `Failed to load files (${response.status})`)
+  }
+  return {
+    root: payload.root ?? "",
+    entries: Array.isArray(payload.entries) ? payload.entries : [],
+  }
+}
+
+async function fetchFileContent(filePath: string): Promise<WorkspaceFileContent> {
+  const response = await fetch(`/api/files?path=${encodeURIComponent(filePath)}`, {
+    cache: "no-store",
+  })
+  const payload = (await response.json()) as Partial<WorkspaceFileContent> & {
+    error?: string
+  }
+  if (!response.ok) {
+    throw new Error(payload.error || `Failed to load file (${response.status})`)
+  }
+  return payload as WorkspaceFileContent
+}
+
+// Memoized: the persistent Right Panel re-renders on every navigation, the
+// file tree and open preview should not
+export const FileViewer = React.memo(function FileViewer({
   className,
   initialPath,
-  threadFiles = [],
+  threadFiles = NO_THREAD_FILES,
 }: {
   className?: string
   initialPath?: string
@@ -603,109 +648,36 @@ export function FileViewer({
   const uploadRef = React.useRef<HTMLInputElement>(null)
   const fromThread = React.useMemo(() => [...added, ...threadFiles], [added, threadFiles])
 
-  const [rootName, setRootName] = React.useState<string>("")
-  const [entries, setEntries] = React.useState<WorkspaceFileEntry[]>([])
-  const [treeLoading, setTreeLoading] = React.useState<boolean>(true)
-  const [treeError, setTreeError] = React.useState<string | null>(null)
-
   const [query, setQuery] = React.useState<string>("")
   const [expandedDirs, setExpandedDirs] = React.useState<Set<string>>(() => new Set())
 
   const [selectedPath, setSelectedPath] = React.useState<string | null>(
     initialPath ?? null
   )
-  const [file, setFile] = React.useState<WorkspaceFileContent | null>(null)
-  const [fileLoading, setFileLoading] = React.useState<boolean>(() =>
-    Boolean(initialPath)
-  )
-  const [fileError, setFileError] = React.useState<string | null>(null)
   const [copied, setCopied] = React.useState<boolean>(false)
-
-  const [treeTick, setTreeTick] = React.useState<number>(0)
-  const [fileTick, setFileTick] = React.useState<number>(0)
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  React.useEffect(() => {
-    const controller = new AbortController()
-    let active = true
+  // Tree + preview live in the shared client cache, so remounts and tab /
+  // bot / thread switches render the last result instantly (no loading flash)
+  const tree = useCachedFetch(filesTreeKey(), () => fetchFileTree())
+  const rootName = tree.data?.root ?? ""
+  const entries = tree.data?.entries ?? NO_ENTRIES
+  const treeLoading = tree.isValidating || (tree.data === undefined && !tree.error)
+  const treeError =
+    !tree.isValidating && tree.error
+      ? errorMessage(tree.error, "Failed to load workspace files")
+      : null
 
-    async function fetchTree() {
-      try {
-        const response = await fetch("/api/files", {
-          cache: "no-store",
-          signal: controller.signal,
-        })
-        const payload = (await response.json()) as Partial<FileTreeResponse> & {
-          error?: string
-        }
-        if (!active) return
-        if (!response.ok) {
-          throw new Error(payload.error || `Failed to load files (${response.status})`)
-        }
-        setRootName(payload.root ?? "")
-        setEntries(Array.isArray(payload.entries) ? payload.entries : [])
-      } catch (error) {
-        if (!active || (error instanceof DOMException && error.name === "AbortError")) {
-          return
-        }
-        setTreeError(
-          error instanceof Error ? error.message : "Failed to load workspace files"
-        )
-      } finally {
-        if (active) {
-          setTreeLoading(false)
-        }
-      }
-    }
-
-    fetchTree()
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [treeTick])
-
-  React.useEffect(() => {
-    if (!selectedPath) return
-    const controller = new AbortController()
-    let active = true
-
-    async function fetchFile(targetPath: string) {
-      try {
-        const response = await fetch(
-          `/api/files?path=${encodeURIComponent(targetPath)}`,
-          {
-            cache: "no-store",
-            signal: controller.signal,
-          }
-        )
-        const payload = (await response.json()) as Partial<WorkspaceFileContent> & {
-          error?: string
-        }
-        if (!active) return
-        if (!response.ok) {
-          throw new Error(payload.error || `Failed to load file (${response.status})`)
-        }
-        setFile(payload as WorkspaceFileContent)
-      } catch (error) {
-        if (!active || (error instanceof DOMException && error.name === "AbortError")) {
-          return
-        }
-        setFile(null)
-        setFileError(error instanceof Error ? error.message : "Failed to read file")
-      } finally {
-        if (active) {
-          setFileLoading(false)
-        }
-      }
-    }
-
-    fetchFile(selectedPath)
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [selectedPath, fileTick])
+  const preview = useCachedFetch(
+    selectedPath ? filesContentKey(selectedPath) : null,
+    () => fetchFileContent(selectedPath!)
+  )
+  const file = preview.data ?? null
+  const fileLoading = Boolean(selectedPath) && file === null && !preview.error
+  const fileError =
+    file === null && preview.error
+      ? errorMessage(preview.error, "Failed to read file")
+      : null
 
   React.useEffect(() => {
     return () => {
@@ -715,26 +687,25 @@ export function FileViewer({
     }
   }, [])
 
+  const { refresh: refreshTree } = tree
+  const { refresh: refreshFile } = preview
   const triggerTreeReload = React.useCallback(() => {
-    setTreeLoading(true)
-    setTreeError(null)
-    setTreeTick((n) => n + 1)
-  }, [])
+    void refreshTree()
+  }, [refreshTree])
 
-  const handleSelectFile = React.useCallback((filePath: string) => {
-    setSelectedPath(filePath)
-    setFileLoading(true)
-    setFileError(null)
-    setCopied(false)
-    setFileTick((n) => n + 1)
-  }, [])
+  const handleSelectFile = React.useCallback(
+    (filePath: string) => {
+      setCopied(false)
+      if (filePath === selectedPath) void refreshFile()
+      else setSelectedPath(filePath)
+    },
+    [selectedPath, refreshFile]
+  )
 
   const handleRefresh = React.useCallback(() => {
-    triggerTreeReload()
-    if (selectedPath) {
-      handleSelectFile(selectedPath)
-    }
-  }, [triggerTreeReload, handleSelectFile, selectedPath])
+    void refreshTree()
+    if (selectedPath) void refreshFile()
+  }, [refreshTree, refreshFile, selectedPath])
 
   const handleToggleDir = React.useCallback((dirPath: string) => {
     setExpandedDirs((prev) => {
@@ -1148,4 +1119,4 @@ export function FileViewer({
       )}
     </div>
   )
-}
+})

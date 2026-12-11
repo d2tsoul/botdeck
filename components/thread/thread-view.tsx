@@ -4,7 +4,7 @@ import * as React from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -16,7 +16,6 @@ import {
   PanelRightIcon,
   SettingsIcon,
   TriangleAlertIcon,
-  XIcon,
 } from "lucide-react"
 
 import { threadMessages } from "@/actions/threads"
@@ -40,21 +39,17 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
-  ActivityPanel,
   formatHarnessBadge,
   isWorkerOwnedByAgent,
   SPAWN_WORKER_EVENT,
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
-import {
-  fileKindOf,
-  FileViewer,
-  type ThreadFileView,
-} from "@/components/workbench/file-viewer"
-import { useWorkspace } from "@/components/workspace/context"
+import { fileKindOf, type ThreadFileView } from "@/components/workbench/file-viewer"
+import { type RightPanelTab, useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
 import type { XirynMessage } from "@/lib/agent/tools"
+import { getCached, setCached, useStableValue } from "@/lib/client-cache"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
 import { cn } from "@/lib/utils"
 import type { VaultMarker } from "@/lib/vault-requests"
@@ -69,7 +64,6 @@ export type ThreadViewProps = {
   members: AgentLite[]
   threads: ThreadSummary[]
   initialMessages: XirynMessage[]
-  workbenchOpen: boolean
 }
 
 function errorText(error: Error) {
@@ -80,12 +74,17 @@ function errorText(error: Error) {
   return error.message || "Something went wrong."
 }
 
-/* ─────────────────────────── right panel ───────────────────────── */
+/* ─────────────────────────── middle pane ───────────────────────── */
 
-type RightTab = "activity" | "files"
+// The Right Panel lives in the workspace layout (PersistentRightPanel); this
+// view only renders the center pane
 type MiddleMode = "chat" | "issues"
 
-export const RIGHT_PANEL_WIDTH = 336
+// Transcript cache: revisiting a thread or worker session renders instantly
+export function threadMessagesKey(threadId: string): string {
+  return `thread-messages:${threadId}`
+}
+
 export const MORE_MENU_ITEMS = [
   "Edit bot",
   "Settings",
@@ -139,75 +138,10 @@ function PillSwitch<T extends string>({
   )
 }
 
-const RIGHT_TABS = [
-  { id: "activity", label: "Activity" },
-  { id: "files", label: "Files" },
-] as const satisfies ReadonlyArray<{ id: RightTab; label: string }>
-
 const MODE_TABS = [
   { id: "chat", label: "Chat" },
   { id: "issues", label: "Issues" },
 ] as const satisfies ReadonlyArray<{ id: MiddleMode; label: string }>
-
-function RightSidebar({
-  agentId,
-  threadId,
-  activeWorkerId,
-  refreshKey,
-  tab,
-  onTabChange,
-  threadFiles,
-  onSelectWorker,
-  onClose,
-}: {
-  agentId: string
-  threadId: string
-  activeWorkerId: string | null
-  refreshKey: number
-  tab: RightTab
-  onTabChange: (tab: RightTab) => void
-  threadFiles: ThreadFileView[]
-  onSelectWorker: (worker: WorkerView) => void
-  onClose: () => void
-}) {
-  return (
-    <aside
-      style={{ width: RIGHT_PANEL_WIDTH }}
-      className="flex h-full min-h-0 shrink-0 animate-panel-enter flex-col border-l border-[#1F1F23]"
-    >
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-3">
-        <PillSwitch
-          label="Panel"
-          value={tab}
-          options={RIGHT_TABS}
-          onChange={onTabChange}
-        />
-        <button
-          type="button"
-          aria-label="Close panel"
-          title="Close panel"
-          onClick={onClose}
-          className="gh-icon-btn gh-icon-btn-round"
-        >
-          <XIcon className="size-4" />
-        </button>
-      </div>
-      {/* Keep panels mounted so open files and worker polling survive tab switches */}
-      <div className={cn("min-h-0 flex-1", tab !== "activity" && "hidden")}>
-        <ActivityPanel
-          agentId={agentId}
-          activeThreadId={threadId}
-          activeWorkerId={activeWorkerId}
-          refreshKey={refreshKey}
-          onSelectWorker={onSelectWorker}
-        />
-      </div>
-      <div className={cn("min-h-0 flex-1", tab !== "files" && "hidden")}>
-        <FileViewer threadFiles={threadFiles} />
-      </div>
-    </aside>
-  )
-}
 
 /* ──────────────────────────── header ───────────────────────────── */
 
@@ -510,8 +444,9 @@ function ChatSession({
   })
 
   React.useEffect(() => {
+    setCached(threadMessagesKey(threadId), messages)
     onMessagesChange(messages)
-  }, [messages, onMessagesChange])
+  }, [threadId, messages, onMessagesChange])
 
   const busy = chatStatus === "submitted" || chatStatus === "streaming"
 
@@ -678,17 +613,36 @@ function ChatSession({
 /* ──────────────────────────── thread ───────────────────────────── */
 
 export function ThreadView(props: ThreadViewProps) {
-  const { threadId, kind, members, initialMessages } = props
+  const { threadId, kind, initialMessages } = props
   const router = useRouter()
-  const { nav, openAgentDialog, openSquadDialog } = useWorkspace()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const {
+    nav,
+    openAgentDialog,
+    openSquadDialog,
+    rightPanelOpen,
+    setRightPanelOpen,
+    setRightPanelTab,
+    setActiveThreadFiles,
+    bumpWorkersRefresh,
+  } = useWorkspace()
   const [mode, setMode] = React.useState<MiddleMode>("chat")
-  const [refreshKey, setRefreshKey] = React.useState(0)
-  // Remembered in a cookie so the server renders the right layout first time
-  const [workbenchOpen, setWorkbenchOpen] = React.useState(props.workbenchOpen)
-  const [rightTab, setRightTab] = React.useState<RightTab>("activity")
+  // Opening another thread lands on its chat (render-time reset, no remount)
+  const [modeThreadId, setModeThreadId] = React.useState(threadId)
+  if (modeThreadId !== threadId) {
+    setModeThreadId(threadId)
+    setMode("chat")
+  }
 
-  // Active spawned/attached worker opened in the middle screen (null = main session)
-  const [activeWorker, setActiveWorker] = React.useState<WorkerView | null>(null)
+  // Active spawned/attached worker opened in the middle screen (null = main
+  // session). The URL (?worker=<id>) is the source of truth, so the persistent
+  // Right Panel can highlight it and navigation stays shareable.
+  const workerParam = kind === "agent" ? searchParams.get("worker") : null
+  const [loadedWorker, setActiveWorker] = React.useState<WorkerView | null>(null)
+  const activeWorker =
+    loadedWorker && loadedWorker.id === workerParam ? loadedWorker : null
+  const workerPending = Boolean(workerParam) && !activeWorker
   const [workerMessages, setWorkerMessages] = React.useState<XirynMessage[] | null>(null)
   const [loadingWorker, setLoadingWorker] = React.useState(false)
   const [finishingWorker, setFinishingWorker] = React.useState(false)
@@ -717,46 +671,44 @@ export function ThreadView(props: ThreadViewProps) {
     [nav.agents]
   )
 
-  const toggleWorkbench = () => {
-    const next = !workbenchOpen
-    document.cookie = `xiryn_workbench=${next ? "open" : "closed"}; path=/; max-age=31536000; samesite=lax`
-    setWorkbenchOpen(next)
-  }
+  const toggleWorkbench = () => setRightPanelOpen(!rightPanelOpen)
 
+  // Loads a worker's transcript into the middle pane (cached ones show at once)
+  const openWorkerInPlace = React.useCallback((worker: WorkerView) => {
+    const seq = ++loadSeqRef.current
+    const cached = getCached<XirynMessage[]>(threadMessagesKey(worker.threadId))
+    setActiveWorker(worker)
+    setMode("chat")
+    setWorkerMessages(cached ?? null)
+    setLoadingWorker(!cached)
+    if (cached) return
+
+    void threadMessages(worker.threadId)
+      .then((saved) => {
+        if (loadSeqRef.current !== seq) return
+        setWorkerMessages(saved as XirynMessage[])
+        setLoadingWorker(false)
+      })
+      .catch(() => {
+        if (loadSeqRef.current !== seq) return
+        setWorkerMessages([])
+        setLoadingWorker(false)
+      })
+  }, [])
+
+  // Every worker selection (Right Panel, Issues, spawn) goes through the URL
   const selectWorker = React.useCallback(
     (worker: WorkerView) => {
-      if (kind !== "agent" || !isWorkerOwnedByAgent(worker, props.owner.id)) {
-        router.push(workerSessionHref(worker))
-        return
-      }
-      const seq = ++loadSeqRef.current
-      setActiveWorker(worker)
-      setMode("chat")
-      setLoadingWorker(true)
-      setWorkerMessages(null)
-
-      void threadMessages(worker.threadId)
-        .then((saved) => {
-          if (loadSeqRef.current !== seq) return
-          setWorkerMessages(saved as XirynMessage[])
-          setLoadingWorker(false)
-        })
-        .catch(() => {
-          if (loadSeqRef.current !== seq) return
-          setWorkerMessages([])
-          setLoadingWorker(false)
-        })
+      React.startTransition(() => router.push(workerSessionHref(worker)))
     },
-    [kind, props.owner.id, router]
+    [router]
   )
 
   const returnToMainSession = React.useCallback(() => {
     loadSeqRef.current++
-    setActiveWorker(null)
-    setWorkerMessages(null)
-    setLoadingWorker(false)
     setMode("chat")
-  }, [])
+    if (workerParam) React.startTransition(() => router.replace(pathname))
+  }, [pathname, router, workerParam])
 
   // Clicking the agent on the left sidebar immediately returns to its main session
   React.useEffect(() => {
@@ -769,29 +721,28 @@ export function ThreadView(props: ThreadViewProps) {
     return () => window.removeEventListener("botdeck:return-main-session", onReturnMain)
   }, [props.owner.id, returnToMainSession])
 
-  // Deep-link support: /a/<agentId>?worker=<workerId> opens that worker directly
+  // /a/<agentId>?worker=<workerId> opens that worker in the middle pane
+  const activeWorkerId = activeWorker?.id ?? null
   React.useEffect(() => {
-    if (kind !== "agent") return
-    const url = new URL(window.location.href)
-    const workerId = url.searchParams.get("worker")
-    if (!workerId) return
-    url.searchParams.delete("worker")
-    window.history.replaceState(null, "", url.pathname + url.search)
+    if (!workerParam || workerParam === activeWorkerId) return
 
     const controller = new AbortController()
-    void fetch(`/api/workers/${encodeURIComponent(workerId)}`, {
+    void fetch(`/api/workers/${encodeURIComponent(workerParam)}`, {
       cache: "no-store",
       signal: controller.signal,
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { worker?: WorkerView } | null) => {
         if (data?.worker && isWorkerOwnedByAgent(data.worker, props.owner.id)) {
-          selectWorker(data.worker)
+          openWorkerInPlace(data.worker)
+        } else {
+          // Unknown or foreign worker: fall back to the main session
+          React.startTransition(() => router.replace(pathname))
         }
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [kind, props.owner.id, selectWorker])
+  }, [workerParam, activeWorkerId, props.owner.id, openWorkerInPlace, pathname, router])
 
   const markWorkerFinished = async () => {
     if (!activeWorker || finishingWorker) return
@@ -805,7 +756,7 @@ export function ThreadView(props: ThreadViewProps) {
       if (!res.ok) throw new Error(`Request failed (${res.status})`)
       const data = (await res.json()) as { worker?: WorkerView }
       if (data.worker) setActiveWorker(data.worker)
-      setRefreshKey((key) => key + 1)
+      bumpWorkersRefresh()
       router.refresh()
     } catch (error) {
       toast.add({
@@ -818,20 +769,27 @@ export function ThreadView(props: ThreadViewProps) {
     }
   }
 
-  const threadFiles = React.useMemo(
-    () => threadFilesFrom(visibleMessages),
-    [visibleMessages]
+  // Stable reference while streaming text-only chunks, so the shared context
+  // (and every consumer) only updates when the file list actually changes
+  const threadFiles = useStableValue(
+    React.useMemo(() => threadFilesFrom(visibleMessages), [visibleMessages])
   )
 
-  const openPanel = (tab: RightTab) => {
-    setRightTab(tab)
-    if (!workbenchOpen) toggleWorkbench()
+  // Feed the persistent Files tab's "From this thread" list
+  React.useEffect(() => {
+    setActiveThreadFiles(threadFiles)
+  }, [threadFiles, setActiveThreadFiles])
+  React.useEffect(() => () => setActiveThreadFiles([]), [setActiveThreadFiles])
+
+  const openPanel = (tab: RightPanelTab) => {
+    setRightPanelTab(tab)
+    if (!rightPanelOpen) setRightPanelOpen(true)
   }
 
   // Composer → Create menu
   const handleCreate = (action: CreateActionId) => {
     if (action === "issue") {
-      if (activeWorker) returnToMainSession()
+      if (workerParam) returnToMainSession()
       setMode("issues")
     } else if (action === "attach") {
       if (kind === "agent") openPanel("files")
@@ -842,46 +800,45 @@ export function ThreadView(props: ThreadViewProps) {
     }
   }
 
-  const handleTurnFinished = React.useCallback(() => {
-    setRefreshKey((key) => key + 1)
-  }, [])
+  const handleTurnFinished = bumpWorkersRefresh
 
-  const chatPane = activeWorker ? (
-    loadingWorker || workerMessages === null ? (
-      <div className="grid h-full place-items-center">
-        <Spinner className="text-muted-foreground" />
-      </div>
+  const chatPane =
+    activeWorker || workerPending ? (
+      !activeWorker || loadingWorker || workerMessages === null ? (
+        <div className="grid h-full place-items-center">
+          <Spinner className="text-muted-foreground" />
+        </div>
+      ) : (
+        <ChatSession
+          key={activeWorker.threadId}
+          threadId={activeWorker.threadId}
+          initialMessages={workerMessages}
+          props={props}
+          activeWorker={activeWorker}
+          onMessagesChange={setVisibleMessages}
+          onTurnFinished={handleTurnFinished}
+          onCreate={handleCreate}
+        />
+      )
     ) : (
       <ChatSession
-        key={activeWorker.threadId}
-        threadId={activeWorker.threadId}
-        initialMessages={workerMessages}
+        key={threadId}
+        threadId={threadId}
+        initialMessages={initialMessages}
         props={props}
-        activeWorker={activeWorker}
+        activeWorker={null}
         onMessagesChange={setVisibleMessages}
         onTurnFinished={handleTurnFinished}
         onCreate={handleCreate}
       />
     )
-  ) : (
-    <ChatSession
-      key={threadId}
-      threadId={threadId}
-      initialMessages={initialMessages}
-      props={props}
-      activeWorker={null}
-      onMessagesChange={setVisibleMessages}
-      onTurnFinished={handleTurnFinished}
-      onCreate={handleCreate}
-    />
-  )
 
   const middlePane = (
     <div
-      key={activeWorker ? `worker:${activeWorker.id}` : mode}
+      key={workerParam ? `worker:${workerParam}` : mode}
       className="h-full min-h-0 animate-panel-enter"
     >
-      {mode === "chat" || activeWorker ? (
+      {mode === "chat" || workerParam ? (
         chatPane
       ) : (
         <IssueView
@@ -902,31 +859,16 @@ export function ThreadView(props: ThreadViewProps) {
         messages={visibleMessages}
         mode={mode}
         onModeChange={(next) => {
-          if (activeWorker) returnToMainSession()
+          if (workerParam) returnToMainSession()
           setMode(next)
         }}
         onReturnToMain={returnToMainSession}
         onMarkFinished={() => void markWorkerFinished()}
         onConfigure={configure}
-        workbenchOpen={workbenchOpen}
+        workbenchOpen={rightPanelOpen}
         onToggleWorkbench={kind === "agent" ? toggleWorkbench : undefined}
       />
-      <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1">{middlePane}</div>
-        {kind === "agent" && workbenchOpen && (
-          <RightSidebar
-            agentId={members[0].id}
-            threadId={threadId}
-            activeWorkerId={activeWorker?.id ?? null}
-            refreshKey={refreshKey}
-            tab={rightTab}
-            onTabChange={setRightTab}
-            threadFiles={threadFiles}
-            onSelectWorker={selectWorker}
-            onClose={toggleWorkbench}
-          />
-        )}
-      </div>
+      <div className="min-h-0 min-w-0 flex-1">{middlePane}</div>
     </div>
   )
 }

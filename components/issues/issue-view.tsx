@@ -10,6 +10,7 @@ import {
 } from "@/components/issues/issue-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useCachedFetch } from "@/lib/client-cache"
 import {
   indexWorkersByIssue,
   type WorkerView,
@@ -239,7 +240,31 @@ function WorkerBadge({
   )
 }
 
-export function IssueView({
+// GET /api/issues is unscoped (bot filtering happens client-side), so every
+// IssueView shares the "all" entry
+export function issuesCacheKey(scope: IssueScope = "all"): string {
+  return `issues:${scope}`
+}
+export const ISSUE_WORKERS_CACHE_KEY = "workers:all"
+
+const NO_ISSUES: IssueRecord[] = []
+const NO_WORKERS: WorkerSummary[] = []
+
+async function fetchIssues(): Promise<IssueRecord[]> {
+  const res = await fetch("/api/issues", { cache: "no-store" })
+  const data = await readIssueResponse<{ issues: IssueRecord[] }>(res)
+  return data.issues
+}
+
+async function fetchAllWorkers(): Promise<WorkerSummary[]> {
+  const res = await fetch("/api/workers", { cache: "no-store" })
+  if (!res.ok) throw new Error(`Couldn't load workers (${res.status})`)
+  const data = (await res.json()) as { workers?: WorkerSummary[] }
+  return Array.isArray(data.workers) ? data.workers : []
+}
+
+// Memoized + cache-backed: Chat <-> Issues switches render the last list instantly
+export const IssueView = React.memo(function IssueView({
   activeAgentId = null,
   agents,
   defaultScope,
@@ -250,10 +275,20 @@ export function IssueView({
   defaultScope?: IssueScope
   onOpenWorker?: (worker: WorkerSummary) => void
 }) {
-  const [issues, setIssues] = React.useState<IssueRecord[]>([])
-  const [workers, setWorkers] = React.useState<WorkerSummary[]>([])
-  const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState<string | null>(null)
+  const issuesQuery = useCachedFetch(issuesCacheKey(), fetchIssues)
+  const workersQuery = useCachedFetch(ISSUE_WORKERS_CACHE_KEY, fetchAllWorkers)
+  const issues = issuesQuery.data ?? NO_ISSUES
+  const workers = workersQuery.data ?? NO_WORKERS
+  const loading = issuesQuery.isValidating || issuesQuery.data === undefined
+  // Keep showing cached issues when a background refresh fails
+  const error =
+    issuesQuery.data === undefined && issuesQuery.error && !issuesQuery.isValidating
+      ? issuesQuery.error instanceof Error
+        ? issuesQuery.error.message
+        : "Couldn't load issues."
+      : null
+  const { mutate: setIssues, refresh: refreshIssues } = issuesQuery
+  const { mutate: setWorkers, refresh: refreshWorkers } = workersQuery
   const [layout, setLayout] = React.useState<IssueLayout>("list")
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")
@@ -281,48 +316,9 @@ export function IssueView({
     [workers]
   )
 
-  const [reloadTick, setReloadTick] = React.useState(0)
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    async function fetchAll() {
-      const workersPromise = fetch("/api/workers", {
-        cache: "no-store",
-        signal: controller.signal,
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { workers?: WorkerSummary[] } | null) => {
-          if (!controller.signal.aborted && Array.isArray(data?.workers)) {
-            setWorkers(data.workers)
-          }
-        })
-        .catch(() => {
-          // Keep issues usable even if worker listing fails
-        })
-
-      try {
-        const res = await fetch("/api/issues", {
-          cache: "no-store",
-          signal: controller.signal,
-        })
-        const data = await readIssueResponse<{ issues: IssueRecord[] }>(res)
-        setIssues(data.issues)
-        setError(null)
-      } catch (err) {
-        if (controller.signal.aborted) return
-        setError(err instanceof Error ? err.message : "Couldn't load issues.")
-      }
-      await workersPromise
-      if (!controller.signal.aborted) setLoading(false)
-    }
-    void fetchAll()
-    return () => controller.abort()
-  }, [reloadTick])
-
   const load = () => {
-    setLoading(true)
-    setError(null)
-    setReloadTick((n) => n + 1)
+    void refreshIssues()
+    void refreshWorkers()
   }
 
   const filterAgentId = activeAgentId && scope === "bot" ? activeAgentId : null
@@ -339,8 +335,9 @@ export function IssueView({
     [issues, filterAgentId]
   )
 
+  // Optimistic writes go straight to the shared cache entry
   const upsert = (issue: IssueRecord) =>
-    setIssues((current) =>
+    setIssues((current = NO_ISSUES) =>
       current.some((item) => item.id === issue.id)
         ? current.map((item) => (item.id === issue.id ? issue : item))
         : [issue, ...current]
@@ -404,7 +401,7 @@ export function IssueView({
         }),
       })
       const data = await readIssueResponse<{ worker: WorkerSummary }>(res)
-      setWorkers((current) => [data.worker, ...current])
+      setWorkers((current = NO_WORKERS) => [data.worker, ...current])
       upsert({ ...issue, status: "in_progress" })
       toast.add({
         type: "success",
@@ -733,9 +730,9 @@ export function IssueView({
         agents={agents}
         onSaved={upsert}
         onDeleted={(id) =>
-          setIssues((current) => current.filter((item) => item.id !== id))
+          setIssues((current = NO_ISSUES) => current.filter((item) => item.id !== id))
         }
       />
     </div>
   )
-}
+})

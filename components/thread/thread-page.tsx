@@ -1,4 +1,3 @@
-import { cookies } from "next/headers"
 import { notFound } from "next/navigation"
 
 import { ThreadView } from "@/components/thread/thread-view"
@@ -6,7 +5,7 @@ import { getWorkerByThreadId } from "@/lib/workers"
 import { getThread } from "@/queries/workspace"
 
 // Shared by the agent and squad thread routes
-export async function ThreadPage({
+export function ThreadPage({
   threadId,
   owner,
 }: {
@@ -54,8 +53,9 @@ export async function ThreadPage({
   ]
 
   return (
+    // No key={thread.id}: switching threads re-renders the center pane in
+    // place (its ChatSession is keyed by thread) instead of remounting the view
     <ThreadView
-      key={thread.id}
       threadId={thread.id}
       title={thread.title}
       kind={isAgent ? "agent" : "squad"}
@@ -63,7 +63,6 @@ export async function ThreadPage({
       members={members}
       threads={threads}
       initialMessages={thread.messages}
-      workbenchOpen={(await cookies()).get("xiryn_workbench")?.value !== "closed"}
     />
   )
 }
