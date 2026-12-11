@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { ChevronUpIcon } from "lucide-react"
 
 import { toast } from "@/components/ui/toast"
+import { invalidateCache, setCached, useCachedFetch } from "@/lib/client-cache"
 import { cn } from "@/lib/utils"
 
 // Ghost ContextMeter (docs/ghost-library.md, Part 1 "ContextMeter" + Part 4
@@ -50,6 +51,10 @@ const EMPTY_DATA: ContextMeterData = {
   breakdown: { chat: 0, files: 0, tools: 0, system: 0, memory: 0 },
   messageCount: 0,
   canCompact: false,
+}
+
+export function threadContextKey(threadId: string): string {
+  return `/api/threads/${encodeURIComponent(threadId)}/context`
 }
 
 export function formatContextTokens(tokens: number): string {
@@ -333,7 +338,9 @@ export function ContextMeterCard({
   )
 }
 
-export function ContextMeter({
+// Memoized; reads thread context through the shared client cache so reopening
+// shows the last snapshot instantly while it revalidates in the background
+export const ContextMeter = React.memo(function ContextMeter({
   threadId,
   onNavigate,
   onOpenPlans,
@@ -350,29 +357,22 @@ export function ContextMeter({
 
   const [hovered, setHovered] = React.useState(false)
   const [pinnedOpen, setPinnedOpen] = React.useState(false)
-  const [data, setData] = React.useState<ContextMeterData>(EMPTY_DATA)
   const [compacting, setCompacting] = React.useState(false)
 
   const open = hovered || pinnedOpen
-  const effectiveData = threadId && data.threadId === threadId ? data : EMPTY_DATA
-
-  React.useEffect(() => {
-    if (!open || !threadId) return
-    let cancelled = false
-    void fetch(`/api/threads/${encodeURIComponent(threadId)}/context`, {
-      cache: "no-store",
-    })
-      .then((res) => (res.ok ? (res.json() as Promise<ContextMeterData>) : null))
-      .then((payload) => {
-        if (!cancelled && payload) setData({ ...payload, threadId })
-      })
-      .catch(() => {
-        // Offline or server restarting: retain last snapshot
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, threadId])
+  const cacheKey = threadId ? threadContextKey(threadId) : null
+  const fetchContext = React.useCallback(async (): Promise<ContextMeterData> => {
+    const res = await fetch(cacheKey!, { cache: "no-store" })
+    // Offline or server restarting: the cache retains the last snapshot
+    if (!res.ok) throw new Error(`Context ${res.status}`)
+    return { ...((await res.json()) as ContextMeterData), threadId }
+  }, [cacheKey, threadId])
+  // Only fetch while the popover is open; staleTime 0 revalidates on every open
+  const { data } = useCachedFetch(cacheKey, fetchContext, {
+    enabled: open,
+    staleTimeMs: 0,
+  })
+  const effectiveData = data ?? EMPTY_DATA
 
   // Close the popover (pinned or hover-opened) on outside click, Escape or
   // window blur, so it never stays stuck open over Chat or Issues
@@ -439,7 +439,10 @@ export function ContextMeter({
       if (!res.ok || !payload || payload.error) {
         throw new Error(payload?.error || "Could not compact this thread.")
       }
-      setData({ ...payload, threadId })
+      // Compacting changes this thread's context: drop the old snapshot, keep the fresh one
+      const key = threadContextKey(threadId)
+      invalidateCache(key)
+      setCached<ContextMeterData>(key, { ...payload, threadId })
       if (payload.compacted) {
         const saved = Math.max(0, previousTotal - payload.total)
         toast.add({
@@ -528,4 +531,4 @@ export function ContextMeter({
       </button>
     </div>
   )
-}
+})
