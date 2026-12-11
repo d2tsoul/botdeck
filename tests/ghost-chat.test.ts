@@ -26,9 +26,20 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import {
+  AgentMessage,
+  BOT_BUBBLE_CLASS,
+  ChatFileCard,
+  fileCardDetail,
+  formatChatTimestamp,
   formatVoiceDuration,
   humanizeToolName,
+  messageCreatedAt,
+  shouldShowTimeDivider,
+  TimeDivider,
+  timeDividers,
   todoStepsFromTools,
+  USER_BUBBLE_CLASS,
+  UserMessage,
   VoiceChatMarker,
   voiceCallDuration,
 } from "@/components/thread/transcript"
@@ -234,14 +245,188 @@ describe("Ghost chat transcript", () => {
     expect(voiceCallDuration({ metadata: {} })).toBeNull()
     const out = html(React.createElement(VoiceChatMarker, { durationMs: 134_000 }))
     expect(out).toContain("Voice chat · 02:14")
-    expect(out).toContain("justify-end")
+    expect(out).toContain("justify-center")
+    expect(out).toContain("py-1")
+    expect(out).not.toContain("justify-end")
   })
 
-  it("uses #222226 20px user bubbles and a 680px column", () => {
+  it("keeps the 680px column, rich cards and the thinking sticker", () => {
     const src = read("components/thread/transcript.tsx")
-    expect(src).toContain("rounded-[20px] bg-[#222226]")
     expect(src).toContain("max-w-[680px]")
     expect(src).toContain("<TodoList")
     expect(src).toContain("<ImageCard")
+    expect(src).toContain("<PriceCard")
+    expect(src).toContain("<BotThinkingSticker")
+  })
+
+  it("renders bot text in a dark left bubble", () => {
+    const message = {
+      id: "m1",
+      role: "assistant",
+      parts: [{ type: "text", text: "Here is the report" }],
+    } as never
+    const out = html(
+      React.createElement(AgentMessage, {
+        message,
+        members: [{ id: "a", name: "Grok", role: "bot", glyph: "g", model: null }],
+        streaming: false,
+      })
+    )
+    expect(BOT_BUBBLE_CLASS).toContain("max-w-[78%]")
+    expect(BOT_BUBBLE_CLASS).toContain("rounded-[20px]")
+    expect(BOT_BUBBLE_CLASS).toContain("bg-[#1A1A1D]")
+    expect(BOT_BUBBLE_CLASS).toContain("border-white/[0.06]")
+    expect(out).toContain(BOT_BUBBLE_CLASS)
+    expect(out).toContain("items-start")
+    expect(out).toContain("Here is the report")
+  })
+
+  it("renders user text in a lighter right bubble", () => {
+    const message = {
+      id: "m2",
+      role: "user",
+      parts: [{ type: "text", text: "Condense it" }],
+    } as never
+    const out = html(React.createElement(UserMessage, { message }))
+    expect(USER_BUBBLE_CLASS).toContain("max-w-[78%]")
+    expect(USER_BUBBLE_CLASS).toContain("rounded-[22px]")
+    expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
+    expect(USER_BUBBLE_CLASS).toContain("border-white/[0.07]")
+    expect(out).toContain("justify-end")
+    expect(out).toContain(USER_BUBBLE_CLASS)
+    expect(out).toContain("Condense it")
+  })
+
+  it("renders non-image files as file cards, never inside a text bubble", () => {
+    const message = {
+      id: "m3",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Done" },
+        {
+          type: "file",
+          mediaType: "text/markdown",
+          filename: "report_condensed.md",
+          url: "/api/media/report_condensed.md",
+        },
+        { type: "file", mediaType: "image/png", url: "/api/media/cat.png" },
+      ],
+    } as never
+    const out = html(
+      React.createElement(AgentMessage, {
+        message,
+        members: [{ id: "a", name: "Grok", role: "bot", glyph: "g", model: null }],
+        streaming: false,
+      })
+    )
+    expect(out).toContain("report_condensed.md")
+    expect(out).toContain('href="/api/media/report_condensed.md"')
+    expect(out).toContain('src="/api/media/cat.png"')
+    expect(out.match(new RegExp(escape(BOT_BUBBLE_CLASS), "g"))).toHaveLength(1)
+  })
+})
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+describe("ChatFileCard", () => {
+  it("renders a compact dark card linking to the file", () => {
+    const out = html(
+      React.createElement(ChatFileCard, {
+        url: "/files/report_condensed.md",
+        filename: "report_condensed.md",
+        size: 29_000,
+      })
+    )
+    expect(out).toContain('href="/files/report_condensed.md"')
+    expect(out).toContain('target="_blank"')
+    expect(out).toContain('rel="noreferrer"')
+    expect(out).toContain("min-w-[260px]")
+    expect(out).toContain("max-w-[340px]")
+    expect(out).toContain("rounded-[20px]")
+    expect(out).toContain("bg-[#1A1A1D]")
+    expect(out).toContain("size-10")
+    expect(out).toContain("rounded-[10px]")
+    expect(out).toContain("bg-[#272729]")
+    expect(out).toContain("report_condensed.md")
+    expect(out).toContain("29kB")
+  })
+
+  it("describes the file by size, or by type when the size is unknown", () => {
+    expect(fileCardDetail({ size: 29_000 })).toBe("29kB")
+    expect(fileCardDetail({ size: 1_200_000 })).toBe("1.2MB")
+    expect(fileCardDetail({ size: 512 })).toBe("512B")
+    expect(fileCardDetail({ filename: "data.csv" })).toBe("CSV")
+    expect(fileCardDetail({ mediaType: "application/pdf" })).toBe("PDF")
+    expect(fileCardDetail({})).toBe("File")
+  })
+})
+
+describe("Time dividers", () => {
+  const now = new Date(2026, 11, 11, 18, 0)
+
+  it("formats Today, Yesterday and older dates", () => {
+    expect(formatChatTimestamp(new Date(2026, 11, 11, 16, 39), now)).toBe("Today 4:39 PM")
+    expect(formatChatTimestamp(new Date(2026, 11, 10, 14, 15), now)).toBe(
+      "Yesterday 2:15 PM"
+    )
+    expect(formatChatTimestamp(new Date(2026, 11, 11, 0, 5), now)).toBe("Today 12:05 AM")
+    expect(formatChatTimestamp(new Date(2025, 11, 11, 16, 39), now)).toBe(
+      "Dec 11, 4:39 PM"
+    )
+    expect(formatChatTimestamp(new Date(2026, 0, 1, 12, 0), new Date(2026, 0, 2, 9))).toBe(
+      "Yesterday 12:00 PM"
+    )
+  })
+
+  it("shows a divider first and after gaps of 10 minutes or more", () => {
+    const t = new Date(2026, 11, 11, 16, 0)
+    const at = (min: number) => new Date(t.getTime() + min * 60_000)
+    expect(shouldShowTimeDivider(null, t)).toBe(true)
+    expect(shouldShowTimeDivider(undefined, t)).toBe(true)
+    expect(shouldShowTimeDivider(t, at(9))).toBe(false)
+    expect(shouldShowTimeDivider(t, at(10))).toBe(true)
+    expect(shouldShowTimeDivider(t, null)).toBe(false)
+  })
+
+  it("places dividers on the first timestamped message and after 10-minute gaps", () => {
+    const m = (iso?: string) => ({ metadata: iso ? ({ createdAt: iso } as never) : {} })
+    const out = timeDividers([
+      m(),
+      m("2026-12-11T16:00:00.000Z"),
+      m("2026-12-11T16:05:00.000Z"),
+      m(),
+      m("2026-12-11T16:15:00.000Z"),
+    ])
+    expect(out.map((d) => d?.toISOString() ?? null)).toEqual([
+      null,
+      "2026-12-11T16:00:00.000Z",
+      null,
+      null,
+      "2026-12-11T16:15:00.000Z",
+    ])
+  })
+
+  it("reads createdAt from message metadata", () => {
+    const iso = "2026-12-11T16:39:00.000Z"
+    expect(messageCreatedAt({ metadata: { createdAt: iso } as never })?.toISOString()).toBe(
+      iso
+    )
+    expect(messageCreatedAt({ metadata: {} })).toBeNull()
+    expect(messageCreatedAt({ metadata: { createdAt: "nope" } as never })).toBeNull()
+  })
+
+  it("renders a centered muted divider", () => {
+    const out = html(
+      React.createElement(TimeDivider, { date: new Date(2026, 11, 11, 16, 39), now })
+    )
+    expect(out).toContain("Today 4:39 PM")
+    expect(out).toContain("text-center")
+    expect(out).toContain("text-[12px]")
+    expect(out).toContain("text-[#9A9AA0]")
+    expect(out).toContain("select-none")
+  })
+
+  it("loads messages with their createdAt timestamp", () => {
+    expect(read("lib/agent/runtime.ts")).toContain("createdAt: row.createdAt.toISOString()")
   })
 })

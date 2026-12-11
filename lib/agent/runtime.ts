@@ -200,7 +200,8 @@ export function loadMessages(threadId: string) {
         id: row.id,
         role: row.role,
         parts: row.parts,
-        metadata: row.metadata ?? undefined,
+        // When it was sent, so the transcript can draw time dividers
+        metadata: { ...row.metadata, createdAt: row.createdAt.toISOString() },
       }) as XirynMessage
   )
 }

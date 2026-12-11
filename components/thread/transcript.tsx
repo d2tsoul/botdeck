@@ -10,6 +10,7 @@ import {
   Undo2Icon,
   ChevronRightIcon,
   CornerDownRightIcon,
+  FileTextIcon,
   SendIcon,
 } from "lucide-react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
@@ -100,7 +101,7 @@ export function voiceCallDuration(
 
 export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
   return (
-    <div className="flex items-center justify-end gap-1.5 text-[12px] text-[#9A9AA0] tabular-nums">
+    <div className="flex items-center justify-center gap-1.5 py-1 text-[12px] text-[#9A9AA0] tabular-nums">
       <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none">
         {[2, 5, 8, 11, 14].map((x, i) => (
           <path
@@ -114,6 +115,145 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
       </svg>
       Voice chat · {formatVoiceDuration(durationMs)}
     </div>
+  )
+}
+
+/* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
+
+export const BOT_BUBBLE_CLASS =
+  "max-w-[78%] rounded-[20px] border border-white/[0.06] bg-[#1A1A1D] px-4 py-3 text-[15px] leading-[1.5] text-[#F2F2F3]"
+export const USER_BUBBLE_CLASS =
+  "max-w-[78%] rounded-[22px] border border-white/[0.07] bg-[#303034] px-4 py-2.5 text-[15px] leading-[1.45] whitespace-pre-wrap text-[#F2F2F3]"
+
+const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+function sameDay(a: Date, b: Date) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  )
+}
+
+// "Today 4:39 PM", "Yesterday 2:15 PM" or "Dec 11, 4:39 PM", in local time
+export function formatChatTimestamp(date: Date, now: Date = new Date()): string {
+  const hours = date.getHours()
+  const minutes = String(date.getMinutes()).padStart(2, "0")
+  const time = `${hours % 12 || 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`
+  if (sameDay(date, now)) return `Today ${time}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (sameDay(date, yesterday)) return `Yesterday ${time}`
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${time}`
+}
+
+// The first timestamped message opens with a divider, and so does any
+// message sent 10 minutes or more after the one before it
+export function shouldShowTimeDivider(
+  prev?: Date | null,
+  current?: Date | null
+): boolean {
+  if (!current) return false
+  if (!prev) return true
+  return current.getTime() - prev.getTime() >= TIME_DIVIDER_GAP_MS
+}
+
+// Set by loadMessages from the row's createdAt
+export function messageCreatedAt(message: Pick<XirynMessage, "metadata">): Date | null {
+  const raw =
+    (message as { createdAt?: unknown }).createdAt ??
+    (message.metadata as { createdAt?: unknown } | undefined)?.createdAt
+  if (typeof raw !== "string" && !(raw instanceof Date)) return null
+  const date = new Date(raw)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+// The time to show above each message, or null when it needs no divider
+export function timeDividers(
+  messages: readonly Pick<XirynMessage, "metadata">[]
+): (Date | null)[] {
+  let prev: Date | null = null
+  return messages.map((message) => {
+    const at = messageCreatedAt(message)
+    const show = shouldShowTimeDivider(prev, at)
+    if (at) prev = at
+    return show ? at : null
+  })
+}
+
+export function TimeDivider({ date, now }: { date: Date; now?: Date }) {
+  return (
+    <div className="py-2 text-center text-[12px] text-[#9A9AA0] select-none">
+      {formatChatTimestamp(date, now)}
+    </div>
+  )
+}
+
+// 29kB, 1.2MB; the file type when the size isn't known
+export function fileCardDetail(file: {
+  filename?: string
+  mediaType?: string
+  size?: number
+}): string {
+  const { size } = file
+  if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
+    if (size < 1000) return `${size}B`
+    if (size < 1_000_000) return `${Math.round(size / 1000)}kB`
+    return `${(size / 1_000_000).toFixed(1).replace(/\.0$/, "")}MB`
+  }
+  const ext = file.filename?.match(/\.([a-z0-9]+)$/i)?.[1]
+  if (ext) return ext.toUpperCase()
+  const sub = file.mediaType?.split("/")[1]?.split(/[+;]/)[0]
+  return sub ? sub.toUpperCase() : "File"
+}
+
+export function ChatFileCard({
+  url,
+  filename,
+  mediaType,
+  size,
+}: {
+  url: string
+  filename?: string
+  mediaType?: string
+  size?: number
+}) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex max-w-[340px] min-w-[260px] items-center gap-3.5 rounded-[20px] border border-white/[0.06] bg-[#1A1A1D] px-4 py-3.5 text-left transition-colors hover:bg-[#222226]"
+    >
+      <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-[#272729] text-[#9A9AA0]">
+        <FileTextIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-[14px] font-medium text-[#F2F2F3]">
+          {filename || "Attachment"}
+        </span>
+        <span className="text-[12px] text-[#9A9AA0]">
+          {fileCardDetail({ filename, mediaType, size })}
+        </span>
+      </span>
+    </a>
+  )
+}
+
+// Pictures get the image card; everything else a file card
+function FilePart({ part }: { part: Extract<Part, { type: "file" }> }) {
+  if (part.mediaType.startsWith("image/")) {
+    return <ImageCard src={part.url} alt={part.filename ?? "Generated picture"} />
+  }
+  const size = (part.providerMetadata as { file?: { size?: unknown } } | undefined)
+    ?.file?.size
+  return (
+    <ChatFileCard
+      url={part.url}
+      filename={part.filename}
+      mediaType={part.mediaType}
+      size={typeof size === "number" ? size : undefined}
+    />
   )
 }
 
@@ -349,7 +489,7 @@ function Parts({
   })
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex min-w-0 flex-col items-start gap-2.5">
       {blocks.map((block, i) => {
         const isLast = i === blocks.length - 1
         if (block.kind === "tools") {
@@ -360,7 +500,7 @@ function Parts({
             (part) => !INTERACTIVE_TOOLS.has(toolName(part))
           )
           return (
-            <div key={`tools-${i}`} className="flex flex-col gap-2">
+            <div key={`tools-${i}`} className="flex w-full flex-col gap-2">
               {plain.length > 0 && (
                 <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />
               )}
@@ -402,12 +542,13 @@ function Parts({
             <React.Fragment key={index}>
               {textSegments.map((seg, segIdx) =>
                 seg.kind === "markdown" ? (
-                  <Markdown
-                    key={`${index}-md-${segIdx}`}
-                    streaming={streaming && isLast && segIdx === textSegments.length - 1}
-                  >
-                    {seg.text}
-                  </Markdown>
+                  <div key={`${index}-md-${segIdx}`} className={BOT_BUBBLE_CLASS}>
+                    <Markdown
+                      streaming={streaming && isLast && segIdx === textSegments.length - 1}
+                    >
+                      {seg.text}
+                    </Markdown>
+                  </div>
                 ) : (
                   <PriceCard
                     key={`${index}-price-${segIdx}-${seg.symbol}`}
@@ -420,15 +561,7 @@ function Parts({
             </React.Fragment>
           )
         }
-        if (part.type === "file" && part.mediaType.startsWith("image/")) {
-          return (
-            <ImageCard
-              key={index}
-              src={part.url}
-              alt={part.filename ?? "Generated picture"}
-            />
-          )
-        }
+        if (part.type === "file") return <FilePart key={index} part={part} />
         if (part.type === "reasoning") {
           return (
             <Reasoning
@@ -444,7 +577,7 @@ function Parts({
   )
 }
 
-function UserMessage({
+export function UserMessage({
   message,
   addressee,
 }: {
@@ -454,6 +587,7 @@ function UserMessage({
   const text = message.parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
+  const files = message.parts.flatMap((part) => (part.type === "file" ? [part] : []))
 
   // Handing the desktop back reads as an event, not a chat bubble
   const handback = message.metadata?.handback
@@ -505,7 +639,7 @@ function UserMessage({
 
   return (
     <div className="flex justify-end">
-      <div className="flex max-w-[85%] flex-col items-end gap-1">
+      <div className="flex w-full flex-col items-end gap-1">
         {(addressee ||
           message.metadata?.via === "telegram" ||
           message.metadata?.routine) && (
@@ -529,15 +663,16 @@ function UserMessage({
             )}
           </span>
         )}
-        <div className="rounded-[20px] bg-[#222226] px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
-          {text}
-        </div>
+        {files.map((part, i) => (
+          <FilePart key={i} part={part} />
+        ))}
+        {text && <div className={USER_BUBBLE_CLASS}>{text}</div>}
       </div>
     </div>
   )
 }
 
-function AgentMessage({
+export function AgentMessage({
   message,
   members,
   streaming,
@@ -660,13 +795,15 @@ export function Transcript({
 }) {
   const busy = status === "submitted" || status === "streaming"
   const last = messages[messages.length - 1]
+  const dividers = timeDividers(messages)
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
       <StickToBottom.Content className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-4 py-8">
         {messages.length === 0 && empty}
-        {messages.map((message) => {
+        {messages.map((message, index) => {
           const voiceMs = voiceCallDuration(message)
+          const divider = dividers[index]
           const body =
             message.role === "user" ? (
               <UserMessage
@@ -688,12 +825,12 @@ export function Transcript({
                 showAuthor={isSquad}
               />
             ) : null
-          return voiceMs === null ? (
-            body
-          ) : (
+          if (voiceMs === null && !divider) return body
+          return (
             <React.Fragment key={message.id}>
+              {divider && <TimeDivider date={divider} />}
               {body}
-              <VoiceChatMarker durationMs={voiceMs} />
+              {voiceMs !== null && <VoiceChatMarker durationMs={voiceMs} />}
             </React.Fragment>
           )
         })}
