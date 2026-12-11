@@ -28,6 +28,7 @@ import {
 } from "@/db/schema"
 import {
   buildInstructions,
+  ghostFormattingPrompt,
   memoryPrompt,
   type Capabilities,
 } from "@/lib/agent/instructions"
@@ -1075,11 +1076,12 @@ export async function startTurn({
  * this thread resumes the same session.
  * ────────────────────────────────────────────────────────────────── */
 
-function harnessSystemPrompt(agent: Agent) {
+export function harnessSystemPrompt(agent: Agent) {
   return [
     `You are ${agent.name}, ${agent.role}.`,
     agent.instructions?.trim(),
     memoryPrompt(agent.id),
+    ghostFormattingPrompt(),
   ]
     .filter(Boolean)
     .join("\n\n")

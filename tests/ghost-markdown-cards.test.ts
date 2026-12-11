@@ -1,0 +1,297 @@
+import fs from "node:fs"
+import path from "node:path"
+
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+import * as React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it, vi } from "vitest"
+
+import * as schema from "@/db/schema"
+
+function openTestDb() {
+  const sqlite = new Database(":memory:")
+  const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+  migrate(db, { migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations") })
+  return { sqlite, db }
+}
+
+const current = vi.hoisted(() => ({ conn: null as null | ReturnType<typeof openTestDb> }))
+
+vi.mock("@/db", () => ({
+  get db() {
+    current.conn ??= openTestDb()
+    return current.conn.db
+  },
+  get sqlite() {
+    current.conn ??= openTestDb()
+    return current.conn.sqlite
+  },
+  DATA_DIR: "",
+  DB_PATH: ":memory:",
+}))
+
+const {
+  GhostCodeCard,
+  GhostTableCard,
+  isNumericTableCell,
+  numericCellOffsets,
+  CODE_CARD_CLASS,
+  TABLE_CARD_CLASS,
+} = await import("@/components/ghost/markdown-cards")
+const { MetricCard, metricTrendOf, parseMetricCard } =
+  await import("@/components/ghost/metric-card")
+const { Markdown } = await import("@/components/thread/markdown")
+const {
+  AgentMessage,
+  BOT_BUBBLE_CLASS,
+  splitRichAssistantText,
+  splitTextWithPriceCards,
+} = await import("@/components/thread/transcript")
+const { buildInstructions, ghostFormattingPrompt } =
+  await import("@/lib/agent/instructions")
+
+const html = (el: React.ReactElement) => renderToStaticMarkup(el)
+const md = (text: string) => html(React.createElement(Markdown, null, text))
+const read = (file: string) =>
+  fs.readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8")
+
+const PRICE_TABLE = `Bitcoin is steady today.
+
+| Source | Price | 24h |
+| --- | --- | --- |
+| Binance | $46,680.37 | -0.6% |
+| Coinbase | $46,702.10 | +0.4% |`
+
+describe("isNumericTableCell", () => {
+  it.each(["$46,680.37", "-0.6%", "+0.4%", "1,234", "42", "€ 12.5", "3.2M", "−7"])(
+    "treats %s as numeric",
+    (cell) => expect(isNumericTableCell(cell)).toBe(true)
+  )
+  it.each(["", "Binance", "BTC", "v1.2.3", "12 apples", "2024-01-05", "$"])(
+    "treats %s as text",
+    (cell) => expect(isNumericTableCell(cell)).toBe(false)
+  )
+})
+
+describe("GhostTableCard", () => {
+  it("renders Markdown tables as a quiet #1A1A1D card with no Streamdown chrome", () => {
+    const out = md(PRICE_TABLE)
+    expect(out).toContain('data-ghost-card="table"')
+    expect(out).toContain(TABLE_CARD_CLASS)
+    expect(TABLE_CARD_CLASS).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(TABLE_CARD_CLASS).toContain("max-w-[540px]")
+    expect(out).toContain("tabular-nums")
+    expect(out).toContain("border-[#2B2B2E]")
+    expect(out).toContain("border-[#222226]")
+    expect(out).toContain('aria-label="Copy table"')
+    expect(out).toContain('aria-label="Download table"')
+    expect(out).toContain('aria-label="Expand table"')
+    expect(out).not.toContain('data-streamdown="table-wrapper"')
+    expect(out).toContain("Bitcoin is steady today.")
+  })
+
+  it("right-aligns numeric columns and their headers, leaving text columns left", () => {
+    const out = md(PRICE_TABLE)
+    expect(out).toMatch(/<th[^>]*text-right[^>]*>Price<\/th>/)
+    expect(out).toMatch(/<td[^>]*text-right[^>]*>\$46,680\.37<\/td>/)
+    expect(out).toMatch(/<td[^>]*text-right[^>]*>-0\.6%<\/td>/)
+    expect(out).not.toMatch(/<th[^>]*text-right[^>]*>Source<\/th>/)
+    expect(out).not.toMatch(/<td[^>]*text-right[^>]*>Binance<\/td>/)
+  })
+
+  it("collects numeric cell offsets from the table tree", () => {
+    const cell = (tag: string, text: string, offset: number) => ({
+      type: "element",
+      tagName: tag,
+      position: { start: { offset } },
+      children: [{ type: "text", value: text }],
+    })
+    const table = {
+      type: "element",
+      tagName: "table",
+      children: [
+        { tagName: "tr", children: [cell("th", "Name", 1), cell("th", "Qty", 2)] },
+        { tagName: "tr", children: [cell("td", "Pens", 3), cell("td", "1,234", 4)] },
+      ],
+    }
+    expect([...numericCellOffsets(table)].sort()).toEqual([2, 4])
+    expect(numericCellOffsets(undefined).size).toBe(0)
+  })
+
+  it("renders a direct table with the default label", () => {
+    const out = html(
+      React.createElement(
+        GhostTableCard,
+        null,
+        React.createElement(
+          "tbody",
+          null,
+          React.createElement("tr", null, React.createElement("td", null, "x"))
+        )
+      )
+    )
+    expect(out).toContain(">Table<")
+  })
+})
+
+describe("GhostCodeCard", () => {
+  it("renders fenced code as a #1A1A1D card with a language header and actions", () => {
+    const out = md("Run this:\n\n```bash\nnpm run build\n```")
+    expect(out).toContain('data-ghost-card="code"')
+    expect(out).toContain(CODE_CARD_CLASS)
+    expect(CODE_CARD_CLASS).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(out).toContain(">bash<")
+    expect(out).toContain('aria-label="Copy code"')
+    expect(out).toContain('aria-label="Expand code"')
+    expect(out).toContain("npm run build")
+    expect(out).toContain("text-[13px] leading-[1.55]")
+    expect(out).not.toContain('data-streamdown="code-block"')
+  })
+
+  it("labels untagged code as Code", () => {
+    const out = html(React.createElement(GhostCodeCard, { code: "x = 1" }))
+    expect(out).toContain(">Code<")
+    expect(out).toContain("x = 1")
+  })
+
+  it("keeps inline code inline with Ghost styling", () => {
+    const out = md("Use `npm test` here.")
+    expect(out).not.toContain("data-ghost-card")
+    expect(out).toContain("bg-[#222226]")
+    expect(out).toContain("npm test")
+  })
+})
+
+describe("MetricCard", () => {
+  const block = {
+    title: "This week",
+    items: [
+      { label: "Revenue", value: "$12.4k", delta: "+8%", trend: "up" },
+      { label: "Churn", value: "2.1%", delta: "-0.3%", trend: "down" },
+      { label: "NPS", value: "54", delta: "0", trend: "flat" },
+    ],
+  }
+
+  it("parses a metric-card block into a card with trend colors", () => {
+    const data = parseMetricCard(JSON.stringify(block))!
+    expect(data.title).toBe("This week")
+    expect(data.items).toHaveLength(3)
+    const out = html(React.createElement(MetricCard, data))
+    expect(out).toContain('data-ghost-card="metric"')
+    expect(out).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(out).toContain("tabular-nums")
+    expect(out).toContain("text-[#34D17A]")
+    expect(out).toContain("text-[#FF7A4D]")
+    expect(out).toContain("$12.4k")
+  })
+
+  it("infers trend from the delta sign and caps items at four", () => {
+    expect(metricTrendOf({ label: "a", value: "1", delta: "+2%" })).toBe("up")
+    expect(metricTrendOf({ label: "a", value: "1", delta: "-2%" })).toBe("down")
+    expect(metricTrendOf({ label: "a", value: "1" })).toBe("flat")
+    const many = {
+      items: Array.from({ length: 6 }, (_, i) => ({ label: `L${i}`, value: i })),
+    }
+    expect(parseMetricCard(JSON.stringify(many))!.items).toHaveLength(4)
+  })
+
+  it.each(["", "{", "[]", '{"items":[]}', '{"items":[{"label":"x"}]}', "null"])(
+    "rejects malformed body %j",
+    (raw) => expect(parseMetricCard(raw)).toBeNull()
+  )
+})
+
+describe("splitRichAssistantText", () => {
+  it("splits prose, metric cards and price cards into sibling segments", () => {
+    const text = [
+      "Here is the summary.",
+      "```metric-card",
+      '{"items":[{"label":"Users","value":"1,204","delta":"+3%","trend":"up"}]}',
+      "```",
+      "And the price:",
+      "```price-card",
+      '{"symbol":"BTC","window":"1D"}',
+      "```",
+    ].join("\n")
+    const kinds = splitRichAssistantText(text).map((s) => s.kind)
+    expect(kinds).toEqual(["markdown", "metric-card", "markdown", "price-card"])
+    expect(splitTextWithPriceCards).toBe(splitRichAssistantText)
+  })
+
+  it("keeps a malformed metric-card block as Markdown", () => {
+    const segs = splitRichAssistantText("Numbers:\n```metric-card\n{not json\n```")
+    expect(segs.map((s) => s.kind)).toEqual(["markdown", "markdown"])
+    expect(segs[1]).toMatchObject({
+      kind: "markdown",
+      text: expect.stringContaining("{not json"),
+    })
+  })
+
+  it("renders metric cards and malformed fallbacks inside an agent message without crashing", () => {
+    const render = (text: string) =>
+      html(
+        React.createElement(AgentMessage, {
+          message: {
+            id: "m",
+            role: "assistant",
+            parts: [{ type: "text", text }],
+          } as never,
+          members: [
+            { id: "a", name: "Grok", role: "bot", glyph: "g", model: null },
+          ] as never,
+          streaming: false,
+        })
+      )
+    const good = render(
+      'KPIs:\n```metric-card\n{"items":[{"label":"Users","value":"1,204"}]}\n```'
+    )
+    expect(good).toContain('data-ghost-card="metric"')
+    expect(good).toContain("gap-3")
+    const bad = render("KPIs:\n```metric-card\n{oops\n```")
+    expect(bad).not.toContain('data-ghost-card="metric"')
+    expect(bad).toContain('data-ghost-card="code"')
+  })
+})
+
+describe("flat bot prose", () => {
+  it("sits on #0E0E10 with no bubble background or border", () => {
+    expect(BOT_BUBBLE_CLASS).toContain("text-[17px]")
+    expect(BOT_BUBBLE_CLASS).toContain("leading-[1.55]")
+    expect(BOT_BUBBLE_CLASS).toContain("text-[#F2F2F3]")
+    expect(BOT_BUBBLE_CLASS).not.toMatch(/\bbg-|\bborder\b|rounded|px-4|py-3/)
+  })
+
+  it("styles prose links, inline code and quotes without blue chrome", () => {
+    const css = read("app/globals.css")
+    expect(css).toContain("decoration-[#8F8F91]/60")
+    expect(css).toContain("rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em]")
+    expect(css).toContain("border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC]")
+    expect(css).not.toContain("text-rigel underline")
+  })
+})
+
+describe("ghostFormattingPrompt", () => {
+  it("teaches the Ghost card contract", () => {
+    const prompt = ghostFormattingPrompt()
+    expect(prompt).toContain("```price-card")
+    expect(prompt).toContain("```metric-card")
+    expect(prompt).toContain("Markdown tables")
+    expect(prompt).toContain("file://")
+  })
+
+  it("is part of buildInstructions, which names Ghost instead of Xiryn", () => {
+    const agent = { id: "a1", name: "Grok", role: "analyst", instructions: null } as never
+    const out = buildInstructions(agent, { workstation: false, web: false } as never)
+    expect(out).toContain(ghostFormattingPrompt())
+    expect(out).toContain("You run inside Ghost")
+    expect(out).not.toContain("You run inside Xiryn")
+  })
+
+  it("is part of the native harness system prompt", () => {
+    const src = read("lib/agent/runtime.ts")
+    const body = src.slice(src.indexOf("function harnessSystemPrompt"))
+    expect(body.slice(0, body.indexOf("\n}"))).toContain("ghostFormattingPrompt()")
+  })
+})

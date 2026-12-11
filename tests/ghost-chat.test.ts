@@ -347,10 +347,10 @@ describe("Ghost chat transcript", () => {
         streaming: false,
       })
     )
-    expect(BOT_BUBBLE_CLASS).toContain("max-w-[78%]")
-    expect(BOT_BUBBLE_CLASS).toContain("rounded-[20px]")
-    expect(BOT_BUBBLE_CLASS).toContain("bg-[#1A1A1D]")
+    expect(BOT_BUBBLE_CLASS).toContain("max-w-[92%]")
     expect(BOT_BUBBLE_CLASS).toContain("text-[17px]")
+    expect(BOT_BUBBLE_CLASS).not.toContain("bg-[#1A1A1D]")
+    expect(BOT_BUBBLE_CLASS).not.toContain("rounded-")
     expect(BOT_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
     expect(out).toContain(BOT_BUBBLE_CLASS)
     expect(out).toContain("items-start")
@@ -407,7 +407,7 @@ describe("Ghost chat transcript", () => {
     expect(src).not.toContain("border-white/")
     expect(src).not.toContain("text-[15px]")
     expect(src).toMatch(/rounded-\[20px\] bg-\[#1A1A1D\] px-4 py-3\.5/)
-    expect(read("app/globals.css")).toContain("@apply text-[17px] leading-[1.55] text-foreground;")
+    expect(read("app/globals.css")).toContain("@apply text-[17px] leading-[1.55] text-[#F2F2F3];")
   })
 })
 

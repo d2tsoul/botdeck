@@ -646,9 +646,10 @@
   }
 }
 
-/* Markdown inside agent replies */
+/* Markdown inside agent replies: flat prose on the ground, structured
+   output (tables, code) renders as Ghost cards from markdown-cards.tsx */
 .prose-xiryn {
-  @apply text-[17px] leading-[1.55] text-foreground;
+  @apply text-[17px] leading-[1.55] text-[#F2F2F3];
 }
 .prose-xiryn :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4) + :where(*) {
   margin-top: 0.75em;
@@ -675,19 +676,19 @@
   margin-top: 0.25em;
 }
 .prose-xiryn :where(a) {
-  @apply text-rigel underline decoration-rigel/40 underline-offset-[3px] hover:decoration-rigel;
+  @apply text-[#F2F2F3] underline decoration-[#8F8F91]/60 underline-offset-[3px] hover:decoration-[#F2F2F3];
 }
 .prose-xiryn :where(:not(pre) > code) {
-  @apply rounded-[4px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em];
+  @apply rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[0.86em] text-[#F2F2F3];
 }
 .prose-xiryn :where(blockquote) {
-  @apply border-l-2 border-border pl-3 text-muted-foreground;
+  @apply border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC];
 }
 .prose-xiryn :where(hr) {
   @apply my-4 border-hairline;
 }
 .prose-xiryn :where(strong) {
-  @apply font-semibold;
+  @apply font-medium;
 }
 
 /* Xiryn runs under `next dev`, whose error badge and overlay aren't meant for
