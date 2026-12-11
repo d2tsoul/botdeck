@@ -1,17 +1,31 @@
+import { nanoid } from "nanoid"
 import { z } from "zod"
 
+import { activeThreadIds, startTurn } from "@/lib/agent/runtime"
 import { detectActiveSessions } from "@/lib/harnesses/detect"
 import {
   createWorker,
   createWorkerSchema,
+  finishWorker,
   formatZodError,
   listWorkers,
+  reconcileStaleWorkers,
   WORKER_STATUSES,
   WorkerInputError,
 } from "@/lib/workers"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
+
+// Rows last touched before boot were orphaned by a restart; others get a grace
+// period so a just-spawned worker isn't failed before its turn registers
+const SERVER_BOOT_AT = Date.now()
+const STALE_IDLE_MS = 30_000
+
+const spawnSchema = createWorkerSchema.extend({
+  start: z.boolean().optional(),
+  prompt: z.string().trim().max(100_000).optional(),
+})
 
 const querySchema = z.object({
   agentId: z.string().min(1).optional(),
@@ -30,6 +44,10 @@ export async function GET(request: Request) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })
   }
 
+  reconcileStaleWorkers({
+    activeThreadIds: new Set(activeThreadIds()),
+    cutoffMs: Math.max(SERVER_BOOT_AT, Date.now() - STALE_IDLE_MS),
+  })
   const workers = listWorkers(parsed.data)
   const detectedSessions = await detectActiveSessions().catch(() => [])
   return Response.json({
@@ -48,17 +66,40 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid JSON body." }, { status: 400 })
   }
 
-  const parsed = createWorkerSchema.safeParse(body)
+  const parsed = spawnSchema.safeParse(body)
   if (!parsed.success) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })
   }
+  const { start, prompt, ...input } = parsed.data
 
+  let worker
   try {
-    return Response.json({ worker: createWorker(parsed.data) }, { status: 201 })
+    worker = createWorker(input)
   } catch (error) {
     if (error instanceof WorkerInputError) {
       return Response.json({ error: error.message }, { status: 400 })
     }
     throw error
   }
+
+  if (start) {
+    try {
+      await startTurn({
+        threadId: worker.threadId,
+        agentId: worker.agentId,
+        message: {
+          id: nanoid(),
+          role: "user",
+          parts: [{ type: "text", text: prompt || worker.title }],
+        },
+      })
+    } catch (error) {
+      // Never leave a phantom "working" worker whose turn never ran
+      const message = error instanceof Error ? error.message : String(error)
+      const failed = finishWorker(worker.id, { status: "failed", summary: message })
+      return Response.json({ error: message, worker: failed }, { status: 502 })
+    }
+  }
+
+  return Response.json({ worker }, { status: 201 })
 }

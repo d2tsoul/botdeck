@@ -705,7 +705,13 @@ export const ActivityPanel = React.memo(function ActivityPanel({
       const res = await fetch("/api/workers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agentId, title, harness: spawnHarness }),
+        body: JSON.stringify({
+          agentId,
+          title,
+          harness: spawnHarness,
+          start: true,
+          prompt: title,
+        }),
       })
       if (!res.ok) throw new Error(await readApiError(res))
       const data = (await res.json()) as { worker: WorkerView }
