@@ -2,7 +2,8 @@ import { cookies } from "next/headers"
 import { notFound } from "next/navigation"
 
 import { ThreadView } from "@/components/thread/thread-view"
-import { getThread, getThreadsFor } from "@/queries/workspace"
+import { getWorkerByThreadId } from "@/lib/workers"
+import { getThread } from "@/queries/workspace"
 
 // Shared by the agent and squad thread routes
 export async function ThreadPage({
@@ -41,9 +42,16 @@ export async function ThreadPage({
         glyphs: members.map((m) => m.glyph),
       }
 
-  const threads = getThreadsFor(
-    isAgent ? { agentId: owner.agentId } : { squadId: owner.squadId }
-  ).map((t) => ({ id: t.id, title: t.title, activeAt: t.activeAt.toISOString() }))
+  // One agent, one session: the thread menu lists just this session (a
+  // worker's thread goes by its worker's title)
+  const worker = getWorkerByThreadId(thread.id)
+  const threads = [
+    {
+      id: thread.id,
+      title: worker?.title ?? thread.title,
+      activeAt: thread.activeAt.toISOString(),
+    },
+  ]
 
   return (
     <ThreadView

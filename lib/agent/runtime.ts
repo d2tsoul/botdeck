@@ -41,9 +41,18 @@ import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
 import { parseModelSpec } from "@/lib/providers/catalog"
 import { callCost, findPrice, toMicros } from "@/lib/providers/pricing"
+import {
+  findHarnessBinary,
+  harnessSpecString,
+  parseHarnessSpec,
+  pickInstalledHarness,
+  runHarnessTurn,
+  type HarnessSpec,
+} from "@/lib/harnesses/runner"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
 import { budgetBlock, getCustomPrices } from "@/lib/spend"
 import { isWebConfigured } from "@/lib/web"
+import { finishWorker, getWorkerByThreadId, updateWorker } from "@/lib/workers"
 import { closeTakeoverLink, isWorkstationConfigured } from "@/lib/workstation"
 
 /* ───────────────────────────── runs ───────────────────────────────
@@ -550,9 +559,39 @@ async function sightOf(members: Agent[]) {
   const sight = new Map<string, boolean>()
   for (const member of members) {
     const spec = resolveModelSpec(member.model)
+    if (parseHarnessSpec(spec)) continue
     sight.set(member.id, !spec || (await modelSight(spec)) !== false)
   }
   return sight
+}
+
+// A turn runs through a native CLI harness when the agent asks for one
+// ("harness:claude"), or when no BYOK model is set up but `claude` / `agy`
+// is installed on this computer
+export function resolveHarness(agent: Pick<Agent, "model">): HarnessSpec | null {
+  const spec = resolveModelSpec(agent.model)
+  const explicit = parseHarnessSpec(spec)
+  if (explicit) return explicit
+  if (spec) return null
+  const installed = pickInstalledHarness()
+  return installed ? { harness: installed } : null
+}
+
+function createRun(threadId: string): Run {
+  let end = () => {}
+  const run: Run = {
+    id: nanoid(),
+    threadId,
+    chunks: [],
+    listeners: new Set(),
+    done: false,
+    controller: new AbortController(),
+    startedAt: Date.now(),
+    ended: new Promise<void>((resolve) => (end = resolve)),
+    end: () => end(),
+  }
+  runs.set(threadId, run)
+  return run
 }
 
 export async function startTurn({
@@ -587,6 +626,56 @@ export async function startTurn({
     routine: routine?.name,
   }
 
+  // The person's message is on disk before the agent starts
+  const userMessage: XirynMessage = {
+    ...message,
+    role: "user",
+    metadata: {
+      ...(thread.squad && { agentId: first.id }),
+      ...(channel === "telegram" && { via: "telegram" as const }),
+      ...(routine && { routine }),
+      ...(message.metadata?.handback && { handback: message.metadata.handback }),
+      ...(message.metadata?.vault && { vault: message.metadata.vault }),
+    },
+  }
+  const prompt = textOf(userMessage)
+  const saveUserMessage = () => {
+    saveMessage(threadId, userMessage)
+    // The person took the desktop back: the phone link has done its job
+    if (userMessage.metadata?.handback) void closeTakeoverLink(first.id)
+    db.update(threads)
+      .set({
+        title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
+        preview: prompt.slice(0, 140),
+        activeAt: new Date(),
+      })
+      .where(eq(threads.id, threadId))
+      .run()
+  }
+  // Where this thread lives in the app, for notifications
+  const href = thread.squadId
+    ? `/s/${thread.squadId}/${threadId}`
+    : `/a/${first.id}/${threadId}`
+
+  const harness = resolveHarness(first)
+  if (harness) {
+    if (!findHarnessBinary(harness.harness)) {
+      throw new TurnError(
+        `The \`${harness.harness}\` CLI isn't installed. Install it, or pick another model for ${first.name}.`
+      )
+    }
+    saveUserMessage()
+    return startHarnessRun({
+      threadId,
+      agent: first,
+      harness,
+      prompt,
+      externalSessionId: thread.externalSessionId,
+      href,
+      channel,
+    })
+  }
+
   // Fail before anything is saved when the model can't be reached
   const specFor = (agent: Agent) => {
     const spec = resolveModelSpec(agent.model)
@@ -609,30 +698,7 @@ export async function startTurn({
     }
   })()
 
-  // The person's message is on disk before the agent starts
-  const userMessage: XirynMessage = {
-    ...message,
-    role: "user",
-    metadata: {
-      ...(thread.squad && { agentId: first.id }),
-      ...(channel === "telegram" && { via: "telegram" as const }),
-      ...(routine && { routine }),
-      ...(message.metadata?.handback && { handback: message.metadata.handback }),
-      ...(message.metadata?.vault && { vault: message.metadata.vault }),
-    },
-  }
-  saveMessage(threadId, userMessage)
-  // The person took the desktop back: the phone link has done its job
-  if (userMessage.metadata?.handback) void closeTakeoverLink(first.id)
-  const prompt = textOf(userMessage)
-  db.update(threads)
-    .set({
-      title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
-      preview: prompt.slice(0, 140),
-      activeAt: new Date(),
-    })
-    .where(eq(threads.id, threadId))
-    .run()
+  saveUserMessage()
 
   const history = loadMessages(threadId)
 
@@ -640,10 +706,6 @@ export async function startTurn({
   let current = first
   const held = [first.id]
   let brief: string | undefined
-  // Where this thread lives in the app, for notifications
-  const href = thread.squadId
-    ? `/s/${thread.squadId}/${threadId}`
-    : `/a/${first.id}/${threadId}`
   const attention = (
     type: "takeover" | "payment" | "secret",
     agent: Agent,
@@ -738,19 +800,7 @@ export async function startTurn({
   const toolsFor = (agent: Agent) =>
     sight.get(agent.id) === false ? blindTools : Object.keys(tools)
 
-  let end = () => {}
-  const run: Run = {
-    id: nanoid(),
-    threadId,
-    chunks: [],
-    listeners: new Set(),
-    done: false,
-    controller: new AbortController(),
-    startedAt: Date.now(),
-    ended: new Promise<void>((resolve) => (end = resolve)),
-    end: () => end(),
-  }
-  runs.set(threadId, run)
+  const run = createRun(threadId)
   emit({
     type: "turn-started",
     threadId,
@@ -1005,6 +1055,164 @@ export async function startTurn({
     finish(run)
     throw error
   }
+
+  return run
+}
+
+/* ───────────────────────── harness turns ─────────────────────────
+ * A turn on a native CLI harness: `claude` / `agy` does the work (its own
+ * tools, its own model) and its output streams through the same run
+ * buffer as a BYOK turn. Its session id is kept so the next message in
+ * this thread resumes the same session.
+ * ────────────────────────────────────────────────────────────────── */
+
+function harnessSystemPrompt(agent: Agent) {
+  return [`You are ${agent.name}, ${agent.role}.`, agent.instructions?.trim()]
+    .filter(Boolean)
+    .join("\n\n")
+}
+
+function startHarnessRun({
+  threadId,
+  agent,
+  harness,
+  prompt,
+  externalSessionId,
+  href,
+  channel,
+}: {
+  threadId: string
+  agent: Agent
+  harness: HarnessSpec
+  prompt: string
+  externalSessionId: string | null
+  href: string
+  channel: "web" | "telegram"
+}): Run {
+  const model = harnessSpecString(harness)
+  const worker = getWorkerByThreadId(threadId)
+  if (worker && worker.status !== "working")
+    updateWorker(worker.id, { status: "working" })
+
+  const run = createRun(threadId)
+  emit({
+    type: "turn-started",
+    threadId,
+    href,
+    name: agent.name,
+    glyph: agent.glyph,
+    via: channel,
+  })
+
+  const messageId = nanoid()
+  const textId = nanoid()
+  publish(run, {
+    type: "start",
+    messageId,
+    messageMetadata: { agentId: agent.id, model },
+  })
+  publish(run, { type: "text-start", id: textId })
+
+  const keepSession = (sessionId: string) => {
+    db.update(threads)
+      .set({ externalSessionId: sessionId })
+      .where(eq(threads.id, threadId))
+      .run()
+    if (worker) updateWorker(worker.id, { externalSessionId: sessionId })
+  }
+
+  void (async () => {
+    let text = ""
+    let failure: string | null = null
+    let exitCode = 1
+    try {
+      const result = await runHarnessTurn({
+        harness: harness.harness,
+        model: harness.model,
+        prompt,
+        systemPrompt: harnessSystemPrompt(agent),
+        externalSessionId,
+        cwd: worker?.cwd,
+        signal: run.controller.signal,
+        onText: (delta) => {
+          text += delta
+          publish(run, { type: "text-delta", id: textId, delta })
+        },
+        onSessionId: keepSession,
+      })
+      exitCode = result.exitCode
+      failure = result.error
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error)
+    }
+    const aborted = run.controller.signal.aborted
+    const durationMs = Date.now() - run.startedAt
+
+    try {
+      publish(run, { type: "text-end", id: textId })
+      if (failure) publish(run, { type: "error", errorText: failure })
+      const metadata = { agentId: agent.id, model, cost: 0, durationMs }
+      publish(run, { type: "finish", messageMetadata: metadata })
+
+      if (text) {
+        saveMessage(threadId, {
+          id: messageId,
+          role: "assistant",
+          parts: [{ type: "text", text }],
+          metadata,
+        } as XirynMessage)
+      }
+      const preview = text.replace(/\s+/g, " ").trim()
+      db.update(threads)
+        .set({ activeAt: new Date(), ...(preview && { preview: preview.slice(0, 140) }) })
+        .where(eq(threads.id, threadId))
+        .run()
+      db.insert(turns)
+        .values({
+          id: run.id,
+          threadId,
+          agentId: agent.id,
+          model,
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cachedTokens: 0,
+          steps: 1,
+          toolCalls: 0,
+          durationMs,
+          costMicros: 0,
+          status: failure ? "failed" : aborted ? "stopped" : "completed",
+          error: failure,
+        })
+        .run()
+
+      if (worker) {
+        finishWorker(worker.id, {
+          status: exitCode === 0 && !failure ? "finished" : "failed",
+          summary: (failure ?? preview).slice(0, 10_000) || null,
+        })
+      }
+      if (!aborted) {
+        emit({
+          type: "turn-finished",
+          threadId,
+          href,
+          name: agent.name,
+          glyph: agent.glyph,
+          via: channel,
+          preview: previewText(text),
+          ok: !failure,
+          ...(failure && { error: failure }),
+          durationMs,
+          model,
+        })
+      }
+    } catch (error) {
+      console.error("[xiryn] harness turn: saving failed:", error)
+    } finally {
+      finish(run)
+    }
+  })()
 
   return run
 }

@@ -13,9 +13,15 @@ import {
   squads,
   threads,
   turns,
+  workerSessions,
 } from "@/db/schema"
 import { activeThreadIds, loadMessages } from "@/lib/agent/runtime"
 import { describeSetting, getSetting } from "@/lib/config"
+import {
+  harnessAvailability,
+  harnessSpecString,
+  pickInstalledHarness,
+} from "@/lib/harnesses/runner"
 import { providers } from "@/lib/providers/catalog"
 import {
   estimateCost,
@@ -33,6 +39,7 @@ import { getCustomPrices, getMonthlyBudget, startOfMonth } from "@/lib/spend"
 import { isWebConfigured } from "@/lib/web"
 import { getUpdateInfo, updateChecksEnabled } from "@/lib/updates"
 import { desktopNotificationsEnabled } from "@/lib/desktop-notify"
+import { ensureCanonicalAgentThread } from "@/lib/workers"
 import { isWorkstationConfigured } from "@/lib/workstation"
 import { version } from "@/package.json"
 
@@ -103,6 +110,17 @@ export function getNavigation() {
     if (running.has(thread.id)) busy.add(owner)
   }
 
+  // Workers still running, per agent, for the sidebar's activity dot
+  const working = new Map(
+    db
+      .select({ agentId: workerSessions.agentId, count: sql<number>`count(*)` })
+      .from(workerSessions)
+      .where(eq(workerSessions.status, "working"))
+      .groupBy(workerSessions.agentId)
+      .all()
+      .map((row) => [row.agentId, Number(row.count)])
+  )
+
   return {
     agents: agentRows.map((agent) => ({
       id: agent.id,
@@ -111,8 +129,10 @@ export function getNavigation() {
       glyph: agent.glyph,
       model: agent.model,
       instructions: agent.instructions,
-      latestThreadId: latest.get(agent.id) ?? null,
+      // One agent, one session: its canonical thread
+      latestThreadId: ensureCanonicalAgentThread(agent.id).id,
       busy: busy.has(agent.id),
+      workingCount: working.get(agent.id) ?? 0,
     })),
     squads: squadRows.map((squad) => ({
       id: squad.id,
@@ -198,7 +218,12 @@ export function getMemories(agentId: string) {
 
 export function getSystemStatus() {
   const configured = configuredProviders().map((p) => p.id)
-  const defaultModel = resolveModelSpec(null)
+  const byokModel = resolveModelSpec(null)
+  // Local `claude` / `agy` CLIs work without any key
+  const harnesses = harnessAvailability()
+  const fallbackHarness = pickInstalledHarness()
+  const defaultModel =
+    byokModel ?? (fallbackHarness && harnessSpecString({ harness: fallbackHarness }))
   return {
     version,
     // Newer Xiryn on GitHub, and its star count (null until first checked)
@@ -215,7 +240,8 @@ export function getSystemStatus() {
     // missing · stopped · ready (null until Docker has been looked at once)
     docker: engineSnapshot()?.state ?? null,
     web: isWebConfigured(),
-    ready: !!defaultModel && configured.length > 0,
+    harnesses,
+    ready: (!!byokModel && configured.length > 0) || !!fallbackHarness,
     running: activeThreadIds(),
     providerOptions: providers.map((p) => ({
       id: p.id,

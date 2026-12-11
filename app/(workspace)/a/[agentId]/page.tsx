@@ -1,25 +1,17 @@
 import { eq } from "drizzle-orm"
-import { notFound, redirect } from "next/navigation"
+import { notFound } from "next/navigation"
 
-import { StartThread } from "@/components/thread/start-thread"
+import { ThreadPage } from "@/components/thread/thread-page"
 import { db } from "@/db"
 import { agents } from "@/db/schema"
-import { getLatestThreadId } from "@/queries/workspace"
+import { ensureCanonicalAgentThread } from "@/lib/workers"
 
+// One agent, one session: the agent's page is its canonical thread
 export default async function Page({ params }: { params: Promise<{ agentId: string }> }) {
   const { agentId } = await params
   const agent = db.select().from(agents).where(eq(agents.id, agentId)).get()
   if (!agent) notFound()
 
-  const latest = getLatestThreadId({ agentId })
-  if (latest) redirect(`/a/${agentId}/${latest}`)
-
-  return (
-    <StartThread
-      owner={{ agentId }}
-      name={agent.name}
-      subtitle={agent.role}
-      glyphs={[agent.glyph]}
-    />
-  )
+  const canonicalThreadId = ensureCanonicalAgentThread(agentId).id
+  return <ThreadPage threadId={canonicalThreadId} owner={{ agentId }} />
 }
