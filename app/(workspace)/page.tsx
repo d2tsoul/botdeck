@@ -1,15 +1,17 @@
-import { cookies } from "next/headers"
+import { redirect } from "next/navigation"
 
-import { BotDeckHome } from "@/components/workspace/botdeck-home"
+import { EmptyWorkspace } from "@/components/workspace/empty-workspace"
+import { db } from "@/db"
+import { resolveHomeHref } from "@/lib/home"
 
 export default async function Home({
   searchParams,
 }: {
   searchParams: Promise<{ view?: string | string[] }>
 }) {
-  const [cookieStore, params] = await Promise.all([cookies(), searchParams])
-  const workbenchOpen = cookieStore.get("xiryn_workbench")?.value !== "closed"
+  const params = await searchParams
   const rawView = Array.isArray(params.view) ? params.view[0] : params.view
-  const initialMode = rawView === "issues" ? "issues" : "chat"
-  return <BotDeckHome workbenchOpen={workbenchOpen} initialMode={initialMode} />
+  const href = resolveHomeHref(db, rawView)
+  if (href) redirect(href)
+  return <EmptyWorkspace />
 }
