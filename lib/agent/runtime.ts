@@ -54,6 +54,7 @@ import {
   parseHarnessSpec,
   pickInstalledHarness,
   runHarnessTurn,
+  sanitizeLocalImageMarkdown,
   type HarnessSpec,
 } from "@/lib/harnesses/runner"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
@@ -1171,6 +1172,14 @@ function startHarnessRun({
       url: string
       filename: string
     }[] = []
+    // Local files the harness wrote, so their raw markdown links can go
+    const capturedSources = new Set<string>()
+    // The live forming card (`data-image-forming`) waiting for its picture
+    let forming: { id: string; prompt?: string } | null = null
+    const publishForming = (
+      id: string,
+      data: { prompt?: string; status: "forming" | "done"; url?: string }
+    ) => publish(run, { type: "data-image-forming", id, data: { id, ...data } })
     try {
       const result = await runHarnessTurn({
         harness: harness.harness,
@@ -1185,9 +1194,24 @@ function startHarnessRun({
           publish(run, { type: "text-delta", id: textId, delta })
         },
         onSessionId: keepSession,
+        onImageStart: (imagePrompt) => {
+          if (forming) return
+          forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
+          publishForming(forming.id, { prompt: forming.prompt, status: "forming" })
+        },
         onImage: (source) => {
           const image = registerGeneratedImage(source)
           if (!image) return
+          capturedSources.add(source)
+          // Land the picture in the forming card first, so it isn't shown twice
+          if (forming) {
+            publishForming(forming.id, {
+              prompt: forming.prompt,
+              status: "done",
+              url: image.url,
+            })
+            forming = null
+          }
           const part = { type: "file" as const, ...image }
           imageParts.push(part)
           publish(run, { type: "file", mediaType: image.mediaType, url: image.url })
@@ -1207,6 +1231,8 @@ function startHarnessRun({
       const metadata = { agentId: agent.id, model, cost: 0, durationMs }
       publish(run, { type: "finish", messageMetadata: metadata })
 
+      // The image cards show the pictures: drop agy's raw local links to them
+      text = sanitizeLocalImageMarkdown(text, capturedSources)
       if (text || imageParts.length) {
         saveMessage(threadId, {
           id: messageId,

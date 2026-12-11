@@ -17,6 +17,8 @@ export type HarnessStreamEvent =
   | { type: "error"; message: string }
   // A file a tool wrote, e.g. agy's `generate_image` (Nano Banana)
   | { type: "image"; path: string }
+  // An image tool (agy's `image-generator` subagent / `generate_image`) started
+  | { type: "image-start"; prompt?: string }
 
 const HARNESS_PREFIX = "harness:"
 
@@ -97,13 +99,69 @@ function sessionOf(event: Json): string | null {
 }
 
 const IMAGE_PATH =
-  /(?:^|[\s"'(`=:])((?:\/|[A-Za-z]:\\)[^\s"'()`<>]+\.(?:png|jpe?g|webp|gif))/gi
-const IMAGE_TOOL = /generate_image|image_generation|nano.?banana/i
+  /(?:^|[\s"'(`=:<[])(?:file:\/\/)?((?:\/|[A-Za-z]:\\)[^\s"'()`<>\]]+\.(?:png|jpe?g|webp|gif))/gi
+const IMAGE_TOOL = /image[-_]?generat(?:or|ion)|generate_image|nano.?banana/i
+const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif)$/i
+// `![alt](target)` and `[name](target)`, target optionally <wrapped> / titled
+const MD_IMAGE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+const MD_LINK = /(?<!!)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+const FILE_URL = /file:\/\/[^\s"'()<>\]]+\.(?:png|jpe?g|webp|gif)/gi
+
+// `file:///Users/a.png` → `/Users/a.png` (percent-escapes decoded)
+export function stripFileUrl(value: string): string {
+  if (!/^file:\/\//i.test(value)) return value
+  const rest = value.slice("file://".length)
+  try {
+    return decodeURI(rest)
+  } catch {
+    return rest
+  }
+}
+
+// Absolute image paths in a string, bare or as `file://` URLs
+function imagePathsInText(text: string, found: Set<string>): Set<string> {
+  for (const match of text.matchAll(IMAGE_PATH)) found.add(stripFileUrl(match[1]))
+  return found
+}
+
+// Local image files the reply text points at: `![…](/abs/x.png)` and
+// `file:///abs/x.png`, plus (when an image tool ran) bare absolute paths
+export function localImageRefs(text: string, anyPath = false): string[] {
+  const found = new Set<string>()
+  for (const match of text.matchAll(MD_IMAGE)) {
+    const target = stripFileUrl(match[2])
+    if (path.isAbsolute(target) && IMAGE_FILE.test(target)) found.add(target)
+  }
+  for (const match of text.matchAll(FILE_URL)) found.add(stripFileUrl(match[0]))
+  if (anyPath) imagePathsInText(text, found)
+  return [...found]
+}
+
+// Drops raw local image markdown the UI already shows as an <ImageCard>:
+// `![alt](/abs/x.png)` is removed, `[name](file:///abs/x.png)` becomes `name`
+// and a bare `file:///abs/x.png` goes, so the markdown renderer never prints
+// "Image not available" or "[blocked]"
+export function sanitizeLocalImageMarkdown(
+  text: string,
+  capturedPaths: ReadonlySet<string>
+): string {
+  if (!capturedPaths.size) return text
+  const captured = (target: string) => capturedPaths.has(stripFileUrl(target))
+  const out = text
+    .replace(MD_IMAGE, (whole, _alt: string, target: string) => (captured(target) ? "" : whole))
+    .replace(MD_LINK, (whole, name: string, target: string) => (captured(target) ? name : whole))
+    .replace(FILE_URL, (whole) => (captured(whole) ? "" : whole))
+  if (out === text) return text
+  return out
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
 
 // Absolute image paths in any string of an event, except the reply text
 function imagePathsOf(value: unknown, found = new Set<string>()): Set<string> {
   if (typeof value === "string") {
-    for (const match of value.matchAll(IMAGE_PATH)) found.add(match[1])
+    imagePathsInText(value, found)
   } else if (Array.isArray(value)) {
     for (const item of value) imagePathsOf(item, found)
   } else if (value && typeof value === "object") {
@@ -119,6 +177,19 @@ function imagePathsOf(value: unknown, found = new Set<string>()): Set<string> {
 function generatedImages(step: unknown): HarnessStreamEvent[] {
   if (!step || !IMAGE_TOOL.test(JSON.stringify(step))) return []
   return [...imagePathsOf(step)].map((path) => ({ type: "image" as const, path }))
+}
+
+// agy's image tool starting, e.g. `invoke_subagent` of an `image-generator`
+function imageStartOf(step: Json): HarnessStreamEvent[] {
+  if (step.state !== "ACTIVE" || step.step_type === "agent_response") return []
+  const info = (step.subagent_info ?? {}) as Json
+  const subagents = Array.isArray(info.subagents) ? (info.subagents as Json[]) : []
+  const subagent = subagents.find((item) => IMAGE_TOOL.test(str(item?.type_name) ?? ""))
+  const call = (step.tool_call ?? {}) as Json
+  if (!subagent && !IMAGE_TOOL.test(str(step.tool_name) ?? str(call.name) ?? "")) return []
+  const args = (call.args ?? {}) as Json
+  const prompt = str(subagent?.initial_prompt) ?? str(args.prompt)
+  return [prompt ? { type: "image-start", prompt } : { type: "image-start" }]
 }
 
 // agy ≥ 1.5: {"event":"init"|"step_update"|"result"|"error", …}
@@ -137,7 +208,7 @@ function parseAgyEvent(event: Json): HarnessStreamEvent[] {
       const stepError = errorMessageOf(step.error)
       if (step.state === "ERROR" && stepError && !IMAGE_TOOL.test(JSON.stringify(step)))
         return [...out, { type: "error", message: stepError }]
-      return [...out, ...generatedImages(step)]
+      return [...out, ...imageStartOf(step), ...generatedImages(step)]
     }
     case "result": {
       const result = (event.result ?? {}) as Json
@@ -322,6 +393,7 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onText?: (delta: string) => void
   onSessionId?: (sessionId: string) => void
   onImage?: (path: string) => void
+  onImageStart?: (prompt?: string) => void
 }
 
 export type HarnessTurnResult = {
@@ -332,8 +404,16 @@ export type HarnessTurnResult = {
   images: string[]
 }
 
+function isFile(file: string) {
+  try {
+    return fs.statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResult> {
-  const { harness, cwd, signal, onText, onSessionId, onImage } = input
+  const { harness, cwd, signal, onText, onSessionId, onImage, onImageStart } = input
   const binary = input.binaryPath ?? findHarnessBinary(harness)
   if (!binary) {
     return Promise.reject(new Error(`The \`${harness}\` CLI isn't installed.`))
@@ -362,13 +442,28 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
     let stderr = ""
     let buffer = ""
     const images: string[] = []
+    let sawImageGen = false
+    let imagePending = false
 
     const setSession = (id: string | null) => {
       if (!id || id === sessionId) return
       sessionId = id
       onSessionId?.(id)
     }
+    const addImage = (file: string) => {
+      if (images.includes(file)) return
+      images.push(file)
+      imagePending = false
+      onImage?.(file)
+    }
+    // agy reports the saved picture only in its reply, e.g. `![a](/…/x.jpg)`
+    const imagesFromReply = () => {
+      for (const file of localImageRefs(`${text}\n${resultText}`, sawImageGen)) {
+        if (isFile(file)) addImage(file)
+      }
+    }
     const handle = (line: string) => {
+      if (IMAGE_TOOL.test(line) && harness === "agy") sawImageGen = true
       for (const event of parseHarnessStreamLine(harness, line)) {
         if (event.type === "session") setSession(event.sessionId)
         else if (event.type === "text") {
@@ -376,13 +471,16 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
           const delta = harness === "claude" && text ? `\n\n${event.delta}` : event.delta
           text += delta
           onText?.(delta)
-        } else if (event.type === "image") {
-          if (images.includes(event.path)) continue
-          images.push(event.path)
-          onImage?.(event.path)
+        } else if (event.type === "image") addImage(event.path)
+        else if (event.type === "image-start") {
+          sawImageGen = true
+          if (imagePending) continue
+          imagePending = true
+          onImageStart?.(event.prompt)
         } else if (event.type === "result") {
           resultText = event.text
           setSession(event.sessionId)
+          imagesFromReply()
         } else error = event.message
       }
     }
@@ -411,6 +509,7 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
     child.on("close", (code) => {
       signal?.removeEventListener("abort", abort)
       if (buffer) handle(buffer)
+      imagesFromReply()
       // Nothing streamed (or only the final result): show the result
       if (!text && resultText) {
         text = resultText

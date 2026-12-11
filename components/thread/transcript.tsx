@@ -240,6 +240,36 @@ export function ChatFileCard({
   )
 }
 
+// A local file the browser can't load: `file://…` or an absolute disk path
+// (`/Users/…`, `C:\…`); app-served `/api/…` URLs stay
+const LOCAL_TARGET = String.raw`(?:file:\/\/[^)\s>]+|\/(?!api\/|\/)[^)\s>]+|[A-Za-z]:\\[^)\s>]+)`
+const LOCAL_MD_IMAGE = new RegExp(String.raw`!\[[^\]]*\]\(\s*<?${LOCAL_TARGET}>?\s*\)`, "g")
+const LOCAL_MD_LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*<?file:\/\/[^)\s>]+>?\s*\)`, "g")
+const BARE_FILE_URL = /file:\/\/[^\s"'()<>\]]+\.(?:png|jpe?g|webp|gif)/gi
+
+// Older turns may hold agy's raw `![a](/Users/…/x.jpg)` / `[x](file:///…)`
+// links, which the markdown renderer shows as "Image not available" /
+// "[blocked]": drop the images and keep only the link names
+export function stripLocalImageMarkdown(text: string): string {
+  const out = text
+    .replace(LOCAL_MD_IMAGE, "")
+    .replace(LOCAL_MD_LINK, "$1")
+    .replace(BARE_FILE_URL, "")
+  if (out === text) return text
+  return out
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+type ImageForming = { id?: string; prompt?: string; status?: string; url?: string }
+
+function imageFormingOf(part: Part): ImageForming | null {
+  if (part.type !== "data-image-forming") return null
+  const data = (part as { data?: unknown }).data
+  return data && typeof data === "object" ? (data as ImageForming) : null
+}
+
 // Pictures get the image card; everything else a file card
 function FilePart({ part }: { part: Extract<Part, { type: "file" }> }) {
   if (part.mediaType.startsWith("image/")) {
@@ -487,6 +517,12 @@ function Parts({
       blocks.push({ kind: "part", part, index })
     }
   })
+  const formedUrls = new Set(
+    parts.flatMap((part) => {
+      const forming = imageFormingOf(part)
+      return forming?.status === "done" && forming.url ? [forming.url] : []
+    })
+  )
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-2.5">
@@ -535,8 +571,9 @@ function Parts({
         }
         const { part, index } = block
         if (part.type === "text") {
-          if (!part.text) return null
-          const textSegments = splitTextWithPriceCards(part.text)
+          const text = stripLocalImageMarkdown(part.text)
+          if (!text) return null
+          const textSegments = splitTextWithPriceCards(text)
           if (textSegments.length === 0) return null
           return (
             <React.Fragment key={index}>
@@ -561,7 +598,26 @@ function Parts({
             </React.Fragment>
           )
         }
-        if (part.type === "file") return <FilePart key={index} part={part} />
+        if (part.type === "file") {
+          // Already shown in place of its forming card
+          if (formedUrls.has(part.url)) return null
+          return <FilePart key={index} part={part} />
+        }
+        const imageForming = imageFormingOf(part)
+        if (imageForming) {
+          // Forming while the turn runs; the same card then lands the picture
+          const live = imageForming.status === "forming" && streaming
+          const url = imageForming.status === "done" ? imageForming.url : undefined
+          if (!live && !url) return null
+          return (
+            <ImageCard
+              key={index}
+              forming={live}
+              src={url}
+              alt={imageForming.prompt ? imageForming.prompt.slice(0, 120) : "Generated picture"}
+            />
+          )
+        }
         if (part.type === "reasoning") {
           return (
             <Reasoning
