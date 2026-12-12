@@ -11,6 +11,12 @@ import {
 } from "lucide-react"
 
 import {
+  fetchWhisperStatus,
+  recordUtterances,
+  transcribeWithWhisper,
+  whisperDownloadMessage,
+} from "@/components/thread/dictation"
+import {
   DEFAULT_VOICE_PRESET,
   formatCallDuration,
   formatUsd,
@@ -275,12 +281,7 @@ export function VoiceCallBar({
   const [entries, setEntries] = React.useState<Entry[]>([])
   const [interim, setInterim] = React.useState("")
   const [draft, setDraft] = React.useState("")
-  // Only mounted in the browser, after the voice wave click
-  const [notice, setNotice] = React.useState<string | null>(() =>
-    recognitionClass()
-      ? null
-      : "This browser can't recognise speech: type in Show chat instead."
-  )
+  const [notice, setNotice] = React.useState<string | null>(null)
   const [elapsed, setElapsed] = React.useState(0)
   const [usage, setUsage] = React.useState({ chars: 0, costUsd: 0 })
   const [ending, setEnding] = React.useState(false)
@@ -315,6 +316,9 @@ export function VoiceCallBar({
     player: HTMLAudioElement | null
     playerUrl: string | null
     recognition: Recognition | null
+    // Local Whisper instead of the browser's recognition (Electron)
+    whisper: boolean
+    stopWhisper: (() => void) | null
     pauseTimer: ReturnType<typeof setTimeout> | null
     pending: string
     request: AbortController | null
@@ -326,6 +330,8 @@ export function VoiceCallBar({
     player: null,
     playerUrl: null,
     recognition: null,
+    whisper: false,
+    stopWhisper: null,
     pauseTimer: null,
     pending: "",
     request: null,
@@ -425,6 +431,8 @@ export function VoiceCallBar({
     if (a.pauseTimer) clearTimeout(a.pauseTimer)
     a.recognition?.abort()
     a.recognition = null
+    a.stopWhisper?.()
+    a.stopWhisper = null
     a.micStream?.getTracks().forEach((track) => track.stop())
     void a.context?.close().catch(() => {})
     a.context = null
@@ -517,6 +525,51 @@ export function VoiceCallBar({
           null)
     if (AudioCtx) a.context = new AudioCtx()
 
+    // One utterance heard by local Whisper: transcribe, then take the turn
+    const onUtterance = (pcm: Float32Array) => {
+      setInterim("Transcribing…")
+      transcribeWithWhisper(pcm, live.current.language)
+        .then((text) => {
+          setInterim("")
+          if (text && !disposed && !live.current.ended) void submitRef.current(text)
+        })
+        .catch((error: unknown) => {
+          setInterim("")
+          if (!disposed) setNotice(error instanceof Error ? error.message : String(error))
+        })
+    }
+    // Starts once both Whisper is wanted and the microphone is open. The
+    // bot's own voice is ignored so it can't answer itself.
+    const attachWhisper = () => {
+      if (disposed || !a.whisper || a.stopWhisper || !a.context || !a.micStream) return
+      void a.context.resume().catch(() => {})
+      a.stopWhisper = recordUtterances(
+        a.context,
+        a.micStream,
+        onUtterance,
+        () => live.current.muted || live.current.phase === "speaking"
+      )
+    }
+    // The browser can't recognise speech here (Electron has no speech
+    // service): listen with Ghost's local Whisper medium instead
+    const switchToWhisper = () => {
+      if (disposed || a.whisper) return
+      a.whisper = true
+      const recognition = a.recognition
+      a.recognition = null
+      recognition?.abort()
+      if (!a.context) {
+        setNotice("This browser can't record audio: type in Show chat instead.")
+        return
+      }
+      void fetchWhisperStatus(true).then((status) => {
+        if (disposed) return
+        if (status?.state === "downloading") setNotice(whisperDownloadMessage(status))
+        else if (status?.state === "error") setNotice(status.error)
+      })
+      attachWhisper()
+    }
+
     if (a.context && navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices
         .getUserMedia({ audio: true })
@@ -526,6 +579,7 @@ export function VoiceCallBar({
           a.micAnalyser = a.context.createAnalyser()
           a.micAnalyser.fftSize = 64
           a.context.createMediaStreamSource(stream).connect(a.micAnalyser)
+          attachWhisper()
         })
         .catch(() => setNotice("No microphone: type in Show chat instead."))
     }
@@ -555,8 +609,9 @@ export function VoiceCallBar({
         }, PAUSE_MS)
       }
       recognition.onerror = (event) => {
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          setNotice("Speech recognition is blocked: type in Show chat instead.")
+        if (event.error === "network" || event.error === "service-not-allowed") switchToWhisper()
+        else if (event.error === "not-allowed") {
+          setNotice("Microphone access is blocked: type in Show chat instead.")
         }
       }
       recognition.onend = () => {
@@ -570,8 +625,10 @@ export function VoiceCallBar({
       a.recognition = recognition
       try {
         recognition.start()
-      } catch {}
-    }
+      } catch {
+        switchToWhisper()
+      }
+    } else switchToWhisper()
 
     let data: Uint8Array<ArrayBuffer> | null = null
     const tick = (time: number) => {
@@ -607,6 +664,9 @@ export function VoiceCallBar({
       if (a.pauseTimer) clearTimeout(a.pauseTimer)
       a.recognition?.abort()
       a.recognition = null
+      a.stopWhisper?.()
+      a.stopWhisper = null
+      a.whisper = false
       a.request?.abort()
       a.player?.pause()
       if (a.playerUrl) URL.revokeObjectURL(a.playerUrl)
