@@ -114,6 +114,9 @@ export function Composer({
     onProblem: (message) => toast.add({ type: "error", title: message }),
   })
   const listening = dictation.state === "listening" || dictation.state === "starting"
+  const transcribing = dictation.state === "transcribing"
+  const whisperDownload =
+    dictation.whisperStatus?.state === "downloading" ? dictation.whisperStatus.progress : null
 
   const startDictation = () => {
     spokenAfter.current = text && !/\s$/.test(text) ? `${text} ` : text
@@ -126,7 +129,7 @@ export function Composer({
     if (!value || busy || disabled) return
     if (listening) {
       spokenAfter.current = null
-      dictation.stop()
+      dictation.cancel()
     }
     onSend(value)
     setText("")
@@ -191,7 +194,7 @@ export function Composer({
             // Typing takes over from the microphone
             if (listening) {
               spokenAfter.current = null
-              dictation.stop()
+              dictation.cancel()
             }
             setText(event.target.value)
           }}
@@ -225,11 +228,17 @@ export function Composer({
           {dictation.state !== "unsupported" && (
             <button
               type="button"
-              onClick={() => (listening ? dictation.stop() : startDictation())}
+              onClick={() => (listening ? void dictation.stop() : startDictation())}
               aria-label={listening ? "Stop dictation" : "Dictate"}
               aria-pressed={listening}
-              title={listening ? "Stop dictation" : "Dictate"}
-              disabled={disabled}
+              title={
+                listening
+                  ? "Stop dictation"
+                  : whisperDownload !== null
+                    ? `Downloading Whisper medium · ${whisperDownload}%`
+                    : "Dictate"
+              }
+              disabled={disabled || transcribing}
               className={cn(
                 ROUND_BUTTON,
                 "relative",
@@ -255,7 +264,11 @@ export function Composer({
           ? dictation.state === "starting"
             ? "Starting dictation…"
             : "Listening…"
-          : COMPOSER_HINT}
+          : transcribing
+            ? "Transcribing…"
+            : whisperDownload !== null
+              ? `Downloading Whisper medium · ${whisperDownload}%`
+              : COMPOSER_HINT}
       </span>
     </div>
   )
