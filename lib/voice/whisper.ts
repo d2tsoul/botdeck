@@ -6,7 +6,7 @@ import { DATA_DIR } from "@/db"
 // the CPU. Downloaded once into the data folder, then everything stays on
 // the computer. Needs no ffmpeg or Python: callers send 16 kHz mono PCM.
 
-export const WHISPER_MODEL_ID = "onnx-community/whisper-medium"
+export const WHISPER_MODEL_ID = "Xenova/whisper-medium"
 export const WHISPER_CACHE_DIR = path.join(DATA_DIR, "models", "whisper")
 export const WHISPER_SAMPLE_RATE = 16_000
 // Ten minutes of 16 kHz audio
