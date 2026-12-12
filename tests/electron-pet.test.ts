@@ -27,8 +27,11 @@ import {
   BUNDLED_NODE_ABI,
   BUNDLED_NODE_VERSION,
   bundledNodeUrl,
+  copyStandaloneModules,
   SCRUB_PATHS,
   scrubStandalone,
+  STANDALONE_MODULES,
+  verifyBundledShiki,
   // @ts-expect-error -- plain ESM build script, no type declarations
 } from "../scripts/prepare-mac-bundle.mjs"
 
@@ -904,6 +907,109 @@ describe("prepare-mac-bundle runtime", () => {
   })
 })
 
+describe("prepare-mac-bundle standalone modules", () => {
+  const script = fs.readFileSync(
+    path.join(__dirname, "../scripts/prepare-mac-bundle.mjs"),
+    "utf8"
+  )
+
+  function writePkg(dir: string, name: string, deps: Record<string, string> = {}) {
+    const pkgDir = path.join(dir, "node_modules", name)
+    fs.mkdirSync(path.join(pkgDir, "dist"), { recursive: true })
+    fs.writeFileSync(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name, dependencies: deps })
+    )
+    fs.writeFileSync(path.join(pkgDir, "dist", "index.mjs"), "export {}")
+  }
+
+  it("lists shiki, @shikijs and the ONNX runtime packages", () => {
+    expect(STANDALONE_MODULES).toEqual(
+      expect.arrayContaining(["shiki", "@shikijs", "onnxruntime-node", "@huggingface"])
+    )
+  })
+
+  it("copies shiki, every @shikijs package and their dependencies in full", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-root-"))
+    const standalone = path.join(root, "standalone")
+    try {
+      writePkg(root, "shiki", { "@shikijs/core": "1" })
+      writePkg(root, "@shikijs/core", { "hast-util-to-html": "1", "not-installed": "1" })
+      writePkg(root, "@shikijs/langs")
+      writePkg(root, "hast-util-to-html")
+      writePkg(root, "unrelated")
+      // Next.js file tracing leaves a package.json-only shiki behind
+      fs.mkdirSync(path.join(standalone, "node_modules", "shiki"), { recursive: true })
+      fs.writeFileSync(
+        path.join(standalone, "node_modules", "shiki", "package.json"),
+        "{}"
+      )
+
+      const copied = copyStandaloneModules(root, standalone)
+
+      expect(copied.sort()).toEqual(
+        ["@shikijs/core", "@shikijs/langs", "hast-util-to-html", "shiki"].sort()
+      )
+      for (const name of [
+        "shiki",
+        "@shikijs/core",
+        "@shikijs/langs",
+        "hast-util-to-html",
+      ]) {
+        expect(
+          fs.existsSync(path.join(standalone, "node_modules", name, "dist", "index.mjs"))
+        ).toBe(true)
+      }
+      expect(fs.existsSync(path.join(standalone, "node_modules", "unrelated"))).toBe(
+        false
+      )
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("fails when shiki is not installed", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-root-"))
+    try {
+      expect(() => copyStandaloneModules(root, path.join(root, "standalone"))).toThrow(
+        "missing node_modules/shiki"
+      )
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("copies the real shiki closure and imports it with node", () => {
+    const standalone = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-standalone-"))
+    try {
+      copyStandaloneModules(path.join(__dirname, ".."), standalone)
+      expect(() => verifyBundledShiki(process.execPath, standalone)).not.toThrow()
+    } finally {
+      fs.rmSync(standalone, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the shiki self-test when shiki/dist is missing", () => {
+    const standalone = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-standalone-"))
+    try {
+      expect(() => verifyBundledShiki(process.execPath, standalone)).toThrow(
+        "shiki/dist/index.mjs missing"
+      )
+    } finally {
+      fs.rmSync(standalone, { recursive: true, force: true })
+    }
+  })
+
+  it("copies modules before scrubbing and self-tests shiki after better-sqlite3", () => {
+    const main = script.slice(script.indexOf("async function main()"))
+    expect(main.indexOf("copyStandaloneModules()")).toBeGreaterThan(-1)
+    expect(main.indexOf("copyStandaloneModules()")).toBeLessThan(
+      main.indexOf("scrubStandalone()")
+    )
+    expect(script).toMatch(/verifyBundledSqlite\(\)\n\s+verifyBundledShiki\(\)/)
+  })
+})
+
 describe("packaging config", () => {
   const builder = fs.readFileSync(path.join(__dirname, "../electron-builder.yml"), "utf8")
   const nextConfig = fs.readFileSync(path.join(__dirname, "../next.config.ts"), "utf8")
@@ -918,12 +1024,27 @@ describe("packaging config", () => {
       "./data/**",
       "./.ghost/**",
       "./.worktrees/**",
-      "./dist/**",
       "./build/**",
       "./tests/**",
       "./docs/**",
     ]) {
       expect(nextConfig).toContain(`"${glob}"`)
+    }
+  })
+
+  it("does not exclude package dist/ directories from file tracing", () => {
+    expect(nextConfig).not.toContain('"./dist/**"')
+  })
+
+  it("keeps native and ONNX runtime packages out of the server bundle", () => {
+    const externals =
+      nextConfig.match(/serverExternalPackages:\s*\[([^\]]*)\]/)?.[1] ?? ""
+    for (const pkg of [
+      "better-sqlite3",
+      "@huggingface/transformers",
+      "onnxruntime-node",
+    ]) {
+      expect(externals).toContain(`"${pkg}"`)
     }
   })
 })

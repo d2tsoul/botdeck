@@ -4,10 +4,14 @@
 //      db/migrations) next to .next/standalone/server.js
 //   3. scrubs personal/dev files (data/, .env*, .ghost/, tests/, ...) from
 //      .next/standalone so they can never ship in the .dmg
-//   4. downloads a self-contained Node.js (build/runtime/node) plus the
+//   4. copies whole runtime packages Turbopack externalizes but file tracing
+//      only partially copies (shiki + @shikijs/*, ONNX runtime) together with
+//      their dependency closure into .next/standalone/node_modules
+//   5. downloads a self-contained Node.js (build/runtime/node) plus the
 //      matching better-sqlite3 prebuild, so Ghost.app never depends on the
-//      host's Node version, and self-tests that pair with `SELECT 1`
-//   5. writes a 512×512 app icon to build/icon.png with a tiny pure-Node PNG
+//      host's Node version, and self-tests that pair with `SELECT 1` and
+//      that it can import the bundled shiki
+//   6. writes a 512×512 app icon to build/icon.png with a tiny pure-Node PNG
 //      encoder, so packaging never depends on native image tooling
 
 import { spawnSync } from "node:child_process"
@@ -22,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { deflateSync } from "node:zlib"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -49,6 +53,17 @@ export const SCRUB_PATHS = [
   "build",
   "coverage",
 ]
+
+// Packages (or whole @scopes) copied in full into .next/standalone/node_modules,
+// along with their dependencies; the required ones fail the build if missing
+export const STANDALONE_MODULES = [
+  "shiki",
+  "@shikijs",
+  "vscode-oniguruma",
+  "onnxruntime-node",
+  "@huggingface",
+]
+const REQUIRED_STANDALONE_MODULES = new Set(["shiki", "@shikijs"])
 
 const nodeDistName = (version) => `node-v${version}-darwin-arm64`
 
@@ -92,6 +107,45 @@ function run(cmd, args, options = {}) {
     throw new Error(`${cmd} ${args.join(" ")} failed: ${result.stderr || result.stdout}`)
   }
   return result.stdout.trim()
+}
+
+const isScope = (name) => name.startsWith("@") && !name.includes("/")
+
+// Copies STANDALONE_MODULES and their dependency closure (dependencies +
+// optionalDependencies) from <root>/node_modules into <standalone>/node_modules,
+// replacing any partial copy left there by Next.js output file tracing
+export function copyStandaloneModules(root = ROOT, standalone = STANDALONE) {
+  const from = path.join(root, "node_modules")
+  const to = path.join(standalone, "node_modules")
+  const queue = [...STANDALONE_MODULES]
+  const seen = new Set()
+  const copied = []
+  while (queue.length) {
+    const name = queue.shift()
+    if (seen.has(name)) continue
+    seen.add(name)
+    const src = path.join(from, name)
+    if (!existsSync(src)) {
+      if (REQUIRED_STANDALONE_MODULES.has(name))
+        throw new Error(`missing node_modules/${name}`)
+      continue
+    }
+    if (isScope(name)) {
+      queue.push(...readdirSync(src).map((child) => `${name}/${child}`))
+      continue
+    }
+    const pkgFile = path.join(src, "package.json")
+    if (!existsSync(pkgFile)) continue
+    const dest = path.join(to, name)
+    rmSync(dest, { recursive: true, force: true })
+    mkdirSync(path.dirname(dest), { recursive: true })
+    cpSync(src, dest, { recursive: true, dereference: true })
+    copied.push(name)
+    const pkg = JSON.parse(readFileSync(pkgFile, "utf8"))
+    queue.push(...Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies }))
+  }
+  log(`copied ${copied.length} packages into .next/standalone/node_modules`)
+  return copied
 }
 
 export function scrubStandalone(dir = STANDALONE) {
@@ -172,7 +226,7 @@ async function bundleBetterSqlite() {
 }
 
 // Fails the build unless the bundled node can load the bundled better-sqlite3
-function verifyRuntime() {
+function verifyBundledSqlite() {
   const script = `const Database = require(${JSON.stringify(BS3_DIR)});
 const db = new Database(":memory:");
 const row = db.prepare("SELECT 1 AS ok").get();
@@ -184,9 +238,28 @@ console.log("ok");`
   log("self-test passed: build/runtime/node loads better-sqlite3 (SELECT 1)")
 }
 
+// Fails the build unless `nodeBin` can import the bundled shiki (and thereby
+// every @shikijs/* package it needs) and highlight a snippet with it
+export function verifyBundledShiki(nodeBin = RUNTIME_NODE, standalone = STANDALONE) {
+  const entry = path.join(standalone, "node_modules", "shiki", "dist", "index.mjs")
+  if (!existsSync(entry))
+    throw new Error(".next/standalone/node_modules/shiki/dist/index.mjs missing")
+  const script = `const m = await import(${JSON.stringify(pathToFileURL(entry).href)});
+if (typeof m.codeToHtml !== "function") throw new Error("shiki codeToHtml is " + typeof m.codeToHtml);
+const html = await m.codeToHtml("const a = 1", { lang: "js", theme: "github-dark" });
+if (!html.includes("<pre")) throw new Error("shiki codeToHtml returned " + html.slice(0, 80));
+console.log("ok");`
+  const out = run(nodeBin, ["--input-type=module", "-e", script], { cwd: standalone })
+  if (out !== "ok") throw new Error(`shiki self-test printed ${out}`)
+  log(
+    `self-test passed: ${path.relative(ROOT, nodeBin) || nodeBin} imports bundled shiki`
+  )
+}
+
 async function prepareRuntime() {
   if (process.env.PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD === "1") {
     log("PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD=1: skipping bundled node + better-sqlite3")
+    verifyBundledShiki(process.execPath)
     return
   }
   if (process.platform !== "darwin" || process.arch !== "arm64") {
@@ -196,7 +269,8 @@ async function prepareRuntime() {
   }
   await bundleNode()
   await bundleBetterSqlite()
-  verifyRuntime()
+  verifyBundledSqlite()
+  verifyBundledShiki()
 }
 
 // --- PNG encoder -----------------------------------------------------------
@@ -323,6 +397,7 @@ async function main() {
   copyInto(".next/static", ".next/static")
   copyInto("public", "public")
   copyInto("db/migrations", "db/migrations")
+  copyStandaloneModules()
   scrubStandalone()
   await prepareRuntime()
   writeIcon()
