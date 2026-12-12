@@ -15,8 +15,9 @@ import {
   PET_WINDOW_SIZE,
 } from "./pet-window.mjs"
 import { ensureBotDeckServer } from "./server.mjs"
+import { downloadAndInstallDmg, resolveAppBundlePath } from "./updater.mjs"
 
-const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } = electron
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, Tray } = electron
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(DIR, "..")
@@ -35,6 +36,8 @@ const state = {
   petId: "verdia",
   roaming: true,
   quitting: false,
+  // One update download/install at a time
+  updating: false,
   // createPetWindow starts the pet click-through
   petIgnoreMouse: true,
   // { grabOffset } while a drag is active
@@ -267,6 +270,36 @@ function registerIpc() {
   ipcMain.handle("pet:get-state", () => petState())
   ipcMain.handle("pet:open-main", (_e, href) => openMain(href))
   ipcMain.handle("pet:focus-main", () => focusMain())
+  ipcMain.handle("updater:install", (e, dmgUrl, version) =>
+    installUpdate(e.sender, dmgUrl, version)
+  )
+}
+
+// Download the release .dmg, swap Ghost.app in place and relaunch; dev
+// checkouts get the .dmg revealed in Finder instead
+async function installUpdate(sender, dmgUrl, version) {
+  if (state.updating) throw new Error("An update is already in progress")
+  state.updating = true
+  try {
+    const result = await downloadAndInstallDmg({
+      url: String(dmgUrl ?? ""),
+      version: typeof version === "string" ? version : "",
+      appPath: app.isPackaged ? resolveAppBundlePath(process.execPath) : null,
+      onProgress: (payload) => {
+        if (!sender.isDestroyed()) sender.send("updater:progress", payload)
+      },
+    })
+    if (result.installed === false && result.downloadedPath) {
+      shell.showItemInFolder(result.downloadedPath)
+    }
+    if (result.relaunch === true) {
+      app.relaunch()
+      void shutdown(0)
+    }
+    return result
+  } finally {
+    state.updating = false
+  }
 }
 
 function refreshTray() {

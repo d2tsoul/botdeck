@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 const PET_COMMAND = "pet:command"
 const PET_STATE_CHANGED = "pet:state-changed"
+const UPDATER_PROGRESS = "updater:progress"
 
 contextBridge.exposeInMainWorld("botdeckDesktop", {
   isElectron: true,
@@ -37,6 +38,13 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on(PET_COMMAND, listener)
     return () => ipcRenderer.removeListener(PET_COMMAND, listener)
+  },
+  installUpdate: (dmgUrl, version) =>
+    ipcRenderer.invoke("updater:install", dmgUrl, version),
+  onUpdateProgress: (callback) => {
+    const listener = (_event, payload) => callback(payload)
+    ipcRenderer.on(UPDATER_PROGRESS, listener)
+    return () => ipcRenderer.removeListener(UPDATER_PROGRESS, listener)
   },
   onDisplaysChanged: (callback) => {
     const listener = (_event, payload) => {
