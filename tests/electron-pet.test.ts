@@ -18,9 +18,19 @@ import {
   augmentedPath,
   parseUnlockUrl,
   redactUnlockKey,
+  resolveNodeBinary,
   resolveServerLaunch,
   // @ts-expect-error -- plain ESM module for the Electron main process, no type declarations
 } from "../electron/server.mjs"
+import {
+  betterSqlitePrebuildUrl,
+  BUNDLED_NODE_ABI,
+  BUNDLED_NODE_VERSION,
+  bundledNodeUrl,
+  SCRUB_PATHS,
+  scrubStandalone,
+  // @ts-expect-error -- plain ESM build script, no type declarations
+} from "../scripts/prepare-mac-bundle.mjs"
 
 const KEY = "a".repeat(20) + "B_-9".repeat(6)
 const primary = { x: 0, y: 25, width: 1440, height: 875 }
@@ -746,6 +756,174 @@ describe("resolveServerLaunch", () => {
       expect(launch.entry).toBe(path.join(resources, "standalone", "server.js"))
     } finally {
       fs.rmSync(resources, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("resolveNodeBinary", () => {
+  function withTempDir(fn: (dir: string) => void) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-node-"))
+    try {
+      fn(dir)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  function fakeNode(dir: string) {
+    const file = path.join(dir, "node")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, "#!/bin/sh\n")
+    fs.chmodSync(file, 0o755)
+    return file
+  }
+
+  it("prefers Resources/bin/node even when PATH is empty", () => {
+    withTempDir((resources) => {
+      const bundled = fakeNode(path.join(resources, "bin"))
+      expect(
+        resolveNodeBinary({
+          resourcesPath: resources,
+          isPackaged: true,
+          env: { PATH: "" },
+          homeDir: "/nonexistent",
+        })
+      ).toBe(bundled)
+    })
+  })
+
+  it("prefers Resources/bin/node over another node on PATH", () => {
+    withTempDir((dir) => {
+      const resources = path.join(dir, "Resources")
+      const bundled = fakeNode(path.join(resources, "bin"))
+      const systemBin = path.join(dir, "system-bin")
+      fakeNode(systemBin)
+      expect(
+        resolveNodeBinary({
+          resourcesPath: resources,
+          isPackaged: false,
+          env: { PATH: systemBin },
+          homeDir: "/nonexistent",
+        })
+      ).toBe(bundled)
+    })
+  })
+
+  it("lets BOTDECK_NODE override the bundled node", () => {
+    withTempDir((resources) => {
+      fakeNode(path.join(resources, "bin"))
+      expect(
+        resolveNodeBinary({
+          resourcesPath: resources,
+          isPackaged: true,
+          env: { BOTDECK_NODE: "/custom/node", PATH: "" },
+          homeDir: "/nonexistent",
+        })
+      ).toBe("/custom/node")
+    })
+  })
+
+  it("falls back to the current Node outside Electron in dev", () => {
+    expect(
+      resolveNodeBinary({
+        resourcesPath: path.join(os.tmpdir(), "ghost-no-resources"),
+        isPackaged: false,
+        env: { PATH: "" },
+        homeDir: "/nonexistent",
+      })
+    ).toBe(process.execPath)
+  })
+
+  it("searches augmentedPath for node under Electron in dev", () => {
+    const versions = process.versions as Record<string, string | undefined>
+    versions.electron = "99.0.0"
+    try {
+      withTempDir((dir) => {
+        const systemBin = path.join(dir, "bin")
+        const systemNode = fakeNode(systemBin)
+        expect(
+          resolveNodeBinary({
+            resourcesPath: path.join(dir, "no-resources"),
+            env: { PATH: systemBin },
+            homeDir: "/nonexistent",
+          })
+        ).toBe(systemNode)
+        expect(
+          resolveNodeBinary({
+            env: { PATH: path.join(dir, "empty") },
+            homeDir: "/nonexistent",
+          })
+        ).toMatch(/(^|\/)node$/)
+      })
+    } finally {
+      delete versions.electron
+    }
+  })
+})
+
+describe("server spawn env", () => {
+  const server = fs.readFileSync(path.join(__dirname, "../electron/server.mjs"), "utf8")
+
+  it("never opens the external browser and logs the chosen node", () => {
+    expect(server).toContain('XIRYN_NO_BROWSER: "1"')
+    expect(server).toContain("node: ${nodeBinary}")
+  })
+})
+
+describe("prepare-mac-bundle runtime", () => {
+  it("pins Node v22 LTS darwin-arm64 with ABI 127", () => {
+    expect(BUNDLED_NODE_VERSION).toBe("22.24.0")
+    expect(BUNDLED_NODE_ABI).toBe("127")
+    expect(bundledNodeUrl()).toBe(
+      "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz"
+    )
+  })
+
+  it("builds the matching better-sqlite3 prebuild URL", () => {
+    expect(betterSqlitePrebuildUrl("12.11.1")).toBe(
+      "https://github.com/WiseLibs/better-sqlite3/releases/download/v12.11.1/better-sqlite3-v12.11.1-node-v127-darwin-arm64.tar.gz"
+    )
+  })
+
+  it("scrubs local data and dev files from the standalone output", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-standalone-"))
+    try {
+      for (const name of ["data", ".ghost", "tests"]) {
+        fs.mkdirSync(path.join(dir, name))
+        fs.writeFileSync(path.join(dir, name, "secret"), "x")
+      }
+      for (const name of [".env", ".env.local", ".env.production"]) {
+        fs.writeFileSync(path.join(dir, name), "KEY=1")
+      }
+      fs.writeFileSync(path.join(dir, "server.js"), "")
+      scrubStandalone(dir)
+      expect(fs.readdirSync(dir)).toEqual(["server.js"])
+      expect(SCRUB_PATHS).toEqual(expect.arrayContaining(["data", ".env", ".ghost"]))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("packaging config", () => {
+  const builder = fs.readFileSync(path.join(__dirname, "../electron-builder.yml"), "utf8")
+  const nextConfig = fs.readFileSync(path.join(__dirname, "../next.config.ts"), "utf8")
+
+  it("ships build/runtime/node as Resources/bin/node and never data/", () => {
+    expect(builder).toMatch(/- from: build\/runtime\/node\n\s+to: bin\/node/)
+    expect(builder).toContain('"!data/**"')
+  })
+
+  it("excludes local data and tooling from Next.js file tracing", () => {
+    for (const glob of [
+      "./data/**",
+      "./.ghost/**",
+      "./.worktrees/**",
+      "./dist/**",
+      "./build/**",
+      "./tests/**",
+      "./docs/**",
+    ]) {
+      expect(nextConfig).toContain(`"${glob}"`)
     }
   })
 })

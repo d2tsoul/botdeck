@@ -100,11 +100,22 @@ function isExecutable(file) {
 }
 
 // Electron's own binary would load better-sqlite3 against the wrong ABI, so
-// the server runs under a real Node unless we already are one.
-function nodeBinary() {
-  if (process.env.BOTDECK_NODE) return process.env.BOTDECK_NODE
+// the server runs under a real Node unless we already are one. A packaged
+// Ghost.app ships its own Node (Resources/bin/node) whose ABI matches the
+// bundled better_sqlite3.node, so it always wins over whatever is on PATH.
+export function resolveNodeBinary({
+  resourcesPath,
+  isPackaged = false,
+  env = process.env,
+  homeDir = os.homedir(),
+} = {}) {
+  if (env.BOTDECK_NODE) return env.BOTDECK_NODE
+  if (resourcesPath) {
+    const bundled = path.join(resourcesPath, "bin", "node")
+    if (isExecutable(bundled) || (isPackaged && existsSync(bundled))) return bundled
+  }
   if (!process.versions.electron) return process.execPath
-  for (const dir of augmentedPath().split(path.delimiter)) {
+  for (const dir of augmentedPath(env, homeDir).split(path.delimiter)) {
     const candidate = path.join(dir, "node")
     if (isExecutable(candidate)) return candidate
   }
@@ -140,16 +151,24 @@ export async function ensureBotDeckServer({
 
   if (!(await reachable(baseUrl))) {
     const launch = resolveServerLaunch({ cwd, isPackaged, resourcesPath })
+    const nodeBinary = resolveNodeBinary({ resourcesPath, isPackaged })
+    const bundled =
+      resourcesPath && nodeBinary === path.join(resourcesPath, "bin", "node")
+    console.log(
+      `[botdeck-desktop] using ${bundled ? "bundled" : "system"} node: ${nodeBinary}`
+    )
     const env = {
       ...process.env,
       XIRYN_URL: baseUrl,
       XIRYN_DATA_DIR: dataDir,
+      // Electron is the UI; never pop the user's web browser on first boot
+      XIRYN_NO_BROWSER: "1",
       PATH: augmentedPath(process.env),
     }
     const stdio = ["ignore", "pipe", "pipe"]
     if (launch.kind === "standalone") {
       console.log(`[botdeck-desktop] starting standalone server on ${baseUrl}`)
-      ownedProcess = spawn(nodeBinary(), [launch.entry], {
+      ownedProcess = spawn(nodeBinary, [launch.entry], {
         cwd: launch.cwd,
         env: { ...env, HOSTNAME: host, PORT: String(port) },
         stdio,
@@ -157,7 +176,7 @@ export async function ensureBotDeckServer({
     } else {
       console.log(`[botdeck-desktop] starting next ${launch.mode} on ${baseUrl}`)
       ownedProcess = spawn(
-        nodeBinary(),
+        nodeBinary,
         [launch.entry, launch.mode, "--hostname", host, "--port", String(port)],
         { cwd: launch.cwd, env, stdio }
       )
@@ -169,9 +188,19 @@ export async function ensureBotDeckServer({
     }
     ownedProcess.stdout.on("data", forward(process.stdout))
     ownedProcess.stderr.on("data", forward(process.stderr))
+    // e.g. `spawn node ENOENT` on a Mac without Node: surface it, don't crash
+    let spawnError = null
+    ownedProcess.once("error", (error) => {
+      spawnError = error
+    })
 
     const deadline = Date.now() + timeoutMs
     while (!(await reachable(baseUrl))) {
+      if (spawnError) {
+        throw new Error(
+          `BotDeck server failed to start with ${nodeBinary}: ${spawnError.message}`
+        )
+      }
       if (ownedProcess.exitCode !== null) {
         throw new Error(`BotDeck server exited with code ${ownedProcess.exitCode}`)
       }
