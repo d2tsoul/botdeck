@@ -11,6 +11,18 @@ const nextConfig: NextConfig = {
   agentRules: false,
   // Native or Node-only packages that must not be bundled
   serverExternalPackages: ["better-sqlite3"],
+  // Never trace personal local data or repo tooling into .next/standalone
+  outputFileTracingExcludes: {
+    "/**": [
+      "./data/**",
+      "./.ghost/**",
+      "./.worktrees/**",
+      "./dist/**",
+      "./build/**",
+      "./tests/**",
+      "./docs/**",
+    ],
+  },
 }
 
 export default nextConfig

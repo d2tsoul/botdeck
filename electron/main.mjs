@@ -327,15 +327,27 @@ async function shutdown(code) {
 }
 
 async function boot() {
-  state.server = await ensureBotDeckServer({
-    port: 6796,
-    host: "127.0.0.1",
-    cwd: ROOT,
-    isPackaged: app.isPackaged,
-    resourcesPath: process.resourcesPath,
-    // The .app bundle is read-only: keep the database etc. in userData
-    ...(app.isPackaged ? { dataDir: path.join(app.getPath("userData"), "data") } : {}),
-  })
+  try {
+    state.server = await ensureBotDeckServer({
+      port: 6796,
+      host: "127.0.0.1",
+      cwd: ROOT,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      // The .app bundle is read-only: keep the database etc. in userData
+      ...(app.isPackaged ? { dataDir: path.join(app.getPath("userData"), "data") } : {}),
+    })
+  } catch (error) {
+    console.error(
+      `[botdeck-desktop] failed to start the Ghost server (packaged=${app.isPackaged}, resources=${process.resourcesPath}): ${error?.stack ?? error}`
+    )
+    throw error
+  }
+  if (!state.server.unlockUrl) {
+    console.error(
+      `[botdeck-desktop] no unlock URL from ${state.server.baseUrl}; check the server output above and the browser key in the data dir`
+    )
+  }
   registerIpc()
   for (const event of ["display-added", "display-removed", "display-metrics-changed"]) {
     screen.on(event, notifyDisplaysChanged)

@@ -2,11 +2,25 @@
 //   1. `npm run build` (Next.js `output: "standalone"`)
 //   2. copies the assets standalone output leaves out (.next/static, public,
 //      db/migrations) next to .next/standalone/server.js
-//   3. writes a 512×512 app icon to build/icon.png with a tiny pure-Node PNG
+//   3. scrubs personal/dev files (data/, .env*, .ghost/, tests/, ...) from
+//      .next/standalone so they can never ship in the .dmg
+//   4. downloads a self-contained Node.js (build/runtime/node) plus the
+//      matching better-sqlite3 prebuild, so Ghost.app never depends on the
+//      host's Node version, and self-tests that pair with `SELECT 1`
+//   5. writes a 512×512 app icon to build/icon.png with a tiny pure-Node PNG
 //      encoder, so packaging never depends on native image tooling
 
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { deflateSync } from "node:zlib"
@@ -15,6 +29,36 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const STANDALONE = path.join(ROOT, ".next", "standalone")
 const ICON = path.join(ROOT, "build", "icon.png")
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm"
+const CACHE = path.join(ROOT, "build", "cache")
+const RUNTIME_NODE = path.join(ROOT, "build", "runtime", "node")
+const BS3_DIR = path.join(STANDALONE, "node_modules", "better-sqlite3")
+
+// Node.js v22 LTS for darwin-arm64; its ABI must match the better-sqlite3 prebuild
+export const BUNDLED_NODE_VERSION = "22.24.0"
+export const BUNDLED_NODE_ABI = "127"
+export const SCRUB_PATHS = [
+  "data",
+  ".env",
+  ".env.local",
+  ".ghost",
+  ".worktrees",
+  ".claude",
+  "tests",
+  "docs",
+  "dist",
+  "build",
+  "coverage",
+]
+
+const nodeDistName = (version) => `node-v${version}-darwin-arm64`
+
+export function bundledNodeUrl(version = BUNDLED_NODE_VERSION) {
+  return `https://nodejs.org/dist/v${version}/${nodeDistName(version)}.tar.gz`
+}
+
+export function betterSqlitePrebuildUrl(version, abi = BUNDLED_NODE_ABI) {
+  return `https://github.com/WiseLibs/better-sqlite3/releases/download/v${version}/better-sqlite3-v${version}-node-v${abi}-darwin-arm64.tar.gz`
+}
 
 function log(message) {
   console.log(`[prepare-mac-bundle] ${message}`)
@@ -39,6 +83,120 @@ function copyInto(from, to) {
   mkdirSync(path.dirname(dest), { recursive: true })
   cpSync(src, dest, { recursive: true })
   log(`copied ${from} -> .next/standalone/${to}`)
+}
+
+function run(cmd, args, options = {}) {
+  const result = spawnSync(cmd, args, { encoding: "utf8", ...options })
+  if (result.error) throw result.error
+  if (result.status !== 0) {
+    throw new Error(`${cmd} ${args.join(" ")} failed: ${result.stderr || result.stdout}`)
+  }
+  return result.stdout.trim()
+}
+
+export function scrubStandalone(dir = STANDALONE) {
+  const envFiles = readdirSync(dir).filter((name) => name.startsWith(".env"))
+  for (const name of new Set([...SCRUB_PATHS, ...envFiles])) {
+    rmSync(path.join(dir, name), { recursive: true, force: true })
+  }
+  if (existsSync(path.join(dir, "data")))
+    throw new Error(".next/standalone/data still exists")
+  log(`scrubbed ${SCRUB_PATHS.join(", ")} (and any .env*) from .next/standalone`)
+}
+
+// Downloads `url` into build/cache/<file> once; later builds reuse it
+async function cachedDownload(url) {
+  const file = path.join(CACHE, path.basename(new URL(url).pathname))
+  if (existsSync(file)) {
+    log(`using cached ${path.relative(ROOT, file)}`)
+    return file
+  }
+  log(`downloading ${url}`)
+  const res = await fetch(url, { redirect: "follow" })
+  if (!res.ok) throw new Error(`download failed (${res.status}): ${url}`)
+  mkdirSync(CACHE, { recursive: true })
+  const partial = `${file}.partial`
+  writeFileSync(partial, Buffer.from(await res.arrayBuffer()))
+  cpSync(partial, file)
+  rmSync(partial, { force: true })
+  return file
+}
+
+// Extracts `member` from `archive` into a fresh, empty directory
+function extractMember(archive, member) {
+  const dir = path.join(CACHE, "extract")
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  run("tar", ["-xzf", archive, "-C", dir, member])
+  const extracted = path.join(dir, member)
+  if (!existsSync(extracted)) throw new Error(`${member} not found in ${archive}`)
+  return { dir, extracted }
+}
+
+async function bundleNode() {
+  const archive = await cachedDownload(bundledNodeUrl())
+  const { dir, extracted } = extractMember(
+    archive,
+    `${nodeDistName(BUNDLED_NODE_VERSION)}/bin/node`
+  )
+  mkdirSync(path.dirname(RUNTIME_NODE), { recursive: true })
+  rmSync(RUNTIME_NODE, { force: true })
+  cpSync(extracted, RUNTIME_NODE)
+  chmodSync(RUNTIME_NODE, 0o755)
+  rmSync(dir, { recursive: true, force: true })
+  const abi = run(RUNTIME_NODE, ["-p", "process.versions.modules"])
+  if (abi !== BUNDLED_NODE_ABI) {
+    throw new Error(`build/runtime/node reports ABI ${abi}, expected ${BUNDLED_NODE_ABI}`)
+  }
+  log(`bundled node v${BUNDLED_NODE_VERSION} (ABI ${abi}) -> build/runtime/node`)
+}
+
+function betterSqliteVersion() {
+  for (const dir of [BS3_DIR, path.join(ROOT, "node_modules", "better-sqlite3")]) {
+    const pkg = path.join(dir, "package.json")
+    if (existsSync(pkg)) return JSON.parse(readFileSync(pkg, "utf8")).version
+  }
+  throw new Error("better-sqlite3 is not installed")
+}
+
+async function bundleBetterSqlite() {
+  const version = betterSqliteVersion()
+  const archive = await cachedDownload(betterSqlitePrebuildUrl(version))
+  const { dir, extracted } = extractMember(archive, "build/Release/better_sqlite3.node")
+  const dest = path.join(BS3_DIR, "build", "Release", "better_sqlite3.node")
+  mkdirSync(path.dirname(dest), { recursive: true })
+  rmSync(dest, { force: true })
+  cpSync(extracted, dest)
+  rmSync(dir, { recursive: true, force: true })
+  log(`installed better-sqlite3 v${version} prebuild (node ABI ${BUNDLED_NODE_ABI})`)
+}
+
+// Fails the build unless the bundled node can load the bundled better-sqlite3
+function verifyRuntime() {
+  const script = `const Database = require(${JSON.stringify(BS3_DIR)});
+const db = new Database(":memory:");
+const row = db.prepare("SELECT 1 AS ok").get();
+db.close();
+if (row.ok !== 1) throw new Error("SELECT 1 returned " + JSON.stringify(row));
+console.log("ok");`
+  const out = run(RUNTIME_NODE, ["-e", script], { cwd: STANDALONE })
+  if (out !== "ok") throw new Error(`better-sqlite3 self-test printed ${out}`)
+  log("self-test passed: build/runtime/node loads better-sqlite3 (SELECT 1)")
+}
+
+async function prepareRuntime() {
+  if (process.env.PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD === "1") {
+    log("PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD=1: skipping bundled node + better-sqlite3")
+    return
+  }
+  if (process.platform !== "darwin" || process.arch !== "arm64") {
+    throw new Error(
+      `the bundled runtime is darwin-arm64; cannot verify it on ${process.platform}-${process.arch}`
+    )
+  }
+  await bundleNode()
+  await bundleBetterSqlite()
+  verifyRuntime()
 }
 
 // --- PNG encoder -----------------------------------------------------------
@@ -157,7 +315,7 @@ function writeIcon() {
   log(`wrote ${path.relative(ROOT, ICON)} (${SIZE}x${SIZE})`)
 }
 
-function main() {
+async function main() {
   build()
   if (!existsSync(path.join(STANDALONE, "server.js"))) {
     throw new Error('.next/standalone/server.js missing; is output: "standalone" set?')
@@ -165,13 +323,15 @@ function main() {
   copyInto(".next/static", ".next/static")
   copyInto("public", "public")
   copyInto("db/migrations", "db/migrations")
+  scrubStandalone()
+  await prepareRuntime()
   writeIcon()
   log("ready for electron-builder")
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main()
+    await main()
   } catch (error) {
     console.error(`[prepare-mac-bundle] ${error?.message ?? error}`)
     process.exit(1)
