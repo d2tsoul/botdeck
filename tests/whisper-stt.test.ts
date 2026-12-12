@@ -68,7 +68,7 @@ describe("GET /api/voice/whisper", () => {
       state: "idle",
       progress: 0,
       file: null,
-      model: "onnx-community/whisper-medium",
+      model: "Xenova/whisper-medium",
       error: null,
     })
     expect(transformers.pipeline).not.toHaveBeenCalled()
