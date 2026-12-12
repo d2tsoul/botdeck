@@ -10,14 +10,17 @@ const nextConfig: NextConfig = {
   // Xiryn ships its own contributor guide; don't let `next dev` write one
   agentRules: false,
   // Native or Node-only packages that must not be bundled
-  serverExternalPackages: ["better-sqlite3"],
+  serverExternalPackages: [
+    "better-sqlite3",
+    "@huggingface/transformers",
+    "onnxruntime-node",
+  ],
   // Never trace personal local data or repo tooling into .next/standalone
   outputFileTracingExcludes: {
     "/**": [
       "./data/**",
       "./.ghost/**",
       "./.worktrees/**",
-      "./dist/**",
       "./build/**",
       "./tests/**",
       "./docs/**",
