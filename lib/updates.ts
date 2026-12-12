@@ -16,12 +16,22 @@ const API = `https://api.github.com/repos/${REPOSITORY}`
 const REUSE_MS = 60_000
 
 export type UpdateInfo = {
+  // The version this copy is running (package.json)
+  currentVersion: string
   stars: number | null
   // How many commits main is ahead of this copy, when it's a git clone
   behind: number | null
   latestVersion: string | null
+  // The latest release's macOS .dmg download, when it ships one
+  dmgUrl: string | null
+  // The latest release's GitHub page
+  releaseUrl: string | null
   available: boolean
 }
+
+export type ReleaseAsset = { name?: string; browser_download_url?: string }
+
+type Release = { tag_name?: string; html_url?: string; assets?: ReleaseAsset[] }
 
 const globalForUpdates = globalThis as unknown as {
   __xirynUpdates?: { at: number; info: UpdateInfo } | null
@@ -64,11 +74,14 @@ function localCommit() {
   }
 }
 
-function newer(candidate: string, current: string) {
+// Whether `candidate` is a higher semver than `current` ("v" prefix allowed)
+export function newerVersion(candidate: string, current: string) {
   const parse = (value: string) =>
     value
-      .replace(/^v/, "")
-      .split(".")
+      .trim()
+      .replace(/^v/i, "")
+      .split(/[.+-]/)
+      .slice(0, 3)
       .map((n) => Number(n) || 0)
   const [a, b] = [parse(candidate), parse(current)]
   for (let i = 0; i < 3; i++) {
@@ -77,14 +90,29 @@ function newer(candidate: string, current: string) {
   return false
 }
 
+// The release's Apple Silicon .dmg (Ghost-*-arm64.dmg), else its first .dmg
+export function pickDmgAsset(assets: ReleaseAsset[] | null | undefined): string | null {
+  const dmgs = (Array.isArray(assets) ? assets : []).filter(
+    (asset) =>
+      typeof asset?.name === "string" &&
+      asset.name.toLowerCase().endsWith(".dmg") &&
+      typeof asset.browser_download_url === "string" &&
+      asset.browser_download_url.length > 0
+  )
+  const arm64 =
+    dmgs.find((asset) => /^ghost-.*-arm64\.dmg$/i.test(asset.name!)) ??
+    dmgs.find((asset) => /arm64\.dmg$/i.test(asset.name!))
+  return (arm64 ?? dmgs[0])?.browser_download_url ?? null
+}
+
 async function check(): Promise<UpdateInfo> {
   const [repo, release] = await Promise.all([
     github<{ stargazers_count: number }>(""),
-    github<{ tag_name: string }>("/releases/latest"),
+    github<Release>("/releases/latest"),
   ])
   // Rate-limited or down: keep what we knew rather than hide an update
   if (!repo.body && !release.body) throw new Error(`GitHub answered ${repo.status}`)
-  const latestVersion = release.body?.tag_name?.replace(/^v/, "") ?? null
+  const latestVersion = release.body?.tag_name?.trim().replace(/^v/i, "") || null
 
   // A git clone compares commits, so anything pushed counts; other installs
   // compare the released version
@@ -103,11 +131,16 @@ async function check(): Promise<UpdateInfo> {
   }
 
   return {
+    currentVersion: version,
     stars: repo.body?.stargazers_count ?? null,
     behind,
     latestVersion,
+    dmgUrl: pickDmgAsset(release.body?.assets),
+    releaseUrl: release.body?.html_url ?? null,
     available:
-      behind !== null ? behind > 0 : !!latestVersion && newer(latestVersion, version),
+      behind !== null
+        ? behind > 0
+        : Boolean(latestVersion && newerVersion(latestVersion, version)),
   }
 }
 
@@ -117,11 +150,14 @@ export function getUpdateInfo(): UpdateInfo | null {
   return globalForUpdates.__xirynUpdates?.info ?? null
 }
 
-// Asks GitHub now. The page calls this once when it loads.
-export async function latestUpdateInfo(): Promise<UpdateInfo | null> {
+// Asks GitHub now. The page calls this once when it loads; `force` skips the
+// short reuse window (an explicit "check again").
+export async function latestUpdateInfo({
+  force = false,
+}: { force?: boolean } = {}): Promise<UpdateInfo | null> {
   if (!updateChecksEnabled()) return null
   const cached = globalForUpdates.__xirynUpdates
-  if (cached && Date.now() - cached.at < REUSE_MS) return cached.info
+  if (!force && cached && Date.now() - cached.at < REUSE_MS) return cached.info
   globalForUpdates.__xirynUpdatesRunning ??= check()
     .then((info) => {
       globalForUpdates.__xirynUpdates = { at: Date.now(), info }

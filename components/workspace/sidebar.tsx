@@ -18,6 +18,8 @@ import {
 } from "@/components/pet/desktop-pet-launcher"
 import { useWorkspace } from "@/components/workspace/context"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { toast } from "@/components/ui/toast"
+import { UPDATE_GUIDE_URL } from "@/lib/project"
 import { cn } from "@/lib/utils"
 import type { NavAgent, Navigation, NavThread } from "@/queries/workspace"
 
@@ -285,6 +287,105 @@ const POP_CLASS =
 const POP_ITEM =
   "flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2 text-left text-[13px] text-[var(--ink)] transition-colors hover:bg-[var(--fill)] active:bg-[var(--fill-strong)]"
 
+type SidebarUpdate = {
+  available: boolean
+  latestVersion: string | null
+  dmgUrl: string | null
+  releaseUrl: string | null
+}
+
+type UpdateProgress = {
+  phase: "downloading" | "installing" | "relaunching" | "downloaded"
+  percent: number
+}
+
+type UpdaterBridge = {
+  installUpdate?: (dmgUrl: string, version: string) => Promise<unknown>
+  onUpdateProgress?: (callback: (payload: UpdateProgress) => void) => () => void
+}
+
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60_000
+
+function updaterBridge(): UpdaterBridge | undefined {
+  return (window as unknown as { botdeckDesktop?: UpdaterBridge }).botdeckDesktop
+}
+
+// Asks /api/updates on mount and every 30 minutes
+function useUpdateCheck() {
+  const [update, setUpdate] = React.useState<SidebarUpdate | null>(null)
+  React.useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      try {
+        const response = await fetch("/api/updates", { cache: "no-store" })
+        if (!response.ok) return
+        const info = (await response.json()) as SidebarUpdate
+        if (!cancelled) setUpdate(info)
+      } catch {
+        // Offline: keep whatever we knew
+      }
+    }
+    void check()
+    const timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [])
+  return update
+}
+
+export function updateButtonLabel(progress: UpdateProgress | null): string {
+  if (!progress || progress.phase === "downloaded") return "Update"
+  if (progress.phase === "downloading") return `Updating ${progress.percent}%`
+  return "Installing\u2026"
+}
+
+// Quiet monochrome pill shown only when a newer release is out
+function UpdateButton({ update }: { update: SidebarUpdate | null }) {
+  const [progress, setProgress] = React.useState<UpdateProgress | null>(null)
+  const busy = progress !== null && progress.phase !== "downloaded"
+
+  React.useEffect(() => updaterBridge()?.onUpdateProgress?.(setProgress), [])
+
+  if (!update?.available) return null
+
+  const onClick = async () => {
+    if (busy) return
+    const bridge = updaterBridge()
+    if (bridge?.installUpdate && update.dmgUrl) {
+      setProgress({ phase: "downloading", percent: 0 })
+      try {
+        await bridge.installUpdate(update.dmgUrl, update.latestVersion ?? "")
+      } catch (error) {
+        setProgress(null)
+        toast.add({
+          type: "error",
+          title: "Couldn't update Ghost",
+          description: error instanceof Error ? error.message : String(error),
+        })
+      }
+      return
+    }
+    const url = update.releaseUrl ?? UPDATE_GUIDE_URL
+    window.open(url, "_blank", "noopener,noreferrer")
+  }
+
+  return (
+    <button
+      type="button"
+      data-slot="sidebar-update"
+      title={update.latestVersion ? `Update to v${update.latestVersion}` : "Update"}
+      aria-busy={busy || undefined}
+      disabled={busy}
+      onClick={onClick}
+      className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--ink-muted)] px-2.5 text-[11px] font-medium text-[var(--ink)] tabular-nums transition-colors hover:bg-[var(--ink)] hover:text-[var(--sidebar)] disabled:cursor-default disabled:opacity-70 disabled:hover:bg-transparent disabled:hover:text-[var(--ink)]"
+    >
+      {updateButtonLabel(progress)}
+    </button>
+  )
+}
+
 function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
   const [open, setOpen] = React.useState(false)
   return (
@@ -343,6 +444,7 @@ export const Sidebar = React.memo(function Sidebar({
   onNavigate?: () => void
 }) {
   const { nav, status, openAgentDialog, openPlansDialog } = useWorkspace()
+  const update = useUpdateCheck()
   const pathname = usePathname()
   const pet = useCompanionPet({ onNavigate })
   const macElectron = useMacElectron()
@@ -586,6 +688,7 @@ export const Sidebar = React.memo(function Sidebar({
             {status.ready ? "Connected" : "Not connected"}
           </span>
           <div className="flex items-center gap-1">
+            <UpdateButton update={update} />
             {/* Usage ^ button + animated ContextMeter popover */}
             <ContextMeter
               threadId={activeThreadId}
