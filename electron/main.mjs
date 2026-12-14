@@ -359,7 +359,46 @@ async function shutdown(code) {
   app.exit(code)
 }
 
+const MEDIA_PERMISSIONS = new Set(["media", "microphone", "audioCapture"])
+
+// Only Ghost's own loopback server may use the microphone
+function isLoopbackOrigin(url) {
+  try {
+    const { hostname } = new URL(url)
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]"
+  } catch {
+    return false
+  }
+}
+
+async function askMicrophoneAccess() {
+  if (process.platform !== "darwin") return true
+  try {
+    return (await electron.systemPreferences?.askForMediaAccess?.("microphone")) ?? true
+  } catch {
+    return false
+  }
+}
+
+// Local dictation and voice calls need the microphone (macOS asks once)
+function configureMediaPermissions() {
+  const ses = electron.session?.defaultSession
+  if (!ses) return
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
+    MEDIA_PERMISSIONS.has(permission) && isLoopbackOrigin(requestingOrigin)
+  )
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const origin = details?.requestingUrl ?? webContents?.getURL?.() ?? ""
+    if (!MEDIA_PERMISSIONS.has(permission) || !isLoopbackOrigin(origin)) return callback(false)
+    const wantsAudio =
+      permission !== "media" || !details?.mediaTypes?.length || details.mediaTypes.includes("audio")
+    if (!wantsAudio) return callback(false)
+    void askMicrophoneAccess().then((granted) => callback(Boolean(granted)))
+  })
+}
+
 async function boot() {
+  configureMediaPermissions()
   try {
     state.server = await ensureBotDeckServer({
       port: 6796,

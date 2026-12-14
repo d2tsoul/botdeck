@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import fs from "node:fs"
+import path from "node:path"
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const transformers = vi.hoisted(() => ({ pipeline: vi.fn() }))
 
@@ -7,15 +10,43 @@ vi.mock("@/db", () => ({ DATA_DIR: "/tmp/ghost-whisper-test", DB_PATH: ":memory:
 vi.mock("@huggingface/transformers", () => ({
   env: {},
   pipeline: transformers.pipeline,
+  Tensor: class {
+    constructor(
+      public type: string,
+      public data: unknown,
+      public dims: number[]
+    ) {}
+  },
 }))
 
 import { GET, POST } from "@/app/api/voice/whisper/route"
 import { resampleTo16k } from "@/components/thread/dictation"
 import {
+  detectWhisperLanguage,
+  isSilentPcm,
+  transcribePcm16k,
   WHISPER_CACHE_DIR,
   WHISPER_MODEL_ID,
+  WHISPER_ONNX_FILES,
   whisperLanguageParam,
 } from "@/lib/voice/whisper"
+
+const speech = (length = 16_000) =>
+  Float32Array.from({ length }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 16_000))
+
+const LANG_TO_ID = { "<|en|>": 50259, "<|ru|>": 50263 }
+
+// A pipeline shaped like transformers.js': callable, with processor + model
+function realisticPipeline(predictedId: number, text = "Привет") {
+  const transcriber = vi.fn().mockResolvedValue({ text })
+  return Object.assign(transcriber, {
+    processor: vi.fn().mockResolvedValue({ input_features: "features" }),
+    model: {
+      generation_config: { decoder_start_token_id: 50258, lang_to_id: LANG_TO_ID },
+      generate: vi.fn().mockResolvedValue([[50258, predictedId]]),
+    },
+  })
+}
 
 beforeEach(() => {
   delete (globalThis as { __ghostWhisper?: unknown }).__ghostWhisper
@@ -30,6 +61,80 @@ describe("whisperLanguageParam", () => {
 
   it("leaves auto undefined so Whisper detects the language", () => {
     expect(whisperLanguageParam("auto")).toBeUndefined()
+  })
+})
+
+describe("isSilentPcm", () => {
+  it("treats digital silence and empty audio as silent", () => {
+    expect(isSilentPcm(new Float32Array(16_000))).toBe(true)
+    expect(isSilentPcm(Float32Array.from({ length: 100 }, () => 0.0001))).toBe(true)
+    expect(isSilentPcm(new Float32Array(0))).toBe(true)
+  })
+
+  it("treats a speech-level sine wave as sound", () => {
+    expect(isSilentPcm(speech())).toBe(false)
+  })
+})
+
+describe("transcribePcm16k", () => {
+  it("returns empty text on silence without calling Whisper", async () => {
+    const transcriber = vi.fn().mockResolvedValue({ text: " you" })
+    transformers.pipeline.mockResolvedValue(transcriber)
+    expect(await transcribePcm16k(new Float32Array(16_000), { language: "ru" })).toEqual({
+      text: "",
+      language: "ru",
+    })
+    expect(await transcribePcm16k(new Float32Array(16_000))).toEqual({
+      text: "",
+      language: "auto",
+    })
+    expect(transformers.pipeline).not.toHaveBeenCalled()
+    expect(transcriber).not.toHaveBeenCalled()
+  })
+
+  it("detects Russian with auto and passes language ru to Whisper", async () => {
+    const transcriber = realisticPipeline(LANG_TO_ID["<|ru|>"])
+    transformers.pipeline.mockResolvedValue(transcriber)
+    const pcm = speech(16_000 * 40)
+    expect(await transcribePcm16k(pcm, { language: "auto" })).toEqual({
+      text: "Привет",
+      language: "auto",
+    })
+    // Detection only looks at the first 30 s
+    expect(transcriber.processor.mock.calls[0][0]).toHaveLength(16_000 * 30)
+    expect(transcriber.model.generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inputs: "features",
+        max_new_tokens: 1,
+        decoder_input_ids: expect.objectContaining({ type: "int64", dims: [1, 1] }),
+      })
+    )
+    expect(transcriber).toHaveBeenCalledWith(
+      pcm,
+      expect.objectContaining({ task: "transcribe", language: "ru", chunk_length_s: 30 })
+    )
+  })
+
+  it("omits the language when the pipeline can't detect it", async () => {
+    const transcriber = vi.fn().mockResolvedValue({ text: "hello" })
+    transformers.pipeline.mockResolvedValue(transcriber)
+    expect(await transcribePcm16k(speech())).toEqual({ text: "hello", language: "auto" })
+    expect(transcriber.mock.calls[0][1]).not.toHaveProperty("language")
+  })
+})
+
+describe("detectWhisperLanguage", () => {
+  it("maps the predicted token to en or ru", async () => {
+    expect(await detectWhisperLanguage(realisticPipeline(50259), speech())).toBe("en")
+    expect(await detectWhisperLanguage(realisticPipeline(50263), speech())).toBe("ru")
+  })
+
+  it("returns null for plain mocks, unknown tokens and failures", async () => {
+    expect(await detectWhisperLanguage(vi.fn(), speech())).toBeNull()
+    expect(await detectWhisperLanguage(realisticPipeline(1), speech())).toBeNull()
+    const failing = realisticPipeline(50263)
+    failing.model.generate.mockRejectedValue(new Error("boom"))
+    expect(await detectWhisperLanguage(failing, speech())).toBeNull()
   })
 })
 
@@ -89,6 +194,26 @@ describe("GET /api/voice/whisper", () => {
       })
     )
     expect(WHISPER_CACHE_DIR).toBe("/tmp/ghost-whisper-test/models/whisper")
+  })
+})
+
+describe("GET /api/voice/whisper?ensure=1 with a cached model", () => {
+  const onnxDir = path.join(WHISPER_CACHE_DIR, WHISPER_MODEL_ID, "onnx")
+  afterEach(() => fs.rmSync(WHISPER_CACHE_DIR, { recursive: true, force: true }))
+
+  it("reports loading (not downloading) when the ONNX files are on disk", async () => {
+    fs.mkdirSync(onnxDir, { recursive: true })
+    for (const file of WHISPER_ONNX_FILES) fs.writeFileSync(path.join(onnxDir, file), "")
+    transformers.pipeline.mockReturnValue(new Promise(() => {}))
+    const response = await GET(new Request("http://localhost/api/voice/whisper?ensure=1"))
+    expect(await response.json()).toMatchObject({ state: "loading" })
+  })
+
+  it("reports downloading when they aren't", async () => {
+    fs.rmSync(WHISPER_CACHE_DIR, { recursive: true, force: true })
+    transformers.pipeline.mockReturnValue(new Promise(() => {}))
+    const response = await GET(new Request("http://localhost/api/voice/whisper?ensure=1"))
+    expect(await response.json()).toMatchObject({ state: "downloading" })
   })
 })
 
