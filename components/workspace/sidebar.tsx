@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { PlusIcon, SettingsIcon } from "lucide-react"
+import { ArrowUpCircleIcon, PlusIcon, SettingsIcon } from "lucide-react"
 
 import { Wordmark } from "@/components/brand"
 import { ContextMeter } from "@/components/ghost/context-meter"
@@ -304,13 +304,14 @@ type UpdaterBridge = {
   onUpdateProgress?: (callback: (payload: UpdateProgress) => void) => () => void
 }
 
-const UPDATE_CHECK_INTERVAL_MS = 30 * 60_000
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60_000
 
 function updaterBridge(): UpdaterBridge | undefined {
   return (window as unknown as { botdeckDesktop?: UpdaterBridge }).botdeckDesktop
 }
 
-// Asks /api/updates on mount and every 30 minutes
+// Asks /api/updates on mount, every 5 minutes and whenever the window regains
+// focus (the server caches for 60s, so this never hits GitHub rate limits)
 function useUpdateCheck() {
   const [update, setUpdate] = React.useState<SidebarUpdate | null>(null)
   React.useEffect(() => {
@@ -327,9 +328,17 @@ function useUpdateCheck() {
     }
     void check()
     const timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS)
+    const onFocus = () => void check()
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void check()
+    }
+    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onVisibility)
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
   return update
@@ -341,17 +350,17 @@ export function updateButtonLabel(progress: UpdateProgress | null): string {
   return "Installing\u2026"
 }
 
-// Quiet monochrome pill shown only when a newer release is out
-function UpdateButton({ update }: { update: SidebarUpdate | null }) {
+// Downloads, swaps /Applications/Ghost.app and relaunches in Electron; opens the
+// release page in a plain browser. Shared by the expanded and rail buttons so
+// download progress survives collapsing the sidebar.
+function useUpdateInstaller(update: SidebarUpdate | null) {
   const [progress, setProgress] = React.useState<UpdateProgress | null>(null)
   const busy = progress !== null && progress.phase !== "downloaded"
 
   React.useEffect(() => updaterBridge()?.onUpdateProgress?.(setProgress), [])
 
-  if (!update?.available) return null
-
-  const onClick = async () => {
-    if (busy) return
+  const install = async () => {
+    if (busy || !update?.available) return
     const bridge = updaterBridge()
     if (bridge?.installUpdate && update.dmgUrl) {
       setProgress({ phase: "downloading", percent: 0 })
@@ -371,17 +380,62 @@ function UpdateButton({ update }: { update: SidebarUpdate | null }) {
     window.open(url, "_blank", "noopener,noreferrer")
   }
 
+  return { progress, busy, install }
+}
+
+type UpdateInstaller = ReturnType<typeof useUpdateInstaller>
+
+// Prominent blue button shown only when a newer release is out
+function UpdateButton({
+  update,
+  installer,
+  rail = false,
+}: {
+  update: SidebarUpdate | null
+  installer: UpdateInstaller
+  rail?: boolean
+}) {
+  if (!update?.available) return null
+  const { progress, busy, install } = installer
+  const title = update.latestVersion ? `Update to v${update.latestVersion}` : "Update"
+
+  if (rail) {
+    return (
+      <button
+        type="button"
+        data-slot="sidebar-update-rail"
+        title={title}
+        aria-label={busy ? updateButtonLabel(progress) : title}
+        aria-busy={busy || undefined}
+        disabled={busy}
+        onClick={install}
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
+      >
+        <ArrowUpCircleIcon
+          aria-hidden
+          className={cn("size-4", busy && "animate-pulse")}
+        />
+      </button>
+    )
+  }
+
   return (
     <button
       type="button"
       data-slot="sidebar-update"
-      title={update.latestVersion ? `Update to v${update.latestVersion}` : "Update"}
+      title={title}
       aria-busy={busy || undefined}
       disabled={busy}
-      onClick={onClick}
-      className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--ink-muted)] px-2.5 text-[11px] font-medium text-[var(--ink)] tabular-nums transition-colors hover:bg-[var(--ink)] hover:text-[var(--sidebar)] disabled:cursor-default disabled:opacity-70 disabled:hover:bg-transparent disabled:hover:text-[var(--ink)]"
+      onClick={install}
+      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[#2563EB] px-3 text-[12px] font-medium text-white tabular-nums shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
     >
-      {updateButtonLabel(progress)}
+      <ArrowUpCircleIcon aria-hidden className="size-4 shrink-0" />
+      <span>{updateButtonLabel(progress)}</span>
+      {update.latestVersion && !busy && (
+        <span className="rounded-full bg-white/20 px-1.5 text-[10px] leading-4">
+          v{update.latestVersion}
+        </span>
+      )}
     </button>
   )
 }
@@ -445,6 +499,7 @@ export const Sidebar = React.memo(function Sidebar({
 }) {
   const { nav, status, openAgentDialog, openPlansDialog } = useWorkspace()
   const update = useUpdateCheck()
+  const updateInstaller = useUpdateInstaller(update)
   const pathname = usePathname()
   const pet = useCompanionPet({ onNavigate })
   const macElectron = useMacElectron()
@@ -562,6 +617,7 @@ export const Sidebar = React.memo(function Sidebar({
             />
           ))}
         </nav>
+        <UpdateButton update={update} installer={updateInstaller} rail />
         <Link
           href="/settings"
           aria-label="Settings"
@@ -683,12 +739,17 @@ export const Sidebar = React.memo(function Sidebar({
 
         <DesktopPetRow pet={pet} />
 
+        {update?.available && (
+          <div className="px-2">
+            <UpdateButton update={update} installer={updateInstaller} />
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 px-2">
           <span className="gh-status" data-state={status.ready ? "on" : "off"}>
             {status.ready ? "Connected" : "Not connected"}
           </span>
           <div className="flex items-center gap-1">
-            <UpdateButton update={update} />
             {/* Usage ^ button + animated ContextMeter popover */}
             <ContextMeter
               threadId={activeThreadId}

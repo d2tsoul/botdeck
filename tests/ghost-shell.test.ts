@@ -330,7 +330,13 @@ describe("Sidebar", () => {
     expect(src).toContain("#2B2B2E")
     expect(src).toContain('"ghost.sidebar.layout"')
     expect(src).toContain("onDoubleClick")
-    expect(src).not.toMatch(/blue|#3b82f6|sky-/i)
+    // The handle stays neutral monochrome; only the Update button is blue
+    const handle = src.slice(
+      src.indexOf("function ResizeHandle("),
+      src.indexOf("\n}\n", src.indexOf("function ResizeHandle("))
+    )
+    expect(handle).toContain('role="separator"')
+    expect(handle).not.toMatch(/blue|#3b82f6|#2563eb|sky-/i)
   })
 
   it("lets NowPlaying fill the sidebar width", () => {
