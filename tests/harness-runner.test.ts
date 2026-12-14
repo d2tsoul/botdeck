@@ -4,9 +4,22 @@ import path from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
+import { POST as installHarness } from "@/app/api/harnesses/install/route"
+import { detectInstalledHarnesses, installHarnessCli } from "@/lib/harnesses/detect"
+import {
+  COMPOSER_HARNESS_MODELS,
+  EFFORT_LEVELS,
+  EFFORT_OPTIONS,
+  HARNESS_INSTALL_INFO,
+  isEffortLevel,
+  labelForModelSpec,
+  resolveAgyModelForEffort,
+} from "@/lib/harnesses/models"
 import {
   buildHarnessArgs,
+  clearHarnessBinaryCache,
   cleanHarnessImageReply,
+  findHarnessBinary,
   DEFAULT_HARNESS_MODELS,
   harnessSpecString,
   parseHarnessSpec,
@@ -318,18 +331,28 @@ describe("parseHarnessStreamLine", () => {
       tool_name: "invoke_subagent",
       subagent_info: {
         subagents: [
-          { type_name: "image-generator", role: "Icon Generator", initial_prompt: "a banana" },
+          {
+            type_name: "image-generator",
+            role: "Icon Generator",
+            initial_prompt: "a banana",
+          },
         ],
       },
     }
     expect(agy({ event: "step_update", step_update: step })).toEqual([
       { type: "image-start", prompt: "a banana" },
     ])
-    expect(agy({ event: "step_update", step_update: { ...step, state: "DONE" } })).toEqual([])
+    expect(
+      agy({ event: "step_update", step_update: { ...step, state: "DONE" } })
+    ).toEqual([])
     expect(
       agy({
         event: "step_update",
-        step_update: { state: "ACTIVE", step_type: "tool_call", tool_name: "generate_image" },
+        step_update: {
+          state: "ACTIVE",
+          step_type: "tool_call",
+          tool_name: "generate_image",
+        },
       })
     ).toEqual([{ type: "image-start" }])
     expect(
@@ -348,7 +371,8 @@ describe("parseHarnessStreamLine", () => {
 })
 
 describe("local image markdown", () => {
-  const FILE = "/Users/me/.gemini/antigravity-cli/brain/abc/ripe_yellow_banana_1797027894560.jpg"
+  const FILE =
+    "/Users/me/.gemini/antigravity-cli/brain/abc/ripe_yellow_banana_1797027894560.jpg"
   const REPLY = [
     "Here is your banana:",
     "",
@@ -548,5 +572,164 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
       signal: controller.signal,
     })
     expect(result.exitCode).toBe(130)
+  })
+})
+
+// The `--model` / `--effort` value buildHarnessArgs passes
+function flag(args: string[], name: string) {
+  return args[args.indexOf(name) + 1]
+}
+
+describe("model & effort catalog", () => {
+  it("lists effort levels and their options", () => {
+    expect(EFFORT_LEVELS).toEqual(["low", "medium", "high", "max"])
+    expect(EFFORT_OPTIONS.map((o) => o.id)).toEqual([...EFFORT_LEVELS])
+    expect(isEffortLevel("max")).toBe(true)
+    expect(isEffortLevel("xhigh")).toBe(false)
+    expect(isEffortLevel(3)).toBe(false)
+  })
+
+  it("lists curated models whose specs parse to their harness", () => {
+    expect(COMPOSER_HARNESS_MODELS).toHaveLength(6)
+    for (const model of COMPOSER_HARNESS_MODELS) {
+      expect(parseHarnessSpec(model.spec)?.harness).toBe(model.harness)
+    }
+  })
+
+  it("maps agy effort onto each model's suffixes", () => {
+    expect(resolveAgyModelForEffort("gemini-4-neon-medium", "max")).toBe(
+      "gemini-4-neon-xhigh"
+    )
+    expect(resolveAgyModelForEffort("gemini-4-hydrogen-xhigh", "low")).toBe(
+      "gemini-4-hydrogen-low"
+    )
+    expect(resolveAgyModelForEffort("gemini-4-carbon-medium", "max")).toBe(
+      "gemini-4-carbon-high"
+    )
+    expect(resolveAgyModelForEffort("claude-opus-5-5-low", "max")).toBe(
+      "claude-opus-5-5-high"
+    )
+    expect(resolveAgyModelForEffort("claude-sonnet-5-5", "medium")).toBe(
+      "claude-sonnet-5-5-medium"
+    )
+    expect(resolveAgyModelForEffort("gemini-4-neon-medium", null)).toBe(
+      "gemini-4-neon-medium"
+    )
+    expect(resolveAgyModelForEffort("gemini-pro-orchestrator-neon", "max")).toBe(
+      "gemini-pro-orchestrator-neon"
+    )
+  })
+
+  it("labels model specs", () => {
+    expect(labelForModelSpec("harness:claude/claude-opus-5-5")).toBe("Opus 5.5")
+    expect(labelForModelSpec("harness:agy/gemini-4-neon-medium")).toBe("Gemini 4 Neon")
+    expect(labelForModelSpec("harness:claude")).toBe("Claude Code")
+    expect(labelForModelSpec("openai/gpt-6-luna")).toBe("gpt-6-luna")
+    expect(labelForModelSpec(null)).toBe("")
+  })
+
+  it("has install info for both CLIs", () => {
+    expect(HARNESS_INSTALL_INFO.claude.commandMacLinux).toBe(
+      "curl -fsSL https://claude.ai/install.sh | bash"
+    )
+    expect(HARNESS_INSTALL_INFO.agy.binary).toBe("agy")
+  })
+})
+
+describe("buildHarnessArgs effort", () => {
+  it("passes each effort level to claude", () => {
+    for (const effort of EFFORT_LEVELS) {
+      const args = buildHarnessArgs({ harness: "claude", prompt: "hi", effort })
+      expect(flag(args, "--effort")).toBe(effort)
+    }
+    expect(flag(buildHarnessArgs({ harness: "claude", prompt: "hi" }), "--effort")).toBe(
+      "medium"
+    )
+  })
+
+  it("maps effort onto agy model suffixes", () => {
+    const model = (m: string | null, effort: "low" | "medium" | "high" | "max") =>
+      flag(
+        buildHarnessArgs({ harness: "agy", prompt: "hi", model: m, effort }),
+        "--model"
+      )
+    expect(model(null, "low")).toBe("gemini-4-neon-low")
+    expect(model(null, "medium")).toBe("gemini-4-neon-medium")
+    expect(model(null, "high")).toBe("gemini-4-neon-high")
+    expect(model(null, "max")).toBe("gemini-4-neon-xhigh")
+    expect(model("gemini-4-carbon-medium", "max")).toBe("gemini-4-carbon-high")
+    expect(model("gemini-3-pro", "max")).toBe("gemini-3-pro")
+  })
+})
+
+describe("GHOST_SIMULATE_MISSING_HARNESSES", () => {
+  const original = process.env.GHOST_SIMULATE_MISSING_HARNESSES
+  const originalPath = process.env.PATH
+  let dir: string | undefined
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.GHOST_SIMULATE_MISSING_HARNESSES
+    else process.env.GHOST_SIMULATE_MISSING_HARNESSES = original
+    process.env.PATH = originalPath
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    dir = undefined
+    clearHarnessBinaryCache()
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "hides listed harnesses in runner and detect, and the cache clears",
+    async () => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-sim-"))
+      for (const id of ["claude", "agy"]) {
+        fs.writeFileSync(path.join(dir, id), "#!/bin/sh\necho 1.2.3\n", { mode: 0o755 })
+      }
+      process.env.PATH = `${dir}${path.delimiter}${originalPath ?? ""}`
+      delete process.env.GHOST_SIMULATE_MISSING_HARNESSES
+      clearHarnessBinaryCache()
+      expect(findHarnessBinary("agy")).toBe(path.join(dir, "agy"))
+
+      process.env.GHOST_SIMULATE_MISSING_HARNESSES = " Claude , agy"
+      expect(findHarnessBinary("agy")).toBeNull()
+      expect(findHarnessBinary("claude")).toBeNull()
+      const detected = await detectInstalledHarnesses(dir)
+      expect(detected.every((h) => !h.installed && h.binaryPath === null)).toBe(true)
+
+      process.env.GHOST_SIMULATE_MISSING_HARNESSES = "agy"
+      expect(findHarnessBinary("claude")).toBe(path.join(dir, "claude"))
+      expect(findHarnessBinary("agy")).toBeNull()
+
+      // The cache keeps a found path until cleared
+      delete process.env.GHOST_SIMULATE_MISSING_HARNESSES
+      fs.rmSync(path.join(dir, "claude"))
+      expect(findHarnessBinary("claude")).toBe(path.join(dir, "claude"))
+      clearHarnessBinaryCache()
+      expect(findHarnessBinary("claude")).not.toBe(path.join(dir, "claude"))
+    }
+  )
+})
+
+describe("POST /api/harnesses/install", () => {
+  const post = (body: string) =>
+    installHarness(
+      new Request("http://localhost/api/harnesses/install", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      })
+    )
+
+  it("rejects unknown harness ids with 400", async () => {
+    for (const body of [
+      JSON.stringify({ harness: "rm -rf /" }),
+      JSON.stringify({ harness: "codex" }),
+      JSON.stringify({}),
+      "not json",
+    ]) {
+      expect((await post(body)).status).toBe(400)
+    }
+  })
+
+  it("installHarnessCli refuses ids outside the allowlist", async () => {
+    await expect(installHarnessCli("codex" as never)).rejects.toThrow(/Unsupported/)
   })
 })
