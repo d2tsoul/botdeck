@@ -88,8 +88,35 @@ export function subscribe(listener: Listener) {
 }
 
 // A reply's Markdown as one clean line of text for a notification
+// A task block (```ghost-task, ```ghost-issue or ```ghost-task-created) as
+// one readable line, so raw JSON never reaches previews or notifications
+const GHOST_TASK_PREVIEW_RE =
+  /```[ \t]*ghost-(?:task-created|task|issue)[ \t]*\r?\n([\s\S]*?)```/gi
+
+function taskBlockSummary(json: string) {
+  try {
+    const parsed: unknown = JSON.parse(json)
+    const tasks = (Array.isArray(parsed) ? parsed : [parsed]).filter(
+      (task): task is { title: string; identifier?: unknown } =>
+        typeof task === "object" &&
+        task !== null &&
+        typeof (task as { title?: unknown }).title === "string" &&
+        (task as { title: string }).title.trim() !== ""
+    )
+    if (tasks.length === 0) return " "
+    if (tasks.length === 1) {
+      const { identifier, title } = tasks[0]
+      return ` Added task ${typeof identifier === "string" && identifier ? `${identifier}: ` : ""}${title.trim()} `
+    }
+    return ` Added ${tasks.length} tasks: ${tasks.map((task) => task.title.trim()).join(", ")} `
+  } catch {
+    return " "
+  }
+}
+
 export function previewText(markdown: string, max = 240) {
   const text = markdown
+    .replace(GHOST_TASK_PREVIEW_RE, (_, json: string) => taskBlockSummary(json))
     .replace(/```[\s\S]*?```/g, " ")
     // A table's header row and the rule under it
     .replace(/^[ \t]*\|.*\|[ \t]*\r?\n[ \t]*\|?[ \t]*:?-{3,}.*$/gm, "")

@@ -131,7 +131,12 @@ function ModelSelect({
         <span className="truncate">{labelForModelSpec(selectedModel) || "Model"}</span>
         <ChevronDownIcon className="size-3 shrink-0 text-[#9A9AA0]" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-80 w-64">
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={8}
+        className="max-h-80 w-64 border-[#2B2B2E] bg-[#1A1A1D]"
+      >
         {groups.map((group, index) => (
           <React.Fragment key={group.label}>
             {index > 0 && <DropdownMenuSeparator />}
@@ -182,7 +187,12 @@ function EffortSelect({
         <span>Effort: {current.label}</span>
         <ChevronDownIcon className="size-3 shrink-0" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-36">
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={8}
+        className="w-36 border-[#2B2B2E] bg-[#1A1A1D]"
+      >
         {EFFORT_OPTIONS.map((option) => (
           <DropdownMenuItem key={option.id} onClick={() => onEffortChange(option.id)}>
             <CheckIcon

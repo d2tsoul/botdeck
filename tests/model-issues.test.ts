@@ -32,7 +32,7 @@ vi.mock("@/db", () => ({
 const { createIssuesFromReplyText, parseGhostTaskBlocks, listIssues } =
   await import("@/lib/issues")
 const { createIssueTools } = await import("@/lib/agent/tools")
-const { subscribe } = await import("@/lib/events")
+const { previewText, subscribe } = await import("@/lib/events")
 const { splitRichAssistantText } = await import("@/components/thread/transcript")
 const { OPEN_ISSUES_EVENT, TaskCard, openIssuesTab, parseTaskCardBlock } =
   await import("@/components/ghost/task-card")
@@ -55,6 +55,50 @@ beforeEach(() => {
 })
 
 const fence = (tag: string, body: string) => `\`\`\`${tag}\n${body}\n\`\`\``
+
+describe("previewText with task blocks", () => {
+  const created = fence(
+    "ghost-task-created",
+    JSON.stringify([{ id: "i1", identifier: "GH-1", title: "Ship Ghost v0.8 launch" }])
+  )
+
+  it("summarizes a standalone ghost-task-created block", () => {
+    const preview = previewText(created)
+    expect(preview).toBe("Added task GH-1: Ship Ghost v0.8 launch")
+    expect(preview).not.toContain("ghost-task-created")
+    expect(preview).not.toMatch(/[{}[\]]/)
+  })
+
+  it("summarizes a ghost-task-created block alongside prose", () => {
+    const preview = previewText(`Done!\n\n${created}\n\nAnything else?`)
+    expect(preview).toBe("Done! Added task GH-1: Ship Ghost v0.8 launch Anything else?")
+    expect(preview).not.toContain("ghost-task-created")
+    expect(preview).not.toMatch(/[{}[\]]/)
+  })
+
+  it("lists every title when a block holds several tasks", () => {
+    const many = fence(
+      "ghost-task",
+      JSON.stringify([{ title: "Write docs" }, { title: "Fix login" }])
+    )
+    expect(previewText(many)).toBe("Added 2 tasks: Write docs, Fix login")
+  })
+
+  it("leaves out the identifier when a task has none", () => {
+    expect(previewText(fence("ghost-issue", JSON.stringify({ title: "Plan Q1" })))).toBe(
+      "Added task Plan Q1"
+    )
+  })
+
+  it("drops a malformed block instead of leaking raw JSON", () => {
+    const preview = previewText(`Hi ${fence("ghost-task-created", '[{"id": broken')}`)
+    expect(preview).toBe("Hi")
+  })
+
+  it("respects the max length", () => {
+    expect(previewText(created, 10)).toBe("Added task…")
+  })
+})
 
 describe("parseGhostTaskBlocks", () => {
   it("parses a single ghost-task object", () => {
