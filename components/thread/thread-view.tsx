@@ -22,6 +22,8 @@ import { threadMessages } from "@/actions/threads"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
 import type { CreateActionId } from "@/components/ghost/create-menu"
+import { HarnessInstallCard } from "@/components/ghost/harness-install-card"
+import { OPEN_ISSUES_EVENT } from "@/components/ghost/task-card"
 import { VoiceCallBar, type VoiceCallResult } from "@/components/ghost/voice-call-bar"
 import {
   Composer,
@@ -48,7 +50,15 @@ import {
 import { fileKindOf, type ThreadFileView } from "@/components/workbench/file-viewer"
 import { type RightPanelTab, useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
+import type { HarnessId } from "@/db/schema"
 import type { XirynMessage } from "@/lib/agent/tools"
+import {
+  DEFAULT_EFFORT,
+  HARNESS_INSTALL_INFO,
+  isEffortLevel,
+  labelForModelSpec,
+  type EffortLevel,
+} from "@/lib/harnesses/models"
 import { getCached, setCached, useStableValue } from "@/lib/client-cache"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
 import { cn } from "@/lib/utils"
@@ -73,6 +83,27 @@ function errorText(error: Error) {
   } catch {}
   return error.message || "Something went wrong."
 }
+
+// "harness:agy/gemini-4-neon-medium" → "agy"; BYOK specs → null
+export function harnessOfModelSpec(spec: string | null | undefined): HarnessId | null {
+  const match = /^harness:(claude|agy)(?:\/|$)/i.exec(spec?.trim() ?? "")
+  return match ? (match[1].toLowerCase() as HarnessId) : null
+}
+
+// The CLI a failed turn was missing (the turn route answers HTTP 428 with it)
+export function missingHarnessOfError(error: Error | undefined): HarnessId | null {
+  if (!error) return null
+  try {
+    const parsed = JSON.parse(error.message)
+    return parsed?.missingHarness === "claude" || parsed?.missingHarness === "agy"
+      ? parsed.missingHarness
+      : null
+  } catch {
+    return null
+  }
+}
+
+export const DEFAULT_COMPOSER_MODEL = "harness:claude/claude-opus-5-5"
 
 /* ─────────────────────────── middle pane ───────────────────────── */
 
@@ -413,7 +444,12 @@ function ChatSession({
       new DefaultChatTransport<XirynMessage>({
         api,
         prepareSendMessagesRequest: ({ messages, body }) => ({
-          body: { message: messages[messages.length - 1], agentId: body?.agentId },
+          body: {
+            message: messages[messages.length - 1],
+            agentId: body?.agentId,
+            model: body?.model,
+            effort: body?.effort,
+          },
         }),
         prepareReconnectToStreamRequest: () => ({ api }),
       }),
@@ -439,6 +475,13 @@ function ChatSession({
       setTimeout(() => {
         onTurnFinished()
         router.refresh()
+        // Saved replies have ```ghost-task blocks swapped for real task cards
+        if (busyRef.current) return
+        void threadMessages(threadId)
+          .then((saved) => {
+            if (!busyRef.current) setMessages(saved as XirynMessage[])
+          })
+          .catch(() => {})
       }, 700)
     },
   })
@@ -477,13 +520,110 @@ function ChatSession({
     ? `harness:${activeWorker.harness}`
     : (addressee?.model ?? status.defaultModel)
 
+  // The composer's model and effort, remembered per bot
+  const choiceKey = targetAgentId ?? threadId
+  const [stored, setStored] = React.useState<{
+    key: string
+    model: string | null
+    effort: EffortLevel
+  } | null>(null)
+  React.useEffect(() => {
+    let model: string | null = null
+    let savedEffort: string | null = null
+    try {
+      model = localStorage.getItem(`ghost:model:${choiceKey}`)
+      savedEffort = localStorage.getItem(`ghost:effort:${choiceKey}`)
+    } catch {}
+    // Restoring from browser storage is exactly what effects are for
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setStored({
+      key: choiceKey,
+      model,
+      effort: isEffortLevel(savedEffort) ? savedEffort : DEFAULT_EFFORT,
+    })
+  }, [choiceKey])
+  const current = stored?.key === choiceKey ? stored : null
+  // A worker always runs on its own CLI
+  const selectedModel =
+    (activeWorker ? modelSpec : current?.model || modelSpec) || DEFAULT_COMPOSER_MODEL
+  const effort = current?.effort ?? DEFAULT_EFFORT
+
+  // Which CLIs are installed, kept live so an install shows without a restart
+  const [harnesses, setHarnesses] = React.useState<Record<HarnessId, boolean>>(
+    status.harnesses
+  )
+  React.useEffect(() => {
+    let cancelled = false
+    fetch("/api/harnesses")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { harnesses?: { id: HarnessId; installed: boolean }[] } | null) => {
+        if (cancelled || !Array.isArray(data?.harnesses)) return
+        const live = Object.fromEntries(
+          data.harnesses.map((harness) => [harness.id, harness.installed])
+        ) as Partial<Record<HarnessId, boolean>>
+        setHarnesses((known) => ({ ...known, ...live }))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const [installProposal, setInstallProposal] = React.useState<{
+    harness: HarnessId
+    modelLabel: string
+  } | null>(null)
+  const proposeInstallFor = (spec: string) => {
+    const harness = harnessOfModelSpec(spec)
+    if (!harness || harnesses[harness]) return false
+    setInstallProposal({ harness, modelLabel: labelForModelSpec(spec) })
+    return true
+  }
+
+  const handleModelChange = (spec: string) => {
+    setStored({ key: choiceKey, model: spec, effort })
+    try {
+      localStorage.setItem(`ghost:model:${choiceKey}`, spec)
+    } catch {}
+    if (!proposeInstallFor(spec)) setInstallProposal(null)
+  }
+
+  const handleEffortChange = (next: EffortLevel) => {
+    setStored({ key: choiceKey, model: current?.model ?? null, effort: next })
+    try {
+      localStorage.setItem(`ghost:effort:${choiceKey}`, next)
+    } catch {}
+  }
+
+  const handleInstalled = (harness: HarnessId) => {
+    setHarnesses((known) => ({ ...known, [harness]: true }))
+    setInstallProposal(null)
+    clearError()
+    const info = HARNESS_INSTALL_INFO[harness]
+    toast.add({
+      type: "success",
+      title: `${info.name} installed`,
+      description: info.signInHint,
+    })
+    router.refresh()
+  }
+
+  const turnBody = {
+    agentId: targetAgentId,
+    model: activeWorker ? undefined : selectedModel,
+    effort,
+  }
+
+  // Returns false (keeping the draft) when the model's CLI must be installed first
   const send = (text: string) => {
+    if (proposeInstallFor(selectedModel)) return false
     clearError()
     sendMessage(
       { text, metadata: kind === "squad" ? { agentId: addressee.id } : undefined },
-      { body: { agentId: targetAgentId } }
+      { body: turnBody }
     )
     setTimeout(() => router.refresh(), 400)
+    return true
   }
 
   const halt = () => {
@@ -501,7 +641,7 @@ function ChatSession({
           ...(vault && { vault }),
         },
       },
-      { body: { agentId: targetAgentId } }
+      { body: turnBody }
     )
     setTimeout(() => router.refresh(), 400)
   }
@@ -545,6 +685,14 @@ function ChatSession({
     [kind, addressee?.id]
   )
 
+  // A turn refused for a missing CLI offers the install instead of failing
+  const errorHarness = missingHarnessOfError(error)
+  const installCard =
+    installProposal ??
+    (errorHarness
+      ? { harness: errorHarness, modelLabel: labelForModelSpec(selectedModel) }
+      : null)
+
   return (
     <TakeoverContext value={takeoverControl}>
       <div className="flex h-full min-h-0 flex-col">
@@ -555,7 +703,18 @@ function ChatSession({
           isSquad={kind === "squad"}
           empty={<EmptyThread props={props} activeWorker={activeWorker} onPick={send} />}
           footer={
-            error ? (
+            installCard ? (
+              <HarnessInstallCard
+                key={installCard.harness}
+                harness={installCard.harness}
+                modelLabel={installCard.modelLabel}
+                onInstalled={handleInstalled}
+                onDismiss={() => {
+                  setInstallProposal(null)
+                  clearError()
+                }}
+              />
+            ) : error ? (
               <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-[13px]">
                 <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
                 <div className="flex min-w-0 flex-col gap-1">
@@ -595,6 +754,12 @@ function ChatSession({
           addressee={kind === "squad" && !activeWorker ? addressee : undefined}
           onAddresseeChange={setAddresseeId}
           modelSpec={modelSpec}
+          selectedModel={selectedModel}
+          onModelChange={activeWorker ? undefined : handleModelChange}
+          effort={effort}
+          onEffortChange={handleEffortChange}
+          harnesses={harnesses}
+          providerOptions={status.providerOptions}
         />
         {call && (
           <VoiceCallBar
@@ -788,6 +953,16 @@ export function ThreadView(props: ThreadViewProps) {
     setRightPanelTab(tab)
     if (!rightPanelOpen) setRightPanelOpen(true)
   }
+
+  // "Open in Issues →" on a task card jumps to the Issues tab
+  React.useEffect(() => {
+    const openIssues = () => {
+      if (workerParam) returnToMainSession()
+      setMode("issues")
+    }
+    window.addEventListener(OPEN_ISSUES_EVENT, openIssues)
+    return () => window.removeEventListener(OPEN_ISSUES_EVENT, openIssues)
+  }, [workerParam, returnToMainSession])
 
   // Composer → Create menu
   const handleCreate = (action: CreateActionId) => {

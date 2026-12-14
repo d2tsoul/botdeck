@@ -1,20 +1,31 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDownIcon, MicIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, MicIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
 import { Glyph } from "@/components/glyph"
 import { useDictation } from "@/components/thread/dictation"
 import type { AgentLite } from "@/components/thread/transcript"
+import type { HarnessId } from "@/db/schema"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
+import {
+  COMPOSER_HARNESS_MODELS,
+  EFFORT_OPTIONS,
+  HARNESS_INSTALL_INFO,
+  labelForModelSpec,
+  type EffortLevel,
+} from "@/lib/harnesses/models"
 import { cn } from "@/lib/utils"
 
 export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
@@ -53,6 +64,141 @@ function WaveIcon() {
   )
 }
 
+export type ComposerProviderOption = {
+  id: string
+  name: string
+  configured: boolean
+  suggested: string[]
+}
+
+export type ComposerModelGroup = {
+  label: string
+  items: { spec: string; label: string; install: boolean }[]
+}
+
+// What the model menu lists: the CLI harnesses (always pickable, flagged
+// when their CLI is missing), then each configured provider's models
+export function composerModelGroups(
+  harnesses?: Partial<Record<HarnessId, boolean>>,
+  providerOptions: ComposerProviderOption[] = []
+): ComposerModelGroup[] {
+  const harnessGroups = (["claude", "agy"] as const).map((harness) => ({
+    label: HARNESS_INSTALL_INFO[harness].name,
+    items: COMPOSER_HARNESS_MODELS.filter((model) => model.harness === harness).map(
+      (model) => ({
+        spec: model.spec,
+        label: model.label,
+        install: harnesses?.[harness] === false,
+      })
+    ),
+  }))
+  const providers = providerOptions
+    .filter((provider) => provider.configured && provider.suggested.length > 0)
+    .flatMap((provider) =>
+      provider.suggested.map((model) => ({
+        spec: `${provider.id}/${model}`,
+        label: `${provider.id}/${model}`,
+        install: false,
+      }))
+    )
+  return providers.length > 0
+    ? [...harnessGroups, { label: "Configured Providers", items: providers }]
+    : harnessGroups
+}
+
+const TOOLBAR_PILL =
+  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#222226] px-2.5 text-[12px] transition-colors hover:bg-[#272729]"
+
+function ModelSelect({
+  selectedModel,
+  onModelChange,
+  harnesses,
+  providerOptions,
+}: {
+  selectedModel?: string | null
+  onModelChange: (spec: string) => void
+  harnesses?: Partial<Record<HarnessId, boolean>>
+  providerOptions?: ComposerProviderOption[]
+}) {
+  const groups = composerModelGroups(harnesses, providerOptions)
+  const selected = selectedModel?.toLowerCase()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Select model"
+        className={cn(TOOLBAR_PILL, "max-w-48 text-[#F2F2F3]")}
+      >
+        <span className="truncate">{labelForModelSpec(selectedModel) || "Model"}</span>
+        <ChevronDownIcon className="size-3 shrink-0 text-[#9A9AA0]" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-80 w-64">
+        {groups.map((group, index) => (
+          <React.Fragment key={group.label}>
+            {index > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+              {group.items.map((item) => (
+                <DropdownMenuItem
+                  key={item.spec}
+                  onClick={() => onModelChange(item.spec)}
+                >
+                  <CheckIcon
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      item.spec.toLowerCase() === selected ? "opacity-100" : "opacity-0"
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.install && (
+                    <span className="shrink-0 rounded-full bg-[#222226] px-2 py-0.5 text-[10.5px] text-[#9A9AA0]">
+                      Install
+                    </span>
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </React.Fragment>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function EffortSelect({
+  effort,
+  onEffortChange,
+}: {
+  effort: EffortLevel
+  onEffortChange: (effort: EffortLevel) => void
+}) {
+  const current =
+    EFFORT_OPTIONS.find((option) => option.id === effort) ?? EFFORT_OPTIONS[1]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Select effort"
+        className={cn(TOOLBAR_PILL, "text-[#9A9AA0] hover:text-[#F2F2F3]")}
+      >
+        <span>Effort: {current.label}</span>
+        <ChevronDownIcon className="size-3 shrink-0" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-36">
+        {EFFORT_OPTIONS.map((option) => (
+          <DropdownMenuItem key={option.id} onClick={() => onEffortChange(option.id)}>
+            <CheckIcon
+              className={cn(
+                "size-3.5 shrink-0",
+                option.id === current.id ? "opacity-100" : "opacity-0"
+              )}
+            />
+            {option.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function Composer({
   placeholder,
   busy,
@@ -66,11 +212,18 @@ export function Composer({
   agentId = null,
   threadId = null,
   onCreate,
+  selectedModel,
+  onModelChange,
+  effort = "medium",
+  onEffortChange,
+  harnesses,
+  providerOptions,
 }: {
   placeholder: string
   busy: boolean
   disabled?: boolean
-  onSend: (text: string) => void
+  // Returning false keeps the draft (e.g. a CLI must be installed first)
+  onSend: (text: string) => boolean | void
   onStop: () => void
   members?: AgentLite[]
   addressee?: AgentLite
@@ -81,6 +234,12 @@ export function Composer({
   agentId?: string | null
   threadId?: string | null
   onCreate?: (action: CreateActionId) => void
+  selectedModel?: string | null
+  onModelChange?: (spec: string) => void
+  effort?: EffortLevel
+  onEffortChange?: (effort: EffortLevel) => void
+  harnesses?: Record<HarnessId, boolean>
+  providerOptions?: ComposerProviderOption[]
 }) {
   const [text, setText] = React.useState("")
   const ref = React.useRef<HTMLTextAreaElement>(null)
@@ -116,7 +275,9 @@ export function Composer({
   const listening = dictation.state === "listening" || dictation.state === "starting"
   const transcribing = dictation.state === "transcribing"
   const whisperDownload =
-    dictation.whisperStatus?.state === "downloading" ? dictation.whisperStatus.progress : null
+    dictation.whisperStatus?.state === "downloading"
+      ? dictation.whisperStatus.progress
+      : null
 
   const startDictation = () => {
     spokenAfter.current = text && !/\s$/.test(text) ? `${text} ` : text
@@ -131,7 +292,7 @@ export function Composer({
       spokenAfter.current = null
       dictation.cancel()
     }
-    onSend(value)
+    if (onSend(value) === false) return
     setText("")
   }
 
@@ -180,40 +341,55 @@ export function Composer({
           event.preventDefault()
           submit()
         }}
-        className="relative flex w-full items-end gap-2 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
+        className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
       >
         {busy && (
           <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-[var(--ink-faint)] to-transparent" />
         )}
-        {leadingControl}
-        <textarea
-          ref={ref}
-          value={text}
-          aria-label={placeholder}
-          onChange={(event) => {
-            // Typing takes over from the microphone
-            if (listening) {
-              spokenAfter.current = null
-              dictation.cancel()
-            }
-            setText(event.target.value)
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault()
-              submit()
-            }
-          }}
-          rows={1}
-          placeholder={placeholder}
-          disabled={disabled}
-          className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
-        />
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex w-full items-end gap-2">
+          {leadingControl}
+          <textarea
+            ref={ref}
+            value={text}
+            aria-label={placeholder}
+            onChange={(event) => {
+              // Typing takes over from the microphone
+              if (listening) {
+                spokenAfter.current = null
+                dictation.cancel()
+              }
+              setText(event.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                submit()
+              }
+            }}
+            rows={1}
+            placeholder={placeholder}
+            disabled={disabled}
+            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
+          />
+        </div>
+        <div className="flex w-full items-center gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {onModelChange && (
+              <ModelSelect
+                selectedModel={selectedModel}
+                onModelChange={onModelChange}
+                harnesses={harnesses}
+                providerOptions={providerOptions}
+              />
+            )}
+            {onEffortChange && (
+              <EffortSelect effort={effort} onEffortChange={onEffortChange} />
+            )}
+          </div>
           <CreateMenu onSelect={create} disabled={disabled} />
           <button
             type="button"
