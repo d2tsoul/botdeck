@@ -188,7 +188,10 @@ export function isPrimaryButtonHeld(buttons: number): boolean {
 // Canvas alpha (0-255) above which a pixel belongs to her silhouette
 export const PET_HIT_ALPHA_THRESHOLD = 20
 
-export function isOpaquePixel(alpha: number, threshold = PET_HIT_ALPHA_THRESHOLD): boolean {
+export function isOpaquePixel(
+  alpha: number,
+  threshold = PET_HIT_ALPHA_THRESHOLD
+): boolean {
   return Number.isFinite(alpha) && alpha > threshold
 }
 
@@ -546,7 +549,10 @@ export function PetStage({
           ? { x: bounds.x, y: bounds.y }
           : {
               x: createInitialRoamState(roamBounds).x,
-              y: Math.max(resolvedArea.y, resolvedArea.y + resolvedArea.height - petHeight),
+              y: Math.max(
+                resolvedArea.y,
+                resolvedArea.y + resolvedArea.height - petHeight
+              ),
             }
         roamRef.current = { ...createInitialRoamState(roamBounds), x: posRef.current.x }
         lastSentDesktopPosRef.current = {
@@ -744,7 +750,11 @@ export function PetStage({
         animState = overrideRef.current
         animElapsed = overrideElapsedRef.current
         if (animState === "idle") look = lookDirectionRef.current
-      } else if (menuOpenRef.current || roamPausedRef.current || now < restUntilRef.current) {
+      } else if (
+        menuOpenRef.current ||
+        roamPausedRef.current ||
+        now < restUntilRef.current
+      ) {
         overrideElapsedRef.current += dtMs
         animState = activityRef.current ?? "idle"
         animElapsed = overrideElapsedRef.current
@@ -1124,7 +1134,7 @@ export function PetStage({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/80 px-2.5 py-0.5 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] animate-in fade-in zoom-in-90"
+            className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 animate-in rounded-full border border-white/15 bg-zinc-950/80 px-2.5 py-0.5 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] zoom-in-90 fade-in"
           >
             {bubble}
           </div>
@@ -1159,7 +1169,9 @@ export function PetStage({
           }}
           className={cn(
             "block touch-none",
-            mode !== "electron" || overCharacter ? "cursor-grab active:cursor-grabbing" : "cursor-default"
+            mode !== "electron" || overCharacter
+              ? "cursor-grab active:cursor-grabbing"
+              : "cursor-default"
           )}
           style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}
         />

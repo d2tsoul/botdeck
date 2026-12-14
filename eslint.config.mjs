@@ -11,5 +11,13 @@ export default defineConfig([
       "@typescript-eslint/no-require-imports": "off",
     },
   },
-  globalIgnores([".next/**", "out/**", "data/**", "db/migrations/**", "next-env.d.ts", ".worktrees/**", ".ghost/**"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "data/**",
+    "db/migrations/**",
+    "next-env.d.ts",
+    ".worktrees/**",
+    ".ghost/**",
+  ]),
 ])

@@ -59,7 +59,11 @@ const root = path.resolve(import.meta.dirname, "..")
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 
 // Keys a sourced .ghost/env.sh may export; isolated so results never depend on the shell
-const ISOLATED_ENV = ["OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "SPOTIFY_CLIENT_ID"] as const
+const ISOLATED_ENV = [
+  "OPENROUTER_API_KEY",
+  "ELEVENLABS_API_KEY",
+  "SPOTIFY_CLIENT_ID",
+] as const
 let savedEnv: Partial<Record<(typeof ISOLATED_ENV)[number], string>> = {}
 
 beforeEach(() => {

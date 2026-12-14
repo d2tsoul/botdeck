@@ -76,7 +76,11 @@ function writeSetting(key: string, value: string | null) {
 }
 
 export function getSpotifyClientId(): string | undefined {
-  return readSetting(KEYS.clientId)?.trim() || process.env.SPOTIFY_CLIENT_ID?.trim() || undefined
+  return (
+    readSetting(KEYS.clientId)?.trim() ||
+    process.env.SPOTIFY_CLIENT_ID?.trim() ||
+    undefined
+  )
 }
 
 export function isSpotifyConfigured(): boolean {
@@ -90,7 +94,11 @@ export function isSpotifyConnected(): boolean {
 /* ────────────────────────────── PKCE ────────────────────────────── */
 
 function base64Url(buffer: Buffer): string {
-  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return buffer
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "")
 }
 
 // RFC 7636: 43–128 chars from the unreserved set; 64 random bytes → 86 chars
@@ -151,7 +159,8 @@ type TokenResponse = {
 }
 
 function saveTokens(body: TokenResponse) {
-  if (!body.access_token) throw new SpotifyError("Spotify did not return an access token.", 502)
+  if (!body.access_token)
+    throw new SpotifyError("Spotify did not return an access token.", 502)
   writeSetting(KEYS.accessToken, body.access_token)
   // Spotify may omit a new refresh token on refresh; keep the old one then
   if (body.refresh_token) writeSetting(KEYS.refreshToken, body.refresh_token)
@@ -168,7 +177,9 @@ async function requestToken(params: Record<string, string>): Promise<TokenRespon
   const body = (await res.json().catch(() => ({}))) as TokenResponse
   if (!res.ok) {
     throw new SpotifyError(
-      body.error_description || body.error || `Spotify token request failed (${res.status})`,
+      body.error_description ||
+        body.error ||
+        `Spotify token request failed (${res.status})`,
       res.status === 400 ? 400 : 502
     )
   }
@@ -286,21 +297,25 @@ export function parsePlaybackState(body: PlayerResponse | null): {
 
 export async function getSpotifyPlaybackState(): Promise<SpotifyPlaybackState> {
   const configured = isSpotifyConfigured()
-  if (!isSpotifyConnected()) return { connected: false, configured, isPlaying: false, track: null }
+  if (!isSpotifyConnected())
+    return { connected: false, configured, isPlaying: false, track: null }
   const res = await spotifyFetch("/me/player?additional_types=episode")
   // 204: nothing is playing on any device
-  if (res.status === 204) return { connected: true, configured, isPlaying: false, track: null }
-  if (!res.ok) throw new SpotifyError(`Spotify playback request failed (${res.status})`, 502)
+  if (res.status === 204)
+    return { connected: true, configured, isPlaying: false, track: null }
+  if (!res.ok)
+    throw new SpotifyError(`Spotify playback request failed (${res.status})`, 502)
   const body = (await res.json().catch(() => null)) as PlayerResponse | null
   return { connected: true, configured, ...parsePlaybackState(body) }
 }
 
-const CONTROL_ENDPOINTS: Record<SpotifyAction, { method: "PUT" | "POST"; path: string }> = {
-  play: { method: "PUT", path: "/me/player/play" },
-  pause: { method: "PUT", path: "/me/player/pause" },
-  next: { method: "POST", path: "/me/player/next" },
-  previous: { method: "POST", path: "/me/player/previous" },
-}
+const CONTROL_ENDPOINTS: Record<SpotifyAction, { method: "PUT" | "POST"; path: string }> =
+  {
+    play: { method: "PUT", path: "/me/player/play" },
+    pause: { method: "PUT", path: "/me/player/pause" },
+    next: { method: "POST", path: "/me/player/next" },
+    previous: { method: "POST", path: "/me/player/previous" },
+  }
 
 export async function controlSpotifyPlayback(action: SpotifyAction): Promise<void> {
   const endpoint = CONTROL_ENDPOINTS[action]
@@ -309,7 +324,10 @@ export async function controlSpotifyPlayback(action: SpotifyAction): Promise<voi
   const res = await spotifyFetch(endpoint.path, { method: endpoint.method })
   if (res.ok) return
   if (res.status === 404) {
-    throw new SpotifyError("No active Spotify device. Start playing on a device first.", 409)
+    throw new SpotifyError(
+      "No active Spotify device. Start playing on a device first.",
+      409
+    )
   }
   if (res.status === 403) {
     throw new SpotifyError("Spotify refused that action (Premium may be required).", 403)

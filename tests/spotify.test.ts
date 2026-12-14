@@ -89,9 +89,9 @@ describe("PKCE challenge / verifier", () => {
 
   it("derives the S256 challenge as base64url(sha256(verifier)) without padding", () => {
     // RFC 7636 Appendix B test vector
-    expect(spotify.generateCodeChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe(
-      "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-    )
+    expect(
+      spotify.generateCodeChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+    ).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
     const verifier = spotify.generateCodeVerifier()
     const expected = crypto.createHash("sha256").update(verifier).digest("base64url")
     expect(spotify.generateCodeChallenge(verifier)).toBe(expected)
@@ -122,7 +122,9 @@ describe("buildSpotifyAuthUrl", () => {
     )
     expect(url.searchParams.get("code_challenge_method")).toBe("S256")
     const verifier = readSetting("spotify_pkce_verifier")!
-    expect(url.searchParams.get("code_challenge")).toBe(spotify.generateCodeChallenge(verifier))
+    expect(url.searchParams.get("code_challenge")).toBe(
+      spotify.generateCodeChallenge(verifier)
+    )
     expect(url.searchParams.get("state")).toBe(readSetting("spotify_pkce_state"))
   })
 
@@ -172,7 +174,9 @@ describe("token exchange & refresh", () => {
 
     expect(readSetting("spotify_access_token")).toBe("at-1")
     expect(readSetting("spotify_refresh_token")).toBe("rt-1")
-    expect(Number(readSetting("spotify_expires_at"))).toBeGreaterThanOrEqual(before + 3600_000)
+    expect(Number(readSetting("spotify_expires_at"))).toBeGreaterThanOrEqual(
+      before + 3600_000
+    )
     expect(readSetting("ghost.spotify_connected")).toBe("on")
     expect(spotify.isSpotifyConnected()).toBe(true)
   })
@@ -309,7 +313,9 @@ describe("control actions", () => {
   it("reports a 409 when no device is active", async () => {
     connectWith({ expiresAt: Date.now() + 3600_000 })
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }))
-    await expect(spotify.controlSpotifyPlayback("play")).rejects.toMatchObject({ status: 409 })
+    await expect(spotify.controlSpotifyPlayback("play")).rejects.toMatchObject({
+      status: 409,
+    })
   })
 
   it("rejects unknown actions with 400", async () => {
@@ -350,22 +356,33 @@ describe("disconnected fallback & routes", () => {
       track: null,
     })
     const body = await (await stateRoute.GET()).json()
-    expect(body).toEqual({ connected: false, configured: false, isPlaying: false, track: null })
+    expect(body).toEqual({
+      connected: false,
+      configured: false,
+      isPlaying: false,
+      track: null,
+    })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("refuses playback control with 401 while disconnected", async () => {
-    await expect(spotify.controlSpotifyPlayback("play")).rejects.toMatchObject({ status: 401 })
+    await expect(spotify.controlSpotifyPlayback("play")).rejects.toMatchObject({
+      status: 401,
+    })
   })
 
   it("GET /api/spotify/auth returns clear 400 JSON without a client id, else { url }", async () => {
-    const missing = await authRoute.GET(new Request("http://127.0.0.1:6796/api/spotify/auth"))
+    const missing = await authRoute.GET(
+      new Request("http://127.0.0.1:6796/api/spotify/auth")
+    )
     expect(missing.status).toBe(400)
     expect((await missing.json()).error).toMatch(/Client ID/)
 
     writeSetting("spotify_client_id", "client-123")
     const ok = await authRoute.GET(new Request("http://127.0.0.1:6796/api/spotify/auth"))
-    expect((await ok.json()).url).toMatch(/^https:\/\/accounts\.spotify\.com\/authorize\?/)
+    expect((await ok.json()).url).toMatch(
+      /^https:\/\/accounts\.spotify\.com\/authorize\?/
+    )
 
     const redirect = await authRoute.GET(
       new Request("http://127.0.0.1:6796/api/spotify/auth?redirect=1")

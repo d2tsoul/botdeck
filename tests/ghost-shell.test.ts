@@ -335,7 +335,9 @@ describe("Sidebar", () => {
 
   it("lets NowPlaying fill the sidebar width", () => {
     expect(read("components/ghost/now-playing.tsx")).not.toContain("max-w-[208px]")
-    expect(read("components/workspace/sidebar.tsx")).toContain('<NowPlaying className="w-full" />')
+    expect(read("components/workspace/sidebar.tsx")).toContain(
+      '<NowPlaying className="w-full" />'
+    )
   })
 
   it("subtitles bots by kind", () => {

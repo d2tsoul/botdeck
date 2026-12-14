@@ -69,7 +69,12 @@ function GhostMascot({ size, reduce }: { size: number; reduce: boolean }) {
         d="M10 30c0-10 7.6-17 17-17s17 7 17 17v14.5c0 2-2.2 3-3.7 1.8l-2.6-2.1a2 2 0 0 0-2.5 0l-2.7 2.2a2 2 0 0 1-2.5 0l-2.7-2.2a2 2 0 0 0-2.5 0l-2.7 2.2a2 2 0 0 1-2.5 0l-2.7-2.2a2 2 0 0 0-2.5 0l-2.6 2.1C12.2 47.5 10 46.5 10 44.5Z"
         fill="#F2F2F3"
       />
-      <path d="M14 30c0-8 5.6-13.4 13-13.4" stroke="#E6E6E8" strokeWidth={2} strokeLinecap="round" />
+      <path
+        d="M14 30c0-8 5.6-13.4 13-13.4"
+        stroke="#E6E6E8"
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
       <motion.g
         animate={reduce ? undefined : { y: [0, -1.2, -1.2, 0], x: [0, 0.8, 0.8, 0] }}
         transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
@@ -102,7 +107,15 @@ function GhostMascot({ size, reduce }: { size: number; reduce: boolean }) {
 
 // Companion pets think in character: their avatar bobs and tilts under a
 // small monochrome thought bubble
-function PetSticker({ petId, size, reduce }: { petId: string; size: number; reduce: boolean }) {
+function PetSticker({
+  petId,
+  size,
+  reduce,
+}: {
+  petId: string
+  size: number
+  reduce: boolean
+}) {
   const bubble = Math.max(8, Math.round(size * 0.3))
   return (
     <span

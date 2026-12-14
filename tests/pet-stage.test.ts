@@ -1,7 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
 
-
 import { isValidElement, type ReactElement } from "react"
 import { describe, expect, it } from "vitest"
 
@@ -361,7 +360,9 @@ describe("shouldIgnoreMouse click-through", () => {
   it("always captures while dragging or with the quick menu open", () => {
     expect(shouldIgnoreMouse({ ...idle, dragging: true })).toBe(false)
     expect(shouldIgnoreMouse({ ...idle, menuOpen: true })).toBe(false)
-    expect(shouldIgnoreMouse({ menuOpen: true, dragging: true, overCharacter: false })).toBe(false)
+    expect(
+      shouldIgnoreMouse({ menuOpen: true, dragging: true, overCharacter: false })
+    ).toBe(false)
   })
 })
 

@@ -384,14 +384,18 @@ async function askMicrophoneAccess() {
 function configureMediaPermissions() {
   const ses = electron.session?.defaultSession
   if (!ses) return
-  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
-    MEDIA_PERMISSIONS.has(permission) && isLoopbackOrigin(requestingOrigin)
+  ses.setPermissionCheckHandler(
+    (_webContents, permission, requestingOrigin) =>
+      MEDIA_PERMISSIONS.has(permission) && isLoopbackOrigin(requestingOrigin)
   )
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const origin = details?.requestingUrl ?? webContents?.getURL?.() ?? ""
-    if (!MEDIA_PERMISSIONS.has(permission) || !isLoopbackOrigin(origin)) return callback(false)
+    if (!MEDIA_PERMISSIONS.has(permission) || !isLoopbackOrigin(origin))
+      return callback(false)
     const wantsAudio =
-      permission !== "media" || !details?.mediaTypes?.length || details.mediaTypes.includes("audio")
+      permission !== "media" ||
+      !details?.mediaTypes?.length ||
+      details.mediaTypes.includes("audio")
     if (!wantsAudio) return callback(false)
     void askMicrophoneAccess().then((granted) => callback(Boolean(granted)))
   })

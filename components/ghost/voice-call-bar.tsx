@@ -613,7 +613,8 @@ export function VoiceCallBar({
         }, PAUSE_MS)
       }
       recognition.onerror = (event) => {
-        if (event.error === "network" || event.error === "service-not-allowed") switchToWhisper()
+        if (event.error === "network" || event.error === "service-not-allowed")
+          switchToWhisper()
         else if (event.error === "not-allowed") {
           setNotice("Microphone access is blocked: type in Show chat instead.")
         }

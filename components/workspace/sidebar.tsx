@@ -494,9 +494,7 @@ export const Sidebar = React.memo(function Sidebar({
       if (frame) cancelAnimationFrame(frame)
       document.body.style.userSelect = prevUserSelect
       const next = resolveSidebarWidth(latest)
-      writeStoredLayout(
-        next.collapsed ? { width: layout.width, collapsed: true } : next
-      )
+      writeStoredLayout(next.collapsed ? { width: layout.width, collapsed: true } : next)
       setDragWidth(null)
     }
     window.addEventListener("pointermove", onMove)
@@ -538,7 +536,9 @@ export const Sidebar = React.memo(function Sidebar({
         style={{ width }}
         className="gh relative flex h-full flex-col items-center gap-4 overflow-hidden bg-[var(--sidebar)] px-0 py-3"
       >
-        <div className={cn("gh-drag flex shrink-0 justify-center", macElectron && "pt-7")}>
+        <div
+          className={cn("gh-drag flex shrink-0 justify-center", macElectron && "pt-7")}
+        >
           <button
             type="button"
             aria-label="New bot"
