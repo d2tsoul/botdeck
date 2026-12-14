@@ -126,6 +126,20 @@ describe("Composer model & effort selectors", () => {
     expect(source).toContain('aria-label="Select effort"')
   })
 
+  it("opens the model and effort menus above the composer on a solid surface", () => {
+    const source = read("components/thread/composer.tsx")
+    for (const name of ["function ModelSelect", "function EffortSelect"]) {
+      const start = source.indexOf(name)
+      expect(start).toBeGreaterThanOrEqual(0)
+      const content =
+        source.slice(start).match(/<DropdownMenuContent[\s\S]*?>/)?.[0] ?? ""
+      expect(content).toContain('side="top"')
+      expect(content).toContain("sideOffset={8}")
+      expect(content).toContain("bg-[#1A1A1D]")
+      expect(content).toContain("border-[#2B2B2E]")
+    }
+  })
+
   it("groups Claude Code, Antigravity and configured providers, flagging missing CLIs", () => {
     const groups = composerModelGroups({ claude: false, agy: true }, [
       { id: "openai", name: "OpenAI", configured: true, suggested: ["gpt-6-luna"] },

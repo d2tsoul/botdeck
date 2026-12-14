@@ -1020,11 +1020,11 @@ export async function startTurn({
 
         if (reply.parts.length > 0) saveMessage(threadId, trimActionScreens(reply))
 
-        const preview = textOf(reply)
+        const preview = previewText(textOf(reply), 140)
         db.update(threads)
           .set({
             activeAt: new Date(),
-            ...(preview && { preview: preview.slice(0, 140) }),
+            ...(preview && { preview }),
           })
           .where(eq(threads.id, threadId))
           .run()
@@ -1321,9 +1321,9 @@ function startHarnessRun({
           metadata,
         } as XirynMessage)
       }
-      const preview = text.replace(/\s+/g, " ").trim()
+      const preview = previewText(text, 140)
       db.update(threads)
-        .set({ activeAt: new Date(), ...(preview && { preview: preview.slice(0, 140) }) })
+        .set({ activeAt: new Date(), ...(preview && { preview }) })
         .where(eq(threads.id, threadId))
         .run()
       db.insert(turns)
@@ -1348,7 +1348,7 @@ function startHarnessRun({
       if (worker) {
         finishWorker(worker.id, {
           status: exitCode === 0 && !failure ? "finished" : "failed",
-          summary: (failure ?? preview).slice(0, 10_000) || null,
+          summary: (failure ?? previewText(text, 10_000)).slice(0, 10_000) || null,
         })
       }
       if (!aborted) {
