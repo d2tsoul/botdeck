@@ -24,6 +24,7 @@ import {
   threads,
   turns,
   type Agent,
+  type HarnessId,
   type Squad,
 } from "@/db/schema"
 import {
@@ -46,6 +47,7 @@ import {
   type ToolEnv,
 } from "@/lib/agent/tools"
 import { getMaxSteps } from "@/lib/config"
+import type { EffortLevel } from "@/lib/harnesses/models"
 import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
@@ -166,7 +168,9 @@ function finish(run: Run) {
 export class TurnError extends Error {
   constructor(
     message: string,
-    public status = 400
+    public status = 400,
+    // Set when the turn needs a CLI harness that isn't installed
+    public missingHarness?: HarnessId
   ) {
     super(message)
     this.name = "TurnError"
@@ -554,6 +558,31 @@ function answerOnly(spec: string) {
     : { toolChoice: "none" as const }
 }
 
+// The composer's effort, for the providers whose models take one. Others get
+// nothing, so no provider is sent a setting it would refuse.
+export function effortProviderOptions(
+  spec: string,
+  effort?: EffortLevel | null
+): { providerOptions: Record<string, Record<string, string>> } | Record<string, never> {
+  if (!effort) return {}
+  const parsed = parseModelSpec(spec)
+  if (!parsed) return {}
+  if (parsed.provider === "openai" && /^(o\d|gpt-[5-9])/i.test(parsed.model)) {
+    return {
+      providerOptions: {
+        openai: { reasoningEffort: effort === "max" ? "high" : effort },
+      },
+    }
+  }
+  if (
+    parsed.provider === "anthropic" &&
+    /claude-(opus|sonnet|haiku)-[5-9]|opus-4-[5-9]/i.test(parsed.model)
+  ) {
+    return { providerOptions: { anthropic: { effort } } }
+  }
+  return {}
+}
+
 /* ───────────────────────────── turns ───────────────────────────── */
 
 function loadMembers(thread: ReturnType<typeof loadThread>): Agent[] {
@@ -611,12 +640,17 @@ export async function startTurn({
   agentId,
   channel = "web",
   routine,
+  model,
+  effort,
 }: {
   threadId: string
   message: XirynMessage
   agentId?: string
   channel?: "web" | "telegram"
   routine?: { id: string; name: string }
+  // The composer's pick for this turn only; the agent's saved model stays
+  model?: string | null
+  effort?: EffortLevel | null
 }) {
   // Asked first: from the check below until the run is registered nothing
   // may wait, or two messages at once could both start a turn
@@ -669,28 +703,39 @@ export async function startTurn({
     ? `/s/${thread.squadId}/${threadId}`
     : `/a/${first.id}/${threadId}`
 
-  const harness = resolveHarness(first)
+  const requestedModel = model?.trim() || null
+  // Only the agent answering first runs on the composer's pick
+  const modelOf = (agent: Agent) =>
+    requestedModel && agent.id === first.id ? requestedModel : agent.model
+
+  const harness = resolveHarness({ model: modelOf(first) })
   if (harness) {
     if (!findHarnessBinary(harness.harness)) {
       throw new TurnError(
-        `The \`${harness.harness}\` CLI isn't installed. Install it, or pick another model for ${first.name}.`
+        `The \`${harness.harness}\` CLI isn't installed.`,
+        428,
+        harness.harness
       )
     }
+    // Claude Code and Antigravity can't resume each other's sessions
+    const savedHarness = resolveHarness(first)?.harness
+    const sameHarness = !requestedModel || savedHarness === harness.harness
     saveUserMessage()
     return startHarnessRun({
       threadId,
       agent: first,
       harness,
       prompt,
-      externalSessionId: thread.externalSessionId,
+      externalSessionId: sameHarness ? thread.externalSessionId : null,
       href,
       channel,
+      effort: effort ?? null,
     })
   }
 
   // Fail before anything is saved when the model can't be reached
   const specFor = (agent: Agent) => {
-    const spec = resolveModelSpec(agent.model)
+    const spec = resolveModelSpec(modelOf(agent))
     if (!spec) {
       throw new TurnError(
         "No model is configured. Add a provider key to .env or open Settings → Providers."
@@ -859,6 +904,7 @@ export async function startTurn({
       messages: forProvider(firstSpec, initialMessages),
       tools,
       activeTools: toolsFor(first),
+      ...effortProviderOptions(firstSpec, effort),
       // The turn also ends when the agent needs the person: its screen,
       // a payment decision or a detail only they have
       stopWhen: [
@@ -955,6 +1001,13 @@ export async function startTurn({
         const durationMs = Date.now() - run.startedAt
         const reply = {
           ...responseMessage,
+          // A model that wrote ```ghost-task blocks instead of calling
+          // issue_create still gets real issues and task cards
+          parts: responseMessage.parts.map((part) =>
+            part.type === "text" && part.text.includes("```")
+              ? { ...part, text: createIssuesFromReplyText(part.text, current.id).text }
+              : part
+          ),
           metadata: {
             ...responseMessage.metadata,
             agentId: first.id,
@@ -1126,6 +1179,7 @@ function startHarnessRun({
   externalSessionId,
   href,
   channel,
+  effort = null,
 }: {
   threadId: string
   agent: Agent
@@ -1134,6 +1188,7 @@ function startHarnessRun({
   externalSessionId: string | null
   href: string
   channel: "web" | "telegram"
+  effort?: EffortLevel | null
 }): Run {
   const model = harnessSpecString(harness)
   const worker = getWorkerByThreadId(threadId)
@@ -1196,6 +1251,7 @@ function startHarnessRun({
         prompt,
         systemPrompt: harnessSystemPrompt(agent),
         externalSessionId,
+        effort,
         cwd: worker?.cwd,
         signal: run.controller.signal,
         onText: (delta) => {

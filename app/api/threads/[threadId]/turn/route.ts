@@ -9,6 +9,7 @@ import {
   TurnError,
 } from "@/lib/agent/runtime"
 import type { XirynMessage } from "@/lib/agent/tools"
+import { EFFORT_LEVELS } from "@/lib/harnesses/models"
 
 const bodySchema = z.object({
   message: z.object({
@@ -34,6 +35,9 @@ const bodySchema = z.object({
       .optional(),
   }),
   agentId: z.string().max(64).optional(),
+  // The composer's model and effort, for this turn only
+  model: z.string().trim().max(120).optional(),
+  effort: z.enum(EFFORT_LEVELS).optional(),
 })
 
 function fail(message: string, status = 400) {
@@ -62,10 +66,21 @@ export async function POST(
       threadId,
       message: parsed.data.message as unknown as XirynMessage,
       agentId: parsed.data.agentId,
+      model: parsed.data.model,
+      effort: parsed.data.effort,
     })
     return createUIMessageStreamResponse({ stream: subscribe(run) })
   } catch (error) {
-    if (error instanceof TurnError) return fail(error.message, error.status)
+    if (error instanceof TurnError) {
+      // The composer offers to install the missing CLI right in the chat
+      if (error.missingHarness) {
+        return Response.json(
+          { error: error.message, missingHarness: error.missingHarness },
+          { status: error.status }
+        )
+      }
+      return fail(error.message, error.status)
+    }
     console.error("[xiryn] could not start turn:", error)
     return fail(error instanceof Error ? error.message : "Could not start the turn.", 500)
   }
