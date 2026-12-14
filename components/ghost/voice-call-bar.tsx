@@ -523,7 +523,11 @@ export function VoiceCallBar({
           (window as unknown as { webkitAudioContext?: typeof AudioContext })
             .webkitAudioContext ??
           null)
-    if (AudioCtx) a.context = new AudioCtx()
+    if (AudioCtx) {
+      a.context = new AudioCtx()
+      // Created suspended without a user gesture: no frames would arrive
+      if (a.context.state === "suspended") void a.context.resume().catch(() => {})
+    }
 
     // One utterance heard by local Whisper: transcribe, then take the turn
     const onUtterance = (pcm: Float32Array) => {
@@ -542,7 +546,7 @@ export function VoiceCallBar({
     // bot's own voice is ignored so it can't answer itself.
     const attachWhisper = () => {
       if (disposed || !a.whisper || a.stopWhisper || !a.context || !a.micStream) return
-      void a.context.resume().catch(() => {})
+      if (a.context.state === "suspended") void a.context.resume().catch(() => {})
       a.stopWhisper = recordUtterances(
         a.context,
         a.micStream,

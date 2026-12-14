@@ -44,6 +44,20 @@ mac:
       arch:
         - arm64
   artifactName: "Ghost-${version}-${arch}.${ext}"
+  extendInfo:
+    NSMicrophoneUsageDescription: "Ghost uses your microphone for local speech-to-text dictation and voice calls."
 dmg:
   title: Ghost
   artifactName: "Ghost-${version}-${arch}.${ext}"
+  # Drag Ghost.app onto the Applications link
+  window:
+    width: 540
+    height: 380
+  contents:
+    - x: 140
+      y: 190
+      type: file
+    - x: 400
+      y: 190
+      type: link
+      path: /Applications

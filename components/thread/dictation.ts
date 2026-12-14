@@ -55,7 +55,8 @@ export async function fetchWhisperStatus(ensure = false): Promise<WhisperStatus 
 }
 
 // Transcribes 16 kHz PCM locally. Throws a readable error while the model is
-// still downloading instead of waiting for it.
+// still downloading instead of waiting for it; a model that's only loading
+// from disk is awaited by the server.
 export async function transcribeWithWhisper(
   pcm: Float32Array,
   language: WhisperLanguage = "auto"
@@ -233,9 +234,9 @@ export function useDictation({
     }
   }, [])
 
-  // Follow the download's progress until it's done
+  // Follow the download (or the load from disk) until it's done
   React.useEffect(() => {
-    if (whisperStatus?.state !== "downloading") return
+    if (whisperStatus?.state !== "downloading" && whisperStatus?.state !== "loading") return
     let disposed = false
     const timer = setTimeout(() => {
       void fetchWhisperStatus().then((status) => {
@@ -279,6 +280,13 @@ export function useDictation({
     // Stopped or unmounted while the permission prompt was open
     if (id !== startId.current) return stream.getTracks().forEach((t) => t.stop())
     const context = new AudioCtx()
+    // Chromium/Electron can create it suspended; then no audio frames arrive
+    if (context.state === "suspended") await context.resume().catch(() => {})
+    if (id !== startId.current) {
+      stream.getTracks().forEach((t) => t.stop())
+      void context.close().catch(() => {})
+      return
+    }
     const chunks: Float32Array[] = []
     const stopCapture = capturePcm(context, stream, (chunk) => chunks.push(chunk))
     recording.current = { context, stream, chunks, stopCapture }
