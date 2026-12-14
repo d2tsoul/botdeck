@@ -25,15 +25,29 @@ Built with Next.js 16, React 19 and Electron in the monochrome **"A · Quiet"** 
 - **Workspace layout** — persistent, resizable left sidebar; right-hand Activity & Files workbench; Linear-style Issues List and Board.
 - **Desktop companion** — a detached floating mascot (`Verdia` / `GPT-chan`) that roams across your macOS displays.
 - **Live voice calls** — a Voice Call Bar powered by ElevenLabs (`eleven_flash_v2_5`, English + Russian) with post-call briefs.
+- **Composer model & effort selector** — switch the model and reasoning effort for each message right from the chat composer.
+- **In-chat 1-click installer** — missing **Claude Code** or **Antigravity**? Ghost offers to install it with one click inside the chat.
+- **Model-created tasks** — bots can create tasks that show up in the **Issues** tab.
+- **Local speech-to-text** — built-in Whisper dictation and voice input in **Russian + English**, running entirely on your Mac.
 - **Optional integrations** — a Spotify Web API (OAuth PKCE) `NowPlaying` sidebar widget, shown only when connected, and zero-key **Exa MCP** web search.
 
 ## Download & run
 
-### macOS `.dmg` (recommended)
+### Option 1 (Easiest — macOS one-line install)
 
-1. Download `Ghost-0.7.0-arm64.dmg` from [GitHub Releases](https://github.com/d2tsoul/botdeck/releases).
+Open the **Terminal** app (press `⌘ Space`, type "Terminal", press Return), paste this line and press Return:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/d2tsoul/botdeck/main/scripts/install-mac.sh | bash
+```
+
+It downloads the latest Ghost `.dmg`, moves **Ghost** into **Applications**, clears the macOS Gatekeeper "downloaded from the internet" warning, and opens Ghost for you. On first launch, click **Start chatting** — Ghost creates your first bot and offers a 1-click install for Claude Code or Antigravity right in the chat if you don't have them yet.
+
+### Option 2 (Manual macOS `.dmg`)
+
+1. Download the latest `Ghost-*-arm64.dmg` from [GitHub Releases](https://github.com/d2tsoul/botdeck/releases).
 2. Open the `.dmg` and drag **Ghost** into **Applications**.
-3. Open **Ghost** from Applications.
+3. Open **Ghost** from Applications. If macOS says it can't verify the app, Right-click **Ghost** → **Open** → **Open** (only needed once).
 
 ### Build the `.dmg` from source
 

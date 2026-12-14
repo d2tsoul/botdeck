@@ -256,10 +256,36 @@ console.log("ok");`
   )
 }
 
+// Fails the build unless `nodeBin` can import the bundled @huggingface/transformers
+// (local Whisper speech-to-text) and it exposes `pipeline` and `env`
+export function verifyBundledWhisper(nodeBin = RUNTIME_NODE, standalone = STANDALONE) {
+  const pkg = path.join(
+    standalone,
+    "node_modules",
+    "@huggingface",
+    "transformers",
+    "package.json"
+  )
+  if (!existsSync(pkg))
+    throw new Error(
+      ".next/standalone/node_modules/@huggingface/transformers/package.json missing"
+    )
+  const script = `const m = await import("@huggingface/transformers");
+if (typeof m.pipeline !== "function") throw new Error("transformers pipeline is " + typeof m.pipeline);
+if (!m.env || typeof m.env !== "object") throw new Error("transformers env is " + typeof m.env);
+console.log("ok");`
+  const out = run(nodeBin, ["--input-type=module", "-e", script], { cwd: standalone })
+  if (out !== "ok") throw new Error(`@huggingface/transformers self-test printed ${out}`)
+  log(
+    `self-test passed: ${path.relative(ROOT, nodeBin) || nodeBin} imports bundled @huggingface/transformers`
+  )
+}
+
 async function prepareRuntime() {
   if (process.env.PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD === "1") {
     log("PREPARE_MAC_BUNDLE_SKIP_DOWNLOAD=1: skipping bundled node + better-sqlite3")
     verifyBundledShiki(process.execPath)
+    verifyBundledWhisper(process.execPath)
     return
   }
   if (process.platform !== "darwin" || process.arch !== "arm64") {
@@ -271,6 +297,7 @@ async function prepareRuntime() {
   await bundleBetterSqlite()
   verifyBundledSqlite()
   verifyBundledShiki()
+  verifyBundledWhisper()
 }
 
 // --- PNG encoder -----------------------------------------------------------
