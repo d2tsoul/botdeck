@@ -27,6 +27,8 @@ import {
   XIcon,
   type LucideIcon,
   HandIcon,
+  ListTodoIcon,
+  SquareCheckIcon,
 } from "lucide-react"
 
 import {
@@ -34,6 +36,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { openIssuesTab } from "@/components/ghost/task-card"
 import { useTakeover } from "@/components/thread/takeover"
 import { PaymentApprovalCard, SecretRequestCard } from "@/components/vault/request-cards"
 import { Button } from "@/components/ui/button"
@@ -50,6 +53,8 @@ type Meta = {
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value : "")
+const strings = (value: unknown) =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []
 
 const META: Record<string, Meta> = {
   shell: { icon: SquareTerminalIcon, label: "shell", summary: (i) => str(i.command) },
@@ -113,6 +118,13 @@ const META: Record<string, Meta> = {
     icon: AlarmClockIcon,
     label: "unschedule",
     summary: (i) => str(i.id),
+  },
+  issue_create: { icon: SquareCheckIcon, label: "task", summary: (i) => str(i.title) },
+  issue_list: { icon: ListTodoIcon, label: "tasks", summary: () => "list issues" },
+  issue_update: {
+    icon: SquareCheckIcon,
+    label: "update task",
+    summary: (i) => str(i.identifier) || str(i.id),
   },
   request_takeover: { icon: HandIcon, label: "hand over", summary: (i) => str(i.reason) },
   vault_list: { icon: LockIcon, label: "vault", summary: () => "list saved items" },
@@ -321,6 +333,63 @@ function Details({ part }: { part: ToolPart }) {
           )}
         </div>
       )
+    case "issue_create":
+    case "issue_update": {
+      const issue = output ?? input
+      const meta = [str(issue.status), str(issue.priority), ...strings(issue.labels)]
+        .filter(Boolean)
+        .join(" · ")
+      return (
+        <div className="flex flex-col gap-1.5 text-[13px]">
+          <span className="flex items-baseline gap-2">
+            {str(output?.identifier) && (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {str(output?.identifier)}
+              </span>
+            )}
+            <span>{str(issue.title) || str(input.identifier) || str(input.id)}</span>
+          </span>
+          {meta && (
+            <span className="font-mono text-[11px] text-muted-foreground">{meta}</span>
+          )}
+          {str(input.description) && (
+            <p className="text-muted-foreground">{str(input.description)}</p>
+          )}
+          {output && name === "issue_create" && (
+            <button
+              type="button"
+              onClick={() => openIssuesTab()}
+              className="w-fit font-mono text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              Open Issues →
+            </button>
+          )}
+        </div>
+      )
+    }
+    case "issue_list": {
+      const list = Array.isArray(output?.issues)
+        ? (output.issues as Record<string, unknown>[])
+        : null
+      if (!list) return null
+      return list.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">No issues.</p>
+      ) : (
+        <ul className="flex flex-col gap-1 text-[13px]">
+          {list.map((issue, index) => (
+            <li key={str(issue.id) || index} className="flex items-baseline gap-2">
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                {str(issue.identifier)}
+              </span>
+              <span className="min-w-0 truncate">{str(issue.title)}</span>
+              <span className="ml-auto shrink-0 font-mono text-[11px] text-faint">
+                {str(issue.status)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )
+    }
     default:
       return (
         <div className="flex flex-col gap-2">

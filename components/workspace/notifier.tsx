@@ -99,7 +99,9 @@ function took(ms: number) {
 
 type Kind = "done" | "attention" | "error"
 
-function describe(event: Exclude<XirynEvent, { type: "turn-started" }>) {
+function describe(
+  event: Exclude<XirynEvent, { type: "turn-started" | "issues-changed" }>
+) {
   if (event.type !== "turn-finished") {
     const status =
       event.type === "payment"
@@ -287,8 +289,14 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       }
       router.refresh()
       for (const listener of listeners.current) listener(event)
-      // A turn starting is news only for the page showing it
-      if (event.type === "turn-started" || !here.current.enabled) return
+      // A turn starting is news only for the page showing it; issue changes
+      // only refresh the Issues tab
+      if (
+        event.type === "turn-started" ||
+        event.type === "issues-changed" ||
+        !here.current.enabled
+      )
+        return
 
       const { kind, status, title, body } = describe(event)
       const looking = document.visibilityState === "visible" && document.hasFocus()

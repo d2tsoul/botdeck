@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { emit } from "@/lib/events"
 import {
   countIssuesByStatus,
   createIssue,
@@ -90,6 +91,13 @@ export async function POST(request: Request) {
 
   try {
     const issue = createIssue(parsed.data)
+    emit({
+      type: "issues-changed",
+      issueId: issue.id,
+      identifier: issue.identifier,
+      action: "created",
+      via: "web",
+    })
     return Response.json({ issue }, { status: 201 })
   } catch (error) {
     if (isForeignKeyError(error)) {

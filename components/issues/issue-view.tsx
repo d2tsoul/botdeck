@@ -10,6 +10,7 @@ import {
 } from "@/components/issues/issue-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useNotifications } from "@/components/workspace/notifier"
 import { useCachedFetch } from "@/lib/client-cache"
 import {
   indexWorkersByIssue,
@@ -290,6 +291,16 @@ export const IssueView = React.memo(function IssueView({
       : null
   const { mutate: setIssues, refresh: refreshIssues } = issuesQuery
   const { mutate: setWorkers, refresh: refreshWorkers } = workersQuery
+  // Tasks a model (or another tab) creates show up live. Outside the
+  // notifications provider `listen` is a no-op, so this stays safe there.
+  const { listen } = useNotifications()
+  React.useEffect(
+    () =>
+      listen((event) => {
+        if (event.type === "issues-changed") void refreshIssues()
+      }),
+    [listen, refreshIssues]
+  )
   const [layout, setLayout] = React.useState<IssueLayout>("list")
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")

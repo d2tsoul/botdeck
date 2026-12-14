@@ -34,6 +34,7 @@ import {
 } from "@/lib/agent/instructions"
 import {
   createDelegateTool,
+  createIssueTools,
   createMemoryTools,
   createRoutineTools,
   createWebTools,
@@ -45,6 +46,7 @@ import {
   type ToolEnv,
 } from "@/lib/agent/tools"
 import { getMaxSteps } from "@/lib/config"
+import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
 import { parseModelSpec } from "@/lib/providers/catalog"
@@ -788,6 +790,7 @@ export async function startTurn({
     ...(capabilities.web ? createWebTools() : {}),
     // A routine's own runs don't schedule more routines
     ...(routine ? {} : createRoutineTools(env)),
+    ...createIssueTools(env),
     ...(thread.squad
       ? createDelegateTool((targetId, handoverBrief) => {
           const target = members.find((member) => member.id === targetId)
@@ -1249,7 +1252,11 @@ function startHarnessRun({
 
       // The image cards show the pictures: drop the pre-image narration and
       // agy's raw local links / "Saved at" filenames
-      const text = cleanHarnessImageReply(preImageText, postImageText, capturedSources)
+      // ```ghost-task blocks become real issues, shown as task cards
+      const text = createIssuesFromReplyText(
+        cleanHarnessImageReply(preImageText, postImageText, capturedSources),
+        agent.id
+      ).text
       if (text || imageParts.length) {
         saveMessage(threadId, {
           id: messageId,

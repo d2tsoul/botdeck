@@ -609,6 +609,9 @@ const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = 
   routine_create: (i) => `scheduling “${String(i.name ?? "a routine")}”`,
   routine_list: () => "checking routines",
   routine_delete: () => "removing a routine",
+  issue_create: (i) => `adding the task “${String(i.title ?? "a task")}”`,
+  issue_list: () => "checking tasks",
+  issue_update: (i) => `updating ${String(i.identifier ?? i.id ?? "a task")}`,
   request_takeover: () => "handing you the screen",
   vault_list: () => "checking your vault",
   vault_fill: (i) =>
