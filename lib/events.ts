@@ -35,6 +35,15 @@ export type XirynEvent =
       type: "takeover" | "payment" | "secret"
       reason: string
     })
+  | {
+      // An issue was created, changed or removed (by the person or a
+      // model): open Issues tabs refresh; it is never an OS notification
+      type: "issues-changed"
+      issueId?: string
+      identifier?: string
+      action: "created" | "updated" | "deleted"
+      via: "web" | "telegram"
+    }
 
 type Listener = (event: XirynEvent) => void
 
@@ -51,10 +60,11 @@ export function emit(event: XirynEvent) {
   }
   // Every open Xiryn tab listens; with none open, the operating system
   // shows it instead (Telegram turns are already on the person's phone)
-  if (listeners.size === 0 && event.via !== "telegram") desktopNotice(event)
+  if (listeners.size === 0 && event.via !== "telegram" && event.type !== "issues-changed")
+    desktopNotice(event)
 }
 
-function desktopNotice(event: XirynEvent) {
+function desktopNotice(event: Exclude<XirynEvent, { type: "issues-changed" }>) {
   switch (event.type) {
     case "turn-finished":
       return notifyDesktop(

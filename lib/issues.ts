@@ -10,6 +10,7 @@ import {
   type IssuePriority,
   type IssueStatus,
 } from "@/db/schema"
+import { emit } from "@/lib/events"
 
 export { ISSUE_PRIORITIES, ISSUE_STATUSES }
 export type { Issue, IssuePriority, IssueStatus }
@@ -139,4 +140,123 @@ export function countIssuesByStatus(db: DB = defaultDb): Record<IssueStatus, num
     .all()
   for (const row of rows) counts[row.status] = row.count
   return counts
+}
+
+/* ─────────────── tasks a model writes into its reply ───────────────
+ * A native CLI harness has no issue tools, so it writes a fenced
+ * ```ghost-task (or ```ghost-issue) JSON block instead. Ghost saves each
+ * task as a real issue and swaps the block for a ```ghost-task-created
+ * block that the chat renders as a task card.
+ * ────────────────────────────────────────────────────────────────── */
+
+export type GhostTaskDraft = {
+  title: string
+  description?: string
+  priority?: IssuePriority
+  status?: IssueStatus
+  labels?: string[]
+}
+
+// The tag must end the fence line, so ```ghost-task-created never matches
+const GHOST_TASK_BLOCK_RE = /```[ \t]*ghost-(?:task|issue)[ \t]*\r?\n([\s\S]*?)```/gi
+
+function normalizeTaskDraft(value: unknown): GhostTaskDraft | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  const item = value as Record<string, unknown>
+  const title = typeof item.title === "string" ? item.title.trim().slice(0, 200) : ""
+  if (!title) return null
+  const description =
+    typeof item.description === "string" ? item.description.trim().slice(0, 10_000) : ""
+  const labels = Array.isArray(item.labels)
+    ? [
+        ...new Set(
+          item.labels
+            .filter((label): label is string => typeof label === "string")
+            .map((label) => label.trim().slice(0, 40))
+            .filter(Boolean)
+        ),
+      ].slice(0, 20)
+    : []
+  return {
+    title,
+    ...(description && { description }),
+    priority: (ISSUE_PRIORITIES as readonly unknown[]).includes(item.priority)
+      ? (item.priority as IssuePriority)
+      : "medium",
+    status: (ISSUE_STATUSES as readonly unknown[]).includes(item.status)
+      ? (item.status as IssueStatus)
+      : "backlog",
+    ...(labels.length > 0 && { labels }),
+  }
+}
+
+export function parseGhostTaskBlocks(text: string): {
+  tasks: GhostTaskDraft[]
+  blocks: { raw: string; tasks: GhostTaskDraft[] }[]
+} {
+  const blocks: { raw: string; tasks: GhostTaskDraft[] }[] = []
+  for (const match of text.matchAll(GHOST_TASK_BLOCK_RE)) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(match[1])
+    } catch {
+      continue
+    }
+    const tasks = (Array.isArray(parsed) ? parsed : [parsed])
+      .map(normalizeTaskDraft)
+      .filter((task): task is GhostTaskDraft => task !== null)
+    if (tasks.length > 0) blocks.push({ raw: match[0], tasks })
+  }
+  return { tasks: blocks.flatMap((block) => block.tasks), blocks }
+}
+
+// What a task card shows for an issue
+export function issueCardData(issue: Issue) {
+  return {
+    id: issue.id,
+    identifier: issue.identifier,
+    title: issue.title,
+    status: issue.status,
+    priority: issue.priority,
+    labels: issue.labels,
+  }
+}
+
+export function emitIssueChanged(
+  issue: Pick<Issue, "id" | "identifier">,
+  action: "created" | "updated" | "deleted"
+) {
+  emit({
+    type: "issues-changed",
+    issueId: issue.id,
+    identifier: issue.identifier,
+    action,
+    via: "web",
+  })
+}
+
+export function createIssuesFromReplyText(
+  text: string,
+  agentId: string | null,
+  db?: DB
+): { created: Issue[]; text: string } {
+  const created: Issue[] = []
+  let result = text
+  for (const block of parseGhostTaskBlocks(text).blocks) {
+    const made: Issue[] = []
+    for (const task of block.tasks) {
+      try {
+        made.push(createIssue({ ...task, agentId }, db ?? defaultDb))
+      } catch (error) {
+        console.error("[xiryn] saving a ghost-task block failed:", error)
+      }
+    }
+    if (made.length === 0) continue
+    created.push(...made)
+    const card = `\`\`\`ghost-task-created\n${JSON.stringify(made.map(issueCardData))}\n\`\`\``
+    result = result.replace(block.raw, () => card)
+  }
+  // Only the app's own database has Issues tabs watching it
+  if (!db) for (const issue of created) emitIssueChanged(issue, "created")
+  return { created, text: result }
 }

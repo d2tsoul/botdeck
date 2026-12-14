@@ -2,9 +2,10 @@ import { tool, type InferUITools, type UIDataTypes, type UIMessage } from "ai"
 import { and, asc, eq, or } from "drizzle-orm"
 import { z } from "zod"
 
-import { db } from "@/db"
+import { db, type DB } from "@/db"
 import {
   agents,
+  issues,
   memories,
   MEMORY_SCOPES,
   routines,
@@ -12,8 +13,19 @@ import {
   squads,
   threads,
   type Agent,
+  type Issue,
   type Routine,
 } from "@/db/schema"
+import {
+  createIssue,
+  emitIssueChanged,
+  getIssueById,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  issueCardData,
+  listIssues,
+  updateIssue,
+} from "@/lib/issues"
 import { describeSchedule, nextRun } from "@/lib/schedule"
 import {
   activeApproval,
@@ -821,6 +833,100 @@ export function createRoutineTools(env: ToolEnv) {
   }
 }
 
+/* ──────────────────────────── issues ──────────────────────────── */
+
+const issueLabels = z.array(z.string().trim().min(1).max(40)).max(20)
+
+// Tasks in Ghost's Issues tab: what the person asks a bot to track
+export function createIssueTools(env: ToolEnv, database: DB = db) {
+  // Open Issues tabs refresh only for the app's own database
+  const changed = (issue: Issue, action: "created" | "updated") => {
+    if (database === db) emitIssueChanged(issue, action)
+  }
+  return {
+    issue_create: tool({
+      description:
+        "Create a task in Ghost's Issues tab, assigned to you. Use it whenever the person asks to add, create or track a task, issue or todo. It appears in the Issues tab right away.",
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(200).describe("A short, clear task title"),
+        description: z.string().max(10_000).optional().describe("Optional details"),
+        priority: z.enum(ISSUE_PRIORITIES).default("medium"),
+        status: z.enum(ISSUE_STATUSES).default("backlog"),
+        labels: issueLabels.optional(),
+      }),
+      execute: async ({ title, description, priority, status, labels }) => {
+        const issue = createIssue(
+          {
+            title,
+            description: description?.trim() || null,
+            priority,
+            status,
+            labels,
+            agentId: env.current().id,
+          },
+          database
+        )
+        changed(issue, "created")
+        return issueCardData(issue)
+      },
+    }),
+
+    issue_list: tool({
+      description:
+        "List tasks in Ghost's Issues tab, newest first, with their identifiers (e.g. GH-12) and status.",
+      inputSchema: z.object({
+        status: z.enum(ISSUE_STATUSES).optional(),
+        onlyMine: z.boolean().default(false).describe("Only the tasks assigned to you"),
+      }),
+      execute: async ({ status, onlyMine }) => ({
+        issues: listIssues(
+          { status, ...(onlyMine && { agentId: env.current().id }) },
+          database
+        ).map((issue) => ({ ...issueCardData(issue), description: issue.description })),
+      }),
+    }),
+
+    issue_update: tool({
+      description:
+        'Update a task in Ghost\'s Issues tab by its id or identifier (e.g. "GH-12"): its title, description, status, priority or labels.',
+      inputSchema: z.object({
+        id: z.string().optional().describe("The issue's id"),
+        identifier: z
+          .string()
+          .optional()
+          .describe('The issue\'s identifier, e.g. "GH-12"'),
+        title: z.string().trim().min(1).max(200).optional(),
+        description: z.string().max(10_000).optional(),
+        status: z.enum(ISSUE_STATUSES).optional(),
+        priority: z.enum(ISSUE_PRIORITIES).optional(),
+        labels: issueLabels.optional(),
+      }),
+      execute: async ({ id, identifier, ...changes }) => {
+        const found = id
+          ? getIssueById(id, database)
+          : identifier
+            ? database
+                .select()
+                .from(issues)
+                .where(eq(issues.identifier, identifier.trim().toUpperCase()))
+                .get()
+            : undefined
+        if (!found) {
+          throw new Error(
+            id || identifier
+              ? "No issue has that id or identifier. Use issue_list to find it."
+              : "Pass the issue's id or identifier."
+          )
+        }
+        const issue = updateIssue(found.id, changes, database)
+        if (!issue) throw new Error("That issue no longer exists.")
+        changed(issue, "updated")
+        return { ...issueCardData(issue), description: issue.description }
+      },
+    }),
+  }
+}
+
 /* ───────────────────────────── types ──────────────────────────── */
 
 export type XirynTools = ReturnType<typeof createWorkstationTools> &
@@ -828,6 +934,7 @@ export type XirynTools = ReturnType<typeof createWorkstationTools> &
   ReturnType<typeof createMemoryTools> &
   ReturnType<typeof createWebTools> &
   ReturnType<typeof createRoutineTools> &
+  ReturnType<typeof createIssueTools> &
   ReturnType<typeof createDelegateTool>
 
 export type XirynMetadata = {

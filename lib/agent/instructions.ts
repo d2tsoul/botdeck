@@ -1,7 +1,14 @@
 import { and, asc, eq, sql } from "drizzle-orm"
 
 import { db, type DB } from "@/db"
-import { memories, type Agent, type Memory, type Squad } from "@/db/schema"
+import {
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  memories,
+  type Agent,
+  type Memory,
+  type Squad,
+} from "@/db/schema"
 
 // The system prompt is assembled fresh for every turn (and again when a
 // squad delegates), so edits to an agent and new memories apply at once.
@@ -86,7 +93,16 @@ export function ghostFormattingPrompt() {
 - For a live crypto or asset price question, add a \`\`\`price-card fenced JSON block right after that sentence (and an optional short source table), e.g. {"symbol":"BTC","window":"1D"}.
 - To summarize 2–4 key KPIs or metrics, you may add a \`\`\`metric-card fenced JSON block: {"title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|flat"}]}.
 - Never paste raw local \`file://\` or \`/Users/...\` paths into replies; name the file instead.
-- When generating an image, call the image tool immediately with no pre-tool narration ("generating now", "hang tight", "I'll share it as soon as it's ready"); afterwards reply with at most one short natural sentence, or nothing. Never mention filenames, local paths, markdown image links or "Saved at ..." for generated images: Ghost shows the picture itself.`
+- When generating an image, call the image tool immediately with no pre-tool narration ("generating now", "hang tight", "I'll share it as soon as it's ready"); afterwards reply with at most one short natural sentence, or nothing. Never mention filenames, local paths, markdown image links or "Saved at ..." for generated images: Ghost shows the picture itself.
+
+# Tasks & Issues
+Whenever the person asks to add, create or track a task, issue or todo inside Ghost, create it right away; don't just list it in your reply.
+- If you have the \`issue_create\` tool, use it (and \`issue_list\` / \`issue_update\` to find and change tasks).
+- Otherwise (for example as a native CLI harness), write a \`\`\`ghost-task fenced JSON block, one object per task or a JSON array for several:
+\`\`\`ghost-task
+{"title":"Short clear task title","description":"Optional details","priority":"medium","status":"backlog"}
+\`\`\`
+  priority is one of ${ISSUE_PRIORITIES.join(", ")}; status is one of ${ISSUE_STATUSES.join(", ")}. Ghost saves each task to the Issues tab automatically and shows a confirmation card in its place.`
 }
 
 export function buildInstructions(
@@ -120,6 +136,7 @@ ${[
     : capabilities.workstation
       ? "- **Web through your browser.** There are no web search tools (Firecrawl isn't configured), so search and read pages with Chromium on your desktop, or `curl` from the shell for plain pages and APIs."
       : "- **No web access.** Firecrawl is not configured; work from what you know and say when something may be out of date.",
+  "- **Tasks & Issues.** Use `issue_create`, `issue_list`, and `issue_update` to add or update tasks in Ghost's Issues tab whenever the person asks to track work.",
   '- **Memory.** Notes you save with `memory_write` persist across every thread you are part of; pass `scope: "shared"` for facts every bot in this app should know. Remove stale ones with `memory_forget`.',
 ].join("\n")}`,
 

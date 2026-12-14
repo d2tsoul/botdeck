@@ -23,6 +23,11 @@ import {
   type MetricItem,
 } from "@/components/ghost/metric-card"
 import { PriceCard } from "@/components/ghost/price-card"
+import {
+  parseTaskCardBlock,
+  TaskCard,
+  type TaskCardItem,
+} from "@/components/ghost/task-card"
 import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
 import { Glyph } from "@/components/glyph"
 import { Markdown } from "@/components/thread/markdown"
@@ -383,9 +388,10 @@ export type TranscriptTextSegment =
       initialData?: MarketSnapshot | null
     }
   | { kind: "metric-card"; title?: string; items: MetricItem[] }
+  | { kind: "task-card"; items: TaskCardItem[] }
 
 const PRICE_CARD_MARKER_RE =
-  /```price-?card\s*\n([\s\S]*?)```|\[price-?card:([a-zA-Z0-9$/-]+)(?::(1H|4H|1D))?\]|```metric-?card\s*\n([\s\S]*?)```/gi
+  /```price-?card\s*\n([\s\S]*?)```|\[price-?card:([a-zA-Z0-9$/-]+)(?::(1H|4H|1D))?\]|```metric-?card\s*\n([\s\S]*?)```|```ghost-(?:task-created|task|issue)[ \t]*\r?\n([\s\S]*?)```/gi
 
 const LIVE_PRICE_REPLY_RE =
   /\b(Bitcoin|BTC|Ethereum|ETH|Solana|SOL|Dogecoin|DOGE|XRP|Toncoin|TON)\b[^.\n]{0,48}\$[0-9][0-9,]*(?:\.[0-9]+)?/i
@@ -463,8 +469,9 @@ function parsePriceCardBlock(raw: string): {
   return asset ? { symbol: asset.symbol } : null
 }
 
-// Splits assistant markdown into prose, inline <PriceCard /> and <MetricCard />
-// markers. Supports fenced ```price-card / ```metric-card JSON blocks,
+// Splits assistant markdown into prose, inline <PriceCard />, <MetricCard />
+// and <TaskCard /> markers. Supports fenced ```price-card / ```metric-card /
+// ```ghost-task-created (and ```ghost-task / ```ghost-issue) JSON blocks,
 // [price-card:BTC] tags, and assistant replies quoting a live crypto price.
 // A block that doesn't parse stays in the prose as plain Markdown.
 export function splitRichAssistantText(text: string): TranscriptTextSegment[] {
@@ -499,6 +506,11 @@ export function splitRichAssistantText(text: string): TranscriptTextSegment[] {
       const metric = parseMetricCard(match[4])
       out.push(
         metric ? { kind: "metric-card", ...metric } : { kind: "markdown", text: match[0] }
+      )
+    } else if (match[5] !== undefined) {
+      const items = parseTaskCardBlock(match[5])
+      out.push(
+        items ? { kind: "task-card", items } : { kind: "markdown", text: match[0] }
       )
     }
 
@@ -617,6 +629,8 @@ function Parts({
                       {seg.text}
                     </Markdown>
                   </div>
+                ) : seg.kind === "task-card" ? (
+                  <TaskCard key={`${index}-task-${segIdx}`} items={seg.items} />
                 ) : seg.kind === "metric-card" ? (
                   <MetricCard
                     key={`${index}-metric-${segIdx}`}
