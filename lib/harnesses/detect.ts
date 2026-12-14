@@ -1,9 +1,14 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
 import type { HarnessId } from "@/db/schema"
+import { HARNESS_INSTALL_INFO } from "@/lib/harnesses/models"
+import {
+  clearHarnessBinaryCache,
+  isHarnessSimulatedMissing,
+} from "@/lib/harnesses/runner"
 
 // Finds the native CLI harnesses (Claude Code `claude`, Antigravity `agy`)
 // installed on this computer and the sessions they are running or ran
@@ -178,7 +183,7 @@ export async function detectInstalledHarnesses(
   const dirs = searchDirs(home)
   return Promise.all(
     HARNESS_ORDER.map(async (id) => {
-      const binaryPath = findBinary(id, dirs)
+      const binaryPath = isHarnessSimulatedMissing(id) ? null : findBinary(id, dirs)
       const output = binaryPath ? await run(binaryPath, ["--version"]) : null
       const version = output?.match(/\d+\.\d+(\.\d+)?[^\s]*/)?.[0] ?? null
       return {
@@ -190,6 +195,124 @@ export async function detectInstalledHarnesses(
       }
     })
   )
+}
+
+/* ──────────────────────────── installer ─────────────────────────── */
+
+const INSTALL_TIMEOUT_MS = 180_000
+const INSTALL_OUTPUT_LIMIT = 4000
+// Only what an installer needs: no secrets from this process reach it
+const INSTALL_ENV_KEYS = [
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "TMPDIR",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "SystemRoot",
+  "TEMP",
+  "TMP",
+]
+
+export type HarnessInstallResult = {
+  ok: boolean
+  harness: HarnessId
+  installed: boolean
+  binaryPath: string | null
+  version: string | null
+  output: string
+  error: string | null
+}
+
+function installEnv(home: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV }
+  for (const key of INSTALL_ENV_KEYS) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  }
+  env.PATH = [
+    path.join(home, ".local", "bin"),
+    ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+  ]
+    .filter((dir, i, all) => all.indexOf(dir) === i)
+    .join(path.delimiter)
+  return env
+}
+
+// Runs the official installer of an allowlisted CLI (never user-supplied
+// commands), then re-detects it so callers see the fresh binary and version
+export async function installHarnessCli(
+  harness: HarnessId,
+  home: string = os.homedir()
+): Promise<HarnessInstallResult> {
+  if (harness !== "claude" && harness !== "agy") {
+    throw new Error(`Unsupported harness: ${String(harness)}`)
+  }
+  const info = HARNESS_INSTALL_INFO[harness]
+  const [file, args] =
+    process.platform === "win32"
+      ? ["powershell.exe", ["-NoProfile", "-Command", info.commandWindows]]
+      : ["/bin/bash", ["-lc", info.commandMacLinux]]
+
+  const { output, error } = await new Promise<{ output: string; error: string | null }>(
+    (resolve) => {
+      let output = ""
+      let settled = false
+      const append = (chunk: Buffer) => {
+        output = (output + chunk.toString("utf8")).slice(-INSTALL_OUTPUT_LIMIT)
+      }
+      const finish = (error: string | null) => {
+        if (settled) return
+        settled = true
+        resolve({ output, error })
+      }
+      try {
+        const child = spawn(file, args, {
+          env: installEnv(home),
+          cwd: home,
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: INSTALL_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+          windowsHide: true,
+        })
+        child.stdout?.on("data", append)
+        child.stderr?.on("data", append)
+        child.on("error", (err) => finish(err.message))
+        child.on("close", (code, signal) =>
+          finish(
+            code === 0
+              ? null
+              : signal
+                ? `${info.name} installer stopped (${signal}); it may have timed out after ${INSTALL_TIMEOUT_MS / 1000}s`
+                : `${info.name} installer exited with code ${code}`
+          )
+        )
+      } catch (err) {
+        finish(err instanceof Error ? err.message : String(err))
+      }
+    }
+  )
+
+  clearHarnessBinaryCache()
+  const detected = (await detectInstalledHarnesses(home)).find((h) => h.id === harness)
+  const installed = detected?.installed ?? false
+  return {
+    ok: !error && installed,
+    harness,
+    installed,
+    binaryPath: detected?.binaryPath ?? null,
+    version: detected?.version ?? null,
+    output: output.trim(),
+    error:
+      error ??
+      (installed ? null : `${info.name} installed but \`${info.binary}\` was not found`),
+  }
 }
 
 async function processCwd(pid: number): Promise<string | null> {

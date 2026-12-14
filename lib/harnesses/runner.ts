@@ -4,6 +4,11 @@ import os from "node:os"
 import path from "node:path"
 
 import type { HarnessId } from "@/db/schema"
+import {
+  isEffortLevel,
+  resolveAgyModelForEffort,
+  type EffortLevel,
+} from "@/lib/harnesses/models"
 
 // Runs one agent turn through a native CLI harness (Claude Code `claude`,
 // Antigravity `agy`) in non-interactive mode, streaming its NDJSON output.
@@ -46,6 +51,7 @@ export type HarnessArgsInput = {
   systemPrompt?: string | null
   externalSessionId?: string | null
   model?: string | null
+  effort?: EffortLevel | null
 }
 
 // The model each harness runs on when the spec names none
@@ -65,6 +71,7 @@ export function buildHarnessArgs({
   systemPrompt,
   externalSessionId,
   model,
+  effort,
 }: HarnessArgsInput): string[] {
   const resolvedModel = model?.trim() || DEFAULT_HARNESS_MODELS[harness]
   const system = systemPrompt?.trim()
@@ -77,14 +84,19 @@ export function buildHarnessArgs({
       "--dangerously-skip-permissions",
     ]
     if (externalSessionId) args.push("--resume", externalSessionId)
-    args.push("--model", resolvedModel)
+    args.push("--model", resolveAgyModelForEffort(resolvedModel, effort))
     const fullPrompt = system ? `<system>\n${system}\n</system>\n\n${prompt}` : prompt
     args.push("-p", fullPrompt)
     return args
   }
   const args = ["-p", "--output-format", "stream-json", "--verbose"]
   if (externalSessionId) args.push("--resume", externalSessionId)
-  args.push("--model", resolvedModel, "--effort", DEFAULT_CLAUDE_EFFORT)
+  args.push(
+    "--model",
+    resolvedModel,
+    "--effort",
+    effort && isEffortLevel(effort) ? effort : DEFAULT_CLAUDE_EFFORT
+  )
   if (system) args.push("--append-system-prompt", system)
   args.push("--", prompt)
   return args
@@ -217,7 +229,8 @@ function imageStartOf(step: Json): HarnessStreamEvent[] {
   const subagents = Array.isArray(info.subagents) ? (info.subagents as Json[]) : []
   const subagent = subagents.find((item) => IMAGE_TOOL.test(str(item?.type_name) ?? ""))
   const call = (step.tool_call ?? {}) as Json
-  if (!subagent && !IMAGE_TOOL.test(str(step.tool_name) ?? str(call.name) ?? "")) return []
+  if (!subagent && !IMAGE_TOOL.test(str(step.tool_name) ?? str(call.name) ?? ""))
+    return []
   const args = (call.args ?? {}) as Json
   const prompt = str(subagent?.initial_prompt) ?? str(args.prompt)
   return [prompt ? { type: "image-start", prompt } : { type: "image-start" }]
@@ -376,9 +389,23 @@ function candidateDirs(): string[] {
     path.join(home, ".claude", "local"),
     path.join(home, ".npm-global", "bin"),
     path.join(home, ".bun", "bin"),
+    "/Applications/cmux.app/Contents/Resources/bin",
     "/opt/homebrew/bin",
     "/usr/local/bin",
   ]
+}
+
+// Forgets found binaries, e.g. right after a CLI was installed
+export function clearHarnessBinaryCache(): void {
+  binaryCache.clear()
+}
+
+// Harness ids listed in GHOST_SIMULATE_MISSING_HARNESSES ("agy", "claude,agy")
+// are reported as not installed, to test the missing-CLI flow
+export function isHarnessSimulatedMissing(harness: HarnessId): boolean {
+  return (process.env.GHOST_SIMULATE_MISSING_HARNESSES ?? "")
+    .split(",")
+    .some((id) => id.trim().toLowerCase() === harness)
 }
 
 function isExecutable(file: string) {
@@ -392,6 +419,7 @@ function isExecutable(file: string) {
 
 // Sync and cached, so page loads can ask without spawning anything
 export function findHarnessBinary(harness: HarnessId): string | null {
+  if (isHarnessSimulatedMissing(harness)) return null
   const cached = binaryCache.get(harness)
   if (cached && Date.now() - cached.at < BINARY_TTL_MS) return cached.path
   const names =
