@@ -13,7 +13,10 @@ const WHISPER_RATE = 16_000
 const STATUS_POLL_MS = 2_000
 
 // Linear-interpolation resampling of mono PCM to the 16 kHz Whisper expects
-export function resampleTo16k(samples: Float32Array, inputSampleRate: number): Float32Array {
+export function resampleTo16k(
+  samples: Float32Array,
+  inputSampleRate: number
+): Float32Array {
   if (samples.length === 0 || !(inputSampleRate > 0)) return new Float32Array(0)
   if (inputSampleRate === WHISPER_RATE) return samples.slice()
   const ratio = inputSampleRate / WHISPER_RATE
@@ -97,7 +100,8 @@ export function capturePcm(
   // The processor only runs while connected to the output; keep it silent
   const silent = context.createGain()
   silent.gain.value = 0
-  processor.onaudioprocess = (event) => onChunk(event.inputBuffer.getChannelData(0).slice())
+  processor.onaudioprocess = (event) =>
+    onChunk(event.inputBuffer.getChannelData(0).slice())
   source.connect(processor)
   processor.connect(silent)
   silent.connect(context.destination)
@@ -177,11 +181,7 @@ export function recordUtterances(
 }
 
 export type DictationState =
-  | "unsupported"
-  | "idle"
-  | "starting"
-  | "listening"
-  | "transcribing"
+  "unsupported" | "idle" | "starting" | "listening" | "transcribing"
 
 type Recording = {
   context: AudioContext
@@ -236,7 +236,8 @@ export function useDictation({
 
   // Follow the download (or the load from disk) until it's done
   React.useEffect(() => {
-    if (whisperStatus?.state !== "downloading" && whisperStatus?.state !== "loading") return
+    if (whisperStatus?.state !== "downloading" && whisperStatus?.state !== "loading")
+      return
     let disposed = false
     const timer = setTimeout(() => {
       void fetchWhisperStatus().then((status) => {

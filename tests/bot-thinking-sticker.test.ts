@@ -97,8 +97,8 @@ describe("transcript wiring", () => {
 
   it("renders the sticker for thinking and typing states", () => {
     expect(src).toContain("BotThinkingSticker")
-    expect(src).toContain('glyph={members[0]?.glyph}')
-    expect(src).toContain('glyph={segment.author?.glyph}')
+    expect(src).toContain("glyph={members[0]?.glyph}")
+    expect(src).toContain("glyph={segment.author?.glyph}")
     expect(src).toContain('mode="typing"')
     expect(src).toMatch(/streaming && !working/)
   })

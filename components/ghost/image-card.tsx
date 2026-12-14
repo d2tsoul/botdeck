@@ -11,7 +11,12 @@ export const IMAGE_CARD_SIZE = { width: 270, height: 330 } as const
 
 // Built-in ticker while a picture forms with no known percentage:
 // eases 8% → 92% over ~18s, then 100% held briefly before the blur clears
-export const FORMING_TICKER = { from: 8, to: 92, durationMs: 18_000, holdMs: 350 } as const
+export const FORMING_TICKER = {
+  from: 8,
+  to: 92,
+  durationMs: 18_000,
+  holdMs: 350,
+} as const
 
 export function formingTicker(elapsedMs: number): number {
   const { from, to, durationMs } = FORMING_TICKER
@@ -125,7 +130,9 @@ export function ImageCard({
           />
           <motion.div
             className="absolute top-1/2 left-1/2 size-40 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--fill-active)] blur-2xl"
-            animate={reduce ? undefined : { scale: [0.9, 1.08, 0.9], opacity: [0.5, 0.85, 0.5] }}
+            animate={
+              reduce ? undefined : { scale: [0.9, 1.08, 0.9], opacity: [0.5, 0.85, 0.5] }
+            }
             transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
           />
           <motion.div

@@ -185,7 +185,10 @@ describe("ImageCard live forming", () => {
 
   it("renders the finished picture crisp once forming ends", () => {
     const out = html(
-      React.createElement(ImageCard, { forming: false, src: "/api/media/generated/b.jpg" })
+      React.createElement(ImageCard, {
+        forming: false,
+        src: "/api/media/generated/b.jpg",
+      })
     )
     expect(out).not.toContain("data-state")
     expect(out).toContain("blur(0px)")
@@ -202,7 +205,11 @@ describe("ImageCard live forming", () => {
   }
 
   it("shows the forming card while streaming, then lands the picture once", () => {
-    const forming = { type: "data-image-forming", id: "f", data: { id: "f", status: "forming" } }
+    const forming = {
+      type: "data-image-forming",
+      id: "f",
+      data: { id: "f", status: "forming" },
+    }
     expect(agentHtml([forming], true)).toContain('data-state="forming"')
     expect(agentHtml([forming], false)).not.toContain("data-state")
 
@@ -459,7 +466,9 @@ describe("Ghost chat transcript", () => {
     expect(src).not.toContain("border-white/")
     expect(src).not.toContain("text-[15px]")
     expect(src).toMatch(/rounded-\[20px\] bg-\[#1A1A1D\] px-4 py-3\.5/)
-    expect(read("app/globals.css")).toContain("@apply text-[17px] leading-[1.55] text-[#F2F2F3];")
+    expect(read("app/globals.css")).toContain(
+      "@apply text-[17px] leading-[1.55] text-[#F2F2F3];"
+    )
   })
 })
 
@@ -510,9 +519,9 @@ describe("Time dividers", () => {
     expect(formatChatTimestamp(new Date(2025, 11, 11, 16, 39), now)).toBe(
       "Dec 11, 4:39 PM"
     )
-    expect(formatChatTimestamp(new Date(2026, 0, 1, 12, 0), new Date(2026, 0, 2, 9))).toBe(
-      "Yesterday 12:00 PM"
-    )
+    expect(
+      formatChatTimestamp(new Date(2026, 0, 1, 12, 0), new Date(2026, 0, 2, 9))
+    ).toBe("Yesterday 12:00 PM")
   })
 
   it("shows a divider first and after gaps of 10 minutes or more", () => {
@@ -545,9 +554,9 @@ describe("Time dividers", () => {
 
   it("reads createdAt from message metadata", () => {
     const iso = "2026-12-11T16:39:00.000Z"
-    expect(messageCreatedAt({ metadata: { createdAt: iso } as never })?.toISOString()).toBe(
-      iso
-    )
+    expect(
+      messageCreatedAt({ metadata: { createdAt: iso } as never })?.toISOString()
+    ).toBe(iso)
     expect(messageCreatedAt({ metadata: {} })).toBeNull()
     expect(messageCreatedAt({ metadata: { createdAt: "nope" } as never })).toBeNull()
   })
@@ -564,6 +573,8 @@ describe("Time dividers", () => {
   })
 
   it("loads messages with their createdAt timestamp", () => {
-    expect(read("lib/agent/runtime.ts")).toContain("createdAt: row.createdAt.toISOString()")
+    expect(read("lib/agent/runtime.ts")).toContain(
+      "createdAt: row.createdAt.toISOString()"
+    )
   })
 })

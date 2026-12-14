@@ -176,10 +176,12 @@ export function ensureWhisperModel(): Promise<Transcriber> {
 
 function firstTokenId(value: unknown): number | null {
   if (typeof value === "number" || typeof value === "bigint") return Number(value)
-  if (Array.isArray(value)) return value.length ? firstTokenId(value[value.length - 1]) : null
+  if (Array.isArray(value))
+    return value.length ? firstTokenId(value[value.length - 1]) : null
   if (value && typeof value === "object") {
     const tensor = value as { data?: ArrayLike<number | bigint>; tolist?: () => unknown }
-    if (tensor.data && tensor.data.length) return Number(tensor.data[tensor.data.length - 1])
+    if (tensor.data && tensor.data.length)
+      return Number(tensor.data[tensor.data.length - 1])
     if (typeof tensor.tolist === "function") return firstTokenId(tensor.tolist())
   }
   return null
@@ -198,13 +200,18 @@ export async function detectWhisperLanguage(
     const config = model?.generation_config
     const startId = config?.decoder_start_token_id
     const langToId = config?.lang_to_id
-    if (typeof processor !== "function" || typeof model?.generate !== "function") return null
+    if (typeof processor !== "function" || typeof model?.generate !== "function")
+      return null
     if (typeof startId !== "number" || !langToId) return null
     const { Tensor } = await import("@huggingface/transformers")
     const { input_features } = await processor(pcm.slice(0, WHISPER_SAMPLE_RATE * 30))
     const output = await model.generate({
       inputs: input_features,
-      decoder_input_ids: new Tensor("int64", BigInt64Array.from([BigInt(startId)]), [1, 1]),
+      decoder_input_ids: new Tensor(
+        "int64",
+        BigInt64Array.from([BigInt(startId)]),
+        [1, 1]
+      ),
       max_new_tokens: 1,
       return_dict_in_generate: false,
     })
@@ -234,7 +241,9 @@ export async function transcribePcm16k(
     chunk_length_s: 30,
     stride_length_s: 5,
   })
-  const text = (Array.isArray(output) ? output.map((part) => part.text).join(" ") : output.text)
+  const text = (
+    Array.isArray(output) ? output.map((part) => part.text).join(" ") : output.text
+  )
     .replace(/\s+/g, " ")
     .trim()
   return { text, language: options?.language ?? "auto" }

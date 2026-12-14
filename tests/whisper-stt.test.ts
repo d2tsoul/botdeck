@@ -32,7 +32,10 @@ import {
 } from "@/lib/voice/whisper"
 
 const speech = (length = 16_000) =>
-  Float32Array.from({ length }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 16_000))
+  Float32Array.from(
+    { length },
+    (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 16_000)
+  )
 
 const LANG_TO_ID = { "<|en|>": 50259, "<|ru|>": 50263 }
 

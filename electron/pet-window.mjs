@@ -40,7 +40,16 @@ export function computeVirtualWorkArea(workAreas) {
   const minY = Math.min(...areas.map((a) => a.y))
   const maxX = Math.max(...areas.map((a) => a.x + a.width))
   const maxY = Math.max(...areas.map((a) => a.y + a.height))
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY, minX, maxX, minY, maxY }
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY,
+    minX,
+    maxX,
+    minY,
+    maxY,
+  }
 }
 
 // Distance from a point to the nearest point of a rectangle (0 when inside)
@@ -60,7 +69,9 @@ function normalizeDisplays(displays) {
   return displays.flatMap((d) => {
     if (isWorkArea(d)) return [{ bounds: d, workArea: d }]
     if (!d || !isWorkArea(d.workArea)) return []
-    return [{ bounds: isWorkArea(d.bounds) ? d.bounds : d.workArea, workArea: d.workArea }]
+    return [
+      { bounds: isWorkArea(d.bounds) ? d.bounds : d.workArea, workArea: d.workArea },
+    ]
   })
 }
 
@@ -120,7 +131,10 @@ function axisRange(display, displays, size, axis) {
   const seam = (side, pick) => {
     const neighbours = adjacentDisplays(display, displays, side)
     if (neighbours.length === 0) return null
-    return pick(SIDES[side].edge(display.bounds), ...neighbours.map((d) => SIDES[side].facing(d.bounds)))
+    return pick(
+      SIDES[side].edge(display.bounds),
+      ...neighbours.map((d) => SIDES[side].facing(d.bounds))
+    )
   }
   const lowSeam = seam(lowSide, Math.min)
   const highSeam = seam(highSide, Math.max)
@@ -135,7 +149,10 @@ function axisRange(display, displays, size, axis) {
 export function clampPetToDisplays(x, y, size, displaysOrWorkAreas) {
   const displays = normalizeDisplays(displaysOrWorkAreas)
   if (displays.length === 0) {
-    return { x: Math.round(Number.isFinite(x) ? x : 0), y: Math.round(Number.isFinite(y) ? y : 0) }
+    return {
+      x: Math.round(Number.isFinite(x) ? x : 0),
+      y: Math.round(Number.isFinite(y) ? y : 0),
+    }
   }
   const centerX = (Number.isFinite(x) ? x : displays[0].workArea.x) + size.width / 2
   const centerY = (Number.isFinite(y) ? y : displays[0].workArea.y) + size.height / 2
@@ -172,7 +189,13 @@ export function petUrl(baseUrl, petId) {
   return `${baseUrl.replace(/\/+$/, "")}/pet?mode=electron&pet=${encodeURIComponent(petId)}`
 }
 
-export async function createPetWindow({ baseUrl, unlockUrl, petId, preloadPath, workArea }) {
+export async function createPetWindow({
+  baseUrl,
+  unlockUrl,
+  petId,
+  preloadPath,
+  workArea,
+}) {
   const bounds = computeInitialPetBounds(workArea)
   const win = new electron.BrowserWindow({
     ...bounds,
@@ -187,7 +210,11 @@ export async function createPetWindow({ baseUrl, unlockUrl, petId, preloadPath, 
     minimizable: false,
     show: false,
     backgroundColor: "#00000000",
-    webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   })
   // Transparent pixels must never steal clicks, scrolls or hovers from apps
   // underneath; the page turns hit-testing back on over her silhouette only
@@ -205,7 +232,10 @@ export async function createPetWindow({ baseUrl, unlockUrl, petId, preloadPath, 
   win.once("ready-to-show", () => win.showInactive())
 
   if (unlockUrl) {
-    const cookies = await win.webContents.session.cookies.get({ url: baseUrl, name: BROWSER_COOKIE })
+    const cookies = await win.webContents.session.cookies.get({
+      url: baseUrl,
+      name: BROWSER_COOKIE,
+    })
     // /unlock trades the key for the session cookie, then redirects to "/"
     if (cookies.length === 0) await win.loadURL(unlockUrl)
   }

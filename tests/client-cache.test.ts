@@ -17,7 +17,8 @@ import {
   stabilize,
 } from "@/lib/client-cache"
 
-const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8")
+const read = (file: string) =>
+  fs.readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8")
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -201,9 +202,9 @@ describe("structural stabilization for WorkspaceProvider", () => {
     const prev = nav()
     expect(stabilize(prev, { ...nav(), extra: 1 } as never)).not.toBe(prev)
     expect(stabilize(prev, { ...nav(), agents: nav().agents.slice(0, 1) })).not.toBe(prev)
-    expect(
-      stabilize(prev, { ...nav(), agents: [...nav().agents].reverse() })
-    ).not.toBe(prev)
+    expect(stabilize(prev, { ...nav(), agents: [...nav().agents].reverse() })).not.toBe(
+      prev
+    )
   })
 
   it("compares dates by time", () => {
