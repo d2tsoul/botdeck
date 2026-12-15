@@ -428,6 +428,8 @@ type PendingSteer = {
   images: FileUIPart[]
   after: number
   failed?: boolean
+  // The bot can't take it mid-answer: it goes in once this answer ends
+  held?: boolean
 }
 
 function ChatSession({
@@ -560,7 +562,18 @@ function ChatSession({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, text, images }),
     })
-      .then((response) => response.ok)
+      .then(async (response) => {
+        if (!response.ok) return false
+        const body = (await response.json().catch(() => null)) as {
+          held?: unknown
+        } | null
+        if (body?.held === true) {
+          setSteers((queued) =>
+            queued.map((old) => (old.id === id ? { ...old, held: true } : old))
+          )
+        }
+        return true
+      })
       .catch(() => false)
     if (!ok) {
       setSteers((queued) =>
@@ -798,7 +811,7 @@ function ChatSession({
                     key={queued.id}
                     text={queued.text}
                     images={queued.images}
-                    status={queued.failed ? "failed" : "pending"}
+                    status={queued.failed ? "failed" : queued.held ? "held" : "pending"}
                   />
                 ))}
               </div>

@@ -2,6 +2,12 @@
 
 All notable changes to Xiryn are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Claude Code bots now read steers mid-answer.** A steer reaches the bot at its next step and the bot follows it, instead of brushing it off as text a tool printed. A steer sent before the bot has started is written the moment it starts, and one that can't go in until the answer ends says "Will be sent after this answer". Every step of a steer is written to `ghost.log`.
+
 ## [0.7.0] — 2026-11-02
 
 Agent computers your size, agents that only answer to you, and fixes for local models that can't see images.

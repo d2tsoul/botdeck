@@ -335,14 +335,14 @@ export function SteerNote({
 }: {
   text: string
   images?: readonly SteerNoteImage[]
-  status?: "read" | "pending" | "failed"
+  status?: "read" | "pending" | "held" | "failed"
 }) {
   return (
     <div className="flex w-full justify-end">
       <div
         className={cn(
           "flex max-w-[80%] items-start gap-1.5 rounded-2xl bg-[var(--fill)] px-3 py-1.5 text-[13px] leading-snug text-[var(--ink-muted)]",
-          status === "pending" && "opacity-60",
+          (status === "pending" || status === "held") && "opacity-60",
           status === "failed" && "text-red-400"
         )}
       >
@@ -351,9 +351,11 @@ export function SteerNote({
           <span className="font-medium text-[var(--ink)]">
             {status === "pending"
               ? "Steering (not read yet): "
-              : status === "failed"
-                ? "Couldn't steer: "
-                : "You steered: "}
+              : status === "held"
+                ? "Will be sent after this answer: "
+                : status === "failed"
+                  ? "Couldn't steer: "
+                  : "You steered: "}
           </span>
           {text}
           {images.length > 0 && (

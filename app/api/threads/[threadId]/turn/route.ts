@@ -135,7 +135,8 @@ export async function PATCH(
     }))
   )
   if (!steer) return fail("No turn is running.", 409)
-  return Response.json({ queued: true, id: steer.id }, { status: 202 })
+  // held: it waits for this answer to end before the bot sees it
+  return Response.json({ queued: true, id: steer.id, held: steer.held }, { status: 202 })
 }
 
 // Stop the running turn. What was produced so far is kept.

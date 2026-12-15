@@ -19,6 +19,7 @@ import {
   clearHarnessBinaryCache,
   runHarnessTurn,
   streamInputLine,
+  type HarnessSteer,
 } from "@/lib/harnesses/runner"
 
 function openTestDb() {
@@ -184,7 +185,7 @@ describe("PATCH /api/threads/[threadId]/turn", () => {
     const response = await patch({ text: "  also check the logs  " })
     expect(response.status).toBe(202)
     const body = await response.json()
-    expect(body).toEqual({ queued: true, id: expect.any(String) })
+    expect(body).toEqual({ queued: true, id: expect.any(String), held: false })
     expect(run.steers).toEqual([{ id: body.id, text: "also check the logs" }])
     // A normal send while it runs is still refused
     const send = await sendRoute(
@@ -264,6 +265,7 @@ describe("steering an API bot", () => {
     expect(steerRun(threadId, "check the logs", "s1")).toEqual({
       id: "s1",
       text: "check the logs",
+      held: false,
     })
     hold.open()
     const types = (await chunks).map((chunk) => chunk.type)
@@ -620,6 +622,14 @@ rl.on("close", () => {
   }
 }
 
+// The `[xiryn] steer:` lines logged for one steer id, without the prefix
+function steerLog(errors: { mock: { calls: unknown[][] } }, id: string) {
+  return errors.mock.calls
+    .map((call) => String(call[0]))
+    .filter((line) => line.startsWith("[xiryn] steer: ") && line.includes(`id=${id}`))
+    .map((line) => line.slice("[xiryn] steer: ".length))
+}
+
 async function waitFor(check: () => boolean, what: string) {
   for (let i = 0; i < 500; i++) {
     if (check()) return
@@ -641,8 +651,8 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
   it("writes a pushed steer before the first result and reads it on the echo", async () => {
     const cli = echoingClaude(dir)
     const events: string[] = []
-    let push: ((text: string) => boolean) | undefined
-    const onSteerRead = vi.fn((text: string) => events.push(`read ${text}`))
+    let push: ((steer: HarnessSteer) => boolean) | undefined
+    const onSteerRead = vi.fn((id: string) => events.push(`read ${id}`))
     const nextMessage = vi.fn(() => null)
     const done = runHarnessTurn({
       harness: "claude",
@@ -654,10 +664,10 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
       onText: (delta) => events.push(delta.trim()),
     })
     await waitFor(() => events.includes("reply 1"), "the first reply")
-    expect(push?.("check the logs")).toBe(true)
-    await waitFor(() => cli.lines().includes("check the logs"), "the steer in stdin")
-    // Written, but not read: claude hasn't echoed it back yet
-    expect(cli.lines()).toEqual(["build it", "check the logs"])
+    expect(push?.({ id: "s1", text: "check the logs" })).toBe(true)
+    await waitFor(() => cli.lines().length >= 2, "the steer in stdin")
+    // Written with its id on the first line, but not read: no echo yet
+    expect(cli.lines()).toEqual(["build it", "[steer:s1]\ncheck the logs"])
     expect(onSteerRead).not.toHaveBeenCalled()
     cli.release("all")
     const result = await done
@@ -665,22 +675,22 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
     expect(result.text).toBe("reply 1\n\nreply 2")
     // The prompt's own echo is ignored; the steer's is read between replies
     expect(onSteerRead).toHaveBeenCalledTimes(1)
-    expect(events).toEqual(["reply 1", "read check the logs", "reply 2"])
+    expect(events).toEqual(["reply 1", "read s1", "reply 2"])
     // The first result left stdin open for the echo; the next one closed it
     expect(nextMessage).toHaveBeenCalledTimes(1)
     expect(cli.lines()).toEqual([
       "build it",
-      "check the logs",
+      "[steer:s1]\ncheck the logs",
       "result 1",
       "result 2",
       "closed",
     ])
-    expect(push?.("too late")).toBe(false)
+    expect(push?.({ id: "s2", text: "too late" })).toBe(false)
   })
 
   it("closes stdin on the result when no echo is waiting, then refuses pushes", async () => {
     const cli = echoingClaude(dir)
-    let push: ((text: string) => boolean) | undefined
+    let push: ((steer: HarnessSteer) => boolean) | undefined
     const onSteerRead = vi.fn()
     const done = runHarnessTurn({
       harness: "claude",
@@ -691,12 +701,82 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
     })
     cli.release(1)
     await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
-    expect(push?.("after the end")).toBe(false)
+    expect(push?.({ id: "s1", text: "after the end" })).toBe(false)
     cli.release("exit")
     const result = await done
     expect(result.text).toBe("reply 1")
     expect(cli.lines()).toEqual(["hi", "result 1", "closed"])
     expect(onSteerRead).not.toHaveBeenCalled()
+  })
+
+  // claude that answers the first line, then, once a steer comes, echoes
+  // `echoes` (user message contents) before its final reply and result
+  function reshapingClaude(echoes: unknown[]) {
+    const file = path.join(dir, "claude")
+    fs.writeFileSync(
+      file,
+      `#!${process.execPath}
+const out = (event) => process.stdout.write(JSON.stringify(event) + "\\n")
+const say = (text) => out({ type: "assistant", message: { content: [{ type: "text", text }] } })
+let n = 0
+const rl = require("node:readline").createInterface({ input: process.stdin })
+rl.on("line", (line) => {
+  n++
+  if (n === 1) return say("reply 1")
+  for (const content of ${JSON.stringify(echoes)}) out({ type: "user", message: { content } })
+  say("reply 2")
+  out({ type: "result", subtype: "success", result: "reply 2", session_id: "s1" })
+})
+rl.on("close", () => process.exit(0))
+`,
+      { mode: 0o755 }
+    )
+    return file
+  }
+
+  async function steerInto(file: string, steer: HarnessSteer) {
+    const events: string[] = []
+    let push: ((steer: HarnessSteer) => boolean) | undefined
+    const done = runHarnessTurn({
+      harness: "claude",
+      prompt: "build it",
+      binaryPath: file,
+      onSteerReady: (ready) => (push = ready),
+      onSteerRead: (id) => events.push(`read ${id}`),
+      onText: (delta) => events.push(delta.trim()),
+    })
+    await waitFor(() => events.includes("reply 1"), "the first reply")
+    expect(push?.(steer)).toBe(true)
+    const result = await done
+    expect(result.exitCode).toBe(0)
+    return events
+  }
+
+  const image = {
+    type: "image",
+    source: { type: "base64", media_type: "image/png", data: "iVBO" },
+  }
+
+  it("reads an echo by its id when claude rewrites the text and adds image blocks", async () => {
+    const file = reshapingClaude([
+      [{ type: "text", text: "[steer:s1]\nCheck the logs, please." }, image],
+    ])
+    const events = await steerInto(file, { id: "s1", text: "check the logs" })
+    expect(events).toEqual(["reply 1", "read s1", "reply 2"])
+  })
+
+  it("logs an echo that matches no unread steer with 80-character excerpts", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const stray = `[steer:other] ${"y".repeat(200)}`
+    const steer = { id: "s1", text: "x".repeat(200) }
+    const file = reshapingClaude([stray, `[steer:s1]\n${steer.text}`])
+    const events = await steerInto(file, steer)
+    // The stray echo is skipped; the real one is still read
+    expect(events).toEqual(["reply 1", "read s1", "reply 2"])
+    expect(errors).toHaveBeenCalledWith(
+      `[xiryn] steer: echo matched no unread steer: echo=${JSON.stringify(stray.slice(0, 80))} oldest=${JSON.stringify("x".repeat(80))}`
+    )
+    errors.mockRestore()
   })
 
   it("never pushes into agy: the push returns false and writes nothing", async () => {
@@ -707,19 +787,19 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
       `#!/bin/sh\n: > '${log}'\nwhile IFS= read -r line; do printf '%s\\n' "$line" >> '${log}'; done\necho closed >> '${log}'\n`,
       { mode: 0o755 }
     )
-    let push: ((text: string) => boolean) | undefined
+    let push: ((steer: HarnessSteer) => boolean) | undefined
     const result = await runHarnessTurn({
       harness: "agy",
       prompt: "hi",
       binaryPath: file,
       onSteerReady: (ready) => {
         push = ready
-        expect(ready("steer")).toBe(false)
+        expect(ready({ id: "s1", text: "steer" })).toBe(false)
       },
     })
     expect(result.exitCode).toBe(0)
     expect(push).toBeDefined()
-    expect(push?.("steer")).toBe(false)
+    expect(push?.({ id: "s1", text: "steer" })).toBe(false)
     expect(fs.readFileSync(log, "utf8").trim()).toBe("closed")
   })
 })
@@ -760,6 +840,7 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
     expect(steerRun(threadId, "check the logs", "s1")).toEqual({
       id: "s1",
       text: "check the logs",
+      held: false,
     })
     // Written to claude's stdin at once, but not shown until it's read
     expect(run.steers).toEqual([])
@@ -801,7 +882,8 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     cli.release(1)
     await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
-    steerRun(threadId, "one more thing", "late")
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(steerRun(threadId, "one more thing", "late")?.held).toBe(true)
     expect(run.sent).toEqual([])
     expect(run.steers).toEqual([{ id: "late", text: "one more thing" }])
     cli.release("all")
@@ -816,12 +898,78 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
       "the follow-up turn"
     )
     await getActiveRun(threadId)?.ended
+    expect(steerLog(errors, "late")).toEqual([
+      `queued thread=${threadId} run=${run.id} id=late harness=claude`,
+      `held thread=${threadId} run=${run.id} id=late reason=stdin-closed`,
+      `settled thread=${threadId} run=${run.id} id=late into=next-turn`,
+    ])
+    errors.mockRestore()
     const saved = loadMessages(threadId)
     expect(saved[1].parts.some((part) => part.type === "data-steer")).toBe(false)
     expect(saved[2]).toMatchObject({
       role: "user",
       parts: [{ type: "text", text: "one more thing" }],
     })
+  })
+
+  it("pushes a steer queued before onSteerReady exactly once, as soon as the push is ready", async () => {
+    // In auto mode, claude --help is asked first (slowly here), and the
+    // steer comes in meanwhile
+    const file = path.join(dir, "claude")
+    fs.renameSync(file, path.join(dir, "claude-real.js"))
+    fs.writeFileSync(
+      file,
+      `#!${process.execPath}
+if (process.argv.includes("--help")) setTimeout(() => process.exit(0), 200)
+else require(${JSON.stringify(path.join(dir, "claude-real.js"))})
+`,
+      { mode: 0o755 }
+    )
+    current.conn!.db.update(schema.agents).set({ permissionMode: "auto" }).run()
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+    // claude isn't spawned yet: there's no push to write it with
+    expect(run.pushSteer).toBeUndefined()
+    expect(steerRun(threadId, "check the logs", "e1")).toEqual({
+      id: "e1",
+      text: "check the logs",
+      held: false,
+    })
+    expect(run.steers).toEqual([{ id: "e1", text: "check the logs" }])
+    // A retried PATCH before the push is ready gets the same answer
+    expect(steerRun(threadId, "check the logs", "e1")?.held).toBe(false)
+    await waitFor(() => cli.lines().length >= 2, "the steer in stdin")
+    // Written when the push came, not held until the result
+    expect(cli.lines()).not.toContain("result 1")
+    expect(run.steers).toEqual([])
+    expect(run.sent).toEqual([{ id: "e1", text: "check the logs" }])
+    cli.release("all")
+    await run.ended
+
+    const written = cli.lines().filter((line) => String(line).startsWith("[steer:e1]"))
+    expect(written).toHaveLength(1)
+    expect(run.chunks.filter((chunk) => chunk.type === "data-steer")).toHaveLength(1)
+    expect(steerLog(errors, "e1")).toEqual([
+      `queued thread=${threadId} run=${run.id} id=e1 harness=claude`,
+      `held thread=${threadId} run=${run.id} id=e1 reason=no-push-yet`,
+      `pushed thread=${threadId} run=${run.id} id=e1`,
+      "echoed id=e1",
+      `read thread=${threadId} run=${run.id} id=e1`,
+    ])
+    errors.mockRestore()
+  })
+
+  it("answers held: true while the run is closing", async () => {
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await waitFor(() => deltas(run).includes("reply 1"), "the first reply")
+    run.closing = true
+    expect(steerRun(threadId, "after all", "c1")).toEqual({
+      id: "c1",
+      text: "after all",
+      held: true,
+    })
+    expect(run.sent).toEqual([])
+    expect(run.steers).toEqual([{ id: "c1", text: "after all" }])
   })
 
   it("never pushes after a stop, and the stop still ends the run", async () => {
@@ -1050,7 +1198,8 @@ check()
           .map((line) => JSON.parse(line) as string[])
       const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
       await waitFor(() => calls().length === 1, "agy to start")
-      steerRun(threadId, "see this", "s1", [image])
+      // agy can't take it mid-answer: held until this answer ends
+      expect(steerRun(threadId, "see this", "s1", [image])?.held).toBe(true)
       expect(run.steers).toEqual([{ id: "s1", text: "see this", images: [image] }])
       fs.writeFileSync(path.join(dir, "release-all"), "")
       await run.ended
