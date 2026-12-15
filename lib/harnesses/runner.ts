@@ -577,6 +577,8 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSteerReady?: (push: (steer: HarnessSteer) => boolean) => void
   // claude echoed a pushed steer back: it has read it
   onSteerRead?: (id: string) => void
+  // Every result event (claude sends one each time it finishes answering)
+  onResult?: (text: string) => void
 }
 
 export type HarnessSteer = { id: string; text: string; images?: HarnessImage[] }
@@ -735,6 +737,7 @@ function spawnHarnessTurn(
           input.onSteerRead?.(id!)
         } else if (event.type === "result") {
           resultText = event.text
+          input.onResult?.(event.text)
           setSession(event.sessionId)
           imagesFromReply()
           if (inputOpen && unread.length === 0) {

@@ -275,8 +275,18 @@ export function steerRun(
   if (!run || run.done) return null
   // A retried PATCH gets the same answer, and nothing is queued twice
   const queued = [...run.sent, ...run.steers].find((steer) => steer.id === id)
-  if (queued)
-    return { ...queued, held: run.harness !== null && run.steers.includes(queued) }
+  if (queued) {
+    // Still queued: held, unless it only waits for claude's push to be ready
+    const waitsForPush =
+      run.harness === "claude" &&
+      !run.pushSteer &&
+      !run.closing &&
+      !run.controller.signal.aborted
+    return {
+      ...queued,
+      held: run.harness !== null && run.steers.includes(queued) && !waitsForPush,
+    }
+  }
   const steer: Steer = images.length > 0 ? { id, text, images } : { id, text }
   logSteer(run, "queued", id, ` harness=${run.harness ?? "api"}`)
   const reason = pushSteer(run, steer)

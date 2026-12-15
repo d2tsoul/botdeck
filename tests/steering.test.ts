@@ -936,6 +936,8 @@ else require(${JSON.stringify(path.join(dir, "claude-real.js"))})
       held: false,
     })
     expect(run.steers).toEqual([{ id: "e1", text: "check the logs" }])
+    // A retried PATCH before the push is ready gets the same answer
+    expect(steerRun(threadId, "check the logs", "e1")?.held).toBe(false)
     await waitFor(() => cli.lines().length >= 2, "the steer in stdin")
     // Written when the push came, not held until the result
     expect(cli.lines()).not.toContain("result 1")

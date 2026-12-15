@@ -55,9 +55,13 @@ describe.skipIf(!claude || Boolean(process.env.CI))(
           readBeforeResult = !resultSeen
           at(`steer echoed (read) id=${id}`)
         },
-        nextMessage: () => {
+        // Every result, even one nextMessage is skipped on (a steer unread)
+        onResult: () => {
           resultSeen = true
           at("result")
+        },
+        nextMessage: () => {
+          at("nextMessage")
           return null
         },
         onText: (delta) => at(`text ${JSON.stringify(delta.trim().slice(0, 60))}`),
