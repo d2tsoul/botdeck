@@ -10,14 +10,7 @@ import { ContextMeter } from "@/components/ghost/context-meter"
 import { NowPlaying } from "@/components/ghost/now-playing"
 import { SearchButton } from "@/components/ghost/search-button"
 import { BotAvatar } from "@/components/glyph"
-import {
-  COMPANION_PET_IDS,
-  getPetDisplayMeta,
-  useCompanionPet,
-  type CompanionPetControls,
-} from "@/components/pet/desktop-pet-launcher"
 import { useWorkspace } from "@/components/workspace/context"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { toast } from "@/components/ui/toast"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
 import { cn } from "@/lib/utils"
@@ -107,11 +100,8 @@ function useSidebarLayout() {
 
 /* ───────────────────────────── helpers ──────────────────────────── */
 
-const PET_GLYPH = /^pet:[a-z0-9-]+$/
-
 // The grey line under a bot's name in the sidebar
 export function botSubtitle(agent: Pick<NavAgent, "glyph" | "role">): string {
-  if (PET_GLYPH.test(agent.glyph)) return "Desktop companion"
   return agent.role?.trim() || "Personal assistant"
 }
 
@@ -282,11 +272,6 @@ function ResizeHandle({
   )
 }
 
-const POP_CLASS =
-  "w-56 gap-1 rounded-[var(--radius-lg)] bg-[var(--surface)] p-2 text-[13px] text-[var(--ink)] shadow-[var(--shadow-pop)] ring-0"
-const POP_ITEM =
-  "flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2 text-left text-[13px] text-[var(--ink)] transition-colors hover:bg-[var(--fill)] active:bg-[var(--fill-strong)]"
-
 type SidebarUpdate = {
   available: boolean
   latestVersion: string | null
@@ -440,58 +425,6 @@ function UpdateButton({
   )
 }
 
-function DesktopPetRow({ pet }: { pet: CompanionPetControls }) {
-  const [open, setOpen] = React.useState(false)
-  return (
-    <div className="flex items-center gap-2.5 px-2 py-1">
-      <span className={cn("gh-row-text min-w-0 flex-1", !pet.visible && "opacity-40")}>
-        <span className="gh-row-sub">On your desktop</span>
-        <span className="gh-row-title truncate text-[13px] text-[var(--ink)]">
-          {pet.activeMeta.name}
-        </span>
-      </span>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger aria-label="Switch desktop pet" className="gh-btn">
-          Switch
-        </PopoverTrigger>
-        <PopoverContent side="top" align="end" className={POP_CLASS}>
-          <span className="gh-label px-2 pt-1 pb-0.5">Desktop pet</span>
-          {COMPANION_PET_IDS.map((id) => {
-            const meta = getPetDisplayMeta(id)
-            const active = pet.activePetId === id
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  pet.selectPet(id)
-                  setOpen(false)
-                }}
-                className={cn(POP_ITEM, active && "bg-[var(--fill)] font-medium")}
-              >
-                {meta.name}
-                {active && <span className="gh-label">On desktop</span>}
-              </button>
-            )
-          })}
-          <div className="my-1 h-px bg-[var(--track)]" />
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pet.visible}
-            onClick={pet.toggleFloatingPet}
-            className={POP_ITEM}
-          >
-            Show on desktop
-            <span aria-hidden className="gh-toggle" aria-checked={pet.visible} />
-          </button>
-        </PopoverContent>
-      </Popover>
-    </div>
-  )
-}
-
 export const Sidebar = React.memo(function Sidebar({
   onNavigate,
 }: {
@@ -501,7 +434,6 @@ export const Sidebar = React.memo(function Sidebar({
   const update = useUpdateCheck()
   const updateInstaller = useUpdateInstaller(update)
   const pathname = usePathname()
-  const pet = useCompanionPet({ onNavigate })
   const macElectron = useMacElectron()
   const inSheet = onNavigate !== undefined
   const activeThreadId = resolveActiveThreadId(pathname, nav)
@@ -736,8 +668,6 @@ export const Sidebar = React.memo(function Sidebar({
         <div data-slot="sidebar-now-playing" className="w-full empty:hidden">
           <NowPlaying className="w-full" />
         </div>
-
-        <DesktopPetRow pet={pet} />
 
         {update?.available && (
           <div className="px-2">
