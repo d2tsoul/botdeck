@@ -46,6 +46,11 @@ export function startVoiceCall(detail: VoiceCallDetail, target: EventTarget = wi
 
 type Picture = { id: string; file: File; preview: string }
 
+// While a bot answers, Steer shows (and Return steers) with text or pictures
+export function steerReady(steering: boolean, text: string, pictureCount: number) {
+  return steering && (!!text.trim() || pictureCount > 0)
+}
+
 // Saves one picture through POST /api/attachments
 async function uploadPicture(file: File): Promise<FileUIPart> {
   const form = new FormData()
@@ -264,9 +269,12 @@ export function Composer({
   // Returning false keeps the draft (e.g. a CLI must be installed first)
   onSend: (text: string, files?: FileUIPart[]) => boolean | void
   onStop: () => void
-  // While busy, Return sends here instead: a message for the running turn.
-  // Resolving false gives the text back to the composer.
-  onSteer?: (text: string) => boolean | void | Promise<boolean | void>
+  // While busy, Return sends here instead: a message (text, pictures or both)
+  // for the running turn. Resolving false gives the text back to the composer.
+  onSteer?: (steer: {
+    text: string
+    images?: FileUIPart[]
+  }) => boolean | void | Promise<boolean | void>
   members?: AgentLite[]
   addressee?: AgentLite
   onAddresseeChange?: (agentId: string) => void
@@ -360,8 +368,9 @@ export function Composer({
   }
 
   const steering = busy && !!onSteer
-  // Steering is text only; a new message can be pictures alone
-  const canSend = !!text.trim() || (!busy && pictures.length > 0)
+  // A steer or a new message can be text, pictures or both
+  const canSteer = steerReady(steering, text, pictures.length)
+  const canSend = !!text.trim() || (!busy && pictures.length > 0) || canSteer
   const submit = () => {
     const value = text.trim()
     if (!canSend || disabled || uploading || (busy && !onSteer)) return
@@ -369,8 +378,27 @@ export function Composer({
       spokenAfter.current = null
       dictation.cancel()
     }
-    if (busy) {
-      void Promise.resolve(onSteer?.(value)).then((ok) => {
+    if (busy && pictures.length > 0) {
+      // The draft and thumbnails stay until the pictures are saved and the
+      // turn takes the steer
+      setUploading(true)
+      void Promise.all(pictures.map((picture) => uploadPicture(picture.file)))
+        .then(async (images) => {
+          if ((await onSteer?.({ text: value, images })) === false) return
+          setText((current) => (current.trim() === value ? "" : current))
+          clearPictures()
+        })
+        .catch((error: unknown) =>
+          toast.add({
+            type: "error",
+            title:
+              error instanceof Error ? error.message : "Couldn't upload the picture.",
+          })
+        )
+        .finally(() => setUploading(false))
+      return
+    } else if (busy) {
+      void Promise.resolve(onSteer?.({ text: value })).then((ok) => {
         if (ok === false)
           setText((current) => (current ? `${value}\n\n${current}` : value))
       })
@@ -575,7 +603,7 @@ export function Composer({
           )}
           <ComposerSendControls
             busy={busy}
-            canSteer={steering && !!text.trim()}
+            canSteer={canSteer}
             onSteer={submit}
             onSend={submit}
             onStop={onStop}

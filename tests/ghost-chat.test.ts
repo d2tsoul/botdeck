@@ -24,6 +24,7 @@ import { TodoList, todoSummary, type TodoStep } from "@/components/ghost/todo-li
 import {
   COMPOSER_HINT,
   ComposerSendControls,
+  steerReady,
   startVoiceCall,
   VOICE_CALL_EVENT,
   type VoiceCallDetail,
@@ -407,10 +408,25 @@ describe("Composer", () => {
     )
   })
 
+  it("shows Steer while busy with a picture and no text", () => {
+    expect(steerReady(true, "", 1)).toBe(true)
+    expect(steerReady(true, "  ", 0)).toBe(false)
+    expect(steerReady(false, "", 1)).toBe(false)
+    const out = sendControls({ busy: true, canSteer: steerReady(true, "", 1) })
+    expect(out).toContain('aria-label="Steer the current answer"')
+  })
+
+  it("wires canSteer to text or pictures in the composer source", () => {
+    const src = read("components/thread/composer.tsx")
+    expect(src).toContain("canSteer={canSteer}")
+    expect(src).toContain("steerReady(steering, text, pictures.length)")
+    expect(src).toContain("steering && (!!text.trim() || pictureCount > 0)")
+  })
+
   it("wires Steer to submit only while steering with text, in the quiet look", () => {
     const src = read("components/thread/composer.tsx")
     expect(src).toContain("onSteer={submit}")
-    expect(src).toContain("canSteer={steering && !!text.trim()}")
+    expect(src).toContain("canSteer={canSteer}")
     const out = sendControls({ busy: true, canSteer: true })
     const steerButton = out.slice(0, out.indexOf('aria-label="Stop the agent"'))
     expect(steerButton).not.toMatch(/blue|accent/)
