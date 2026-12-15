@@ -94,6 +94,8 @@ export const threads = sqliteTable(
     externalSessionId: text("external_session_id"),
     // Swiped away from the Threads list; null while active
     archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
+    // Set once this thread's messages were merged into its owner's one chat
+    mergedIntoThreadId: text("merged_into_thread_id"),
     activeAt: timestamp(),
     createdAt: timestamp(),
   },
@@ -115,6 +117,8 @@ export const messages = sqliteTable(
     role: text({ enum: ["user", "assistant", "system"] }).notNull(),
     parts: text({ mode: "json" }).notNull().$type<unknown[]>(),
     metadata: text({ mode: "json" }).$type<Record<string, unknown>>(),
+    // The thread this message was in before the one-chat merge, for undo
+    originalThreadId: text("original_thread_id"),
     createdAt: timestamp(),
   },
   (t) => [index("messages_thread_idx").on(t.threadId, t.createdAt)]

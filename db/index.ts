@@ -2,8 +2,10 @@ import fs from "node:fs"
 import path from "node:path"
 
 import Database from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+
+import { mergeIntoOneChat } from "@/lib/one-chat"
 
 import * as schema from "./schema"
 
@@ -14,7 +16,13 @@ export const DATA_DIR = path.resolve(
 )
 export const DB_PATH = path.join(DATA_DIR, "xiryn.db")
 
-function open() {
+// Spelled out rather than inferred from `open()`, which hands the database to
+// `mergeIntoOneChat(db: DB)` and would otherwise make the type circular
+export type DB = BetterSQLite3Database<typeof schema> & {
+  $client: Database.Database
+}
+
+function open(): { sqlite: Database.Database; db: DB } {
   fs.mkdirSync(DATA_DIR, { recursive: true })
 
   const sqlite = new Database(DB_PATH)
@@ -35,6 +43,9 @@ function open() {
       "migrations"
     ),
   })
+  // Folds every bot's and squad's old threads into its one chat; a no-op
+  // once done
+  mergeIntoOneChat(db)
 
   return { sqlite, db }
 }
@@ -61,6 +72,5 @@ function lazy<T extends object>(get: () => T): T {
   })
 }
 
-export type DB = ReturnType<typeof open>["db"]
 export const db: DB = lazy(() => connect().db)
 export const sqlite = lazy(() => connect().sqlite)

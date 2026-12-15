@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 
-import { and, desc, eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { db } from "@/db"
@@ -17,6 +17,7 @@ import { getSetting, setSetting } from "@/lib/config"
 import { getApproval, type Approval, type VaultItemView } from "@/lib/vault"
 import { answerPayment, answerSecret, type VaultMarker } from "@/lib/vault-requests"
 import { getTakeoverLink } from "@/lib/workstation"
+import { ensureCanonicalAgentThread, ensureCanonicalSquadThread } from "@/lib/workers"
 import { resolveModelSpec } from "@/lib/providers/registry"
 import {
   callTelegram,
@@ -339,7 +340,7 @@ async function handle(token: string, update: TgUpdate) {
       await say(
         token,
         message.chat.id,
-        `**Paired.** This Telegram account now controls your Xiryn.\n\nJust write a message to talk to your agent. Use /agents to switch agents or squads, /new for a fresh thread, /stop to interrupt.`
+        `**Paired.** This Telegram account now controls your Xiryn.\n\nJust write a message to talk to your agent. Use /agents to switch agents or squads, /stop to interrupt.`
       )
       state.failedPairs = 0
       await sendAgentPicker(token, message.chat.id)
@@ -406,7 +407,11 @@ async function handle(token: string, update: TgUpdate) {
       case "use":
         return sendAgentPicker(token, message.chat.id)
       case "new":
-        return newThread(token, message.chat.id)
+        return say(
+          token,
+          message.chat.id,
+          "Each bot keeps one ongoing chat, so there is nothing new to start. Just write your message."
+        )
       case "stop": {
         const target = getTarget()
         const stopped = target.threadId ? stopRun(target.threadId) : false
@@ -428,12 +433,11 @@ function helpText() {
     "Write a message and your current agent answers, working on its own workstation while your computer keeps running Xiryn.",
     "",
     "/agents — pick an agent or squad",
-    "/new — start a fresh thread",
     "/stop — interrupt the agent",
     "/status — what's running",
     "",
     "In a squad, start with `@Name` to address a specific member.",
-    "Threads you start here also appear in the Xiryn app on your computer.",
+    "Each bot keeps one ongoing chat, the same one you see in the Xiryn app on your computer.",
   ].join("\n")
 }
 
@@ -509,13 +513,13 @@ async function handleCallback(token: string, query: TgCallbackQuery) {
   if (kind === "a") {
     const agent = db.select().from(agents).where(eq(agents.id, id)).get()
     if (agent) {
-      setTarget({ agentId: agent.id, threadId: latestThread({ agentId: agent.id }) })
+      setTarget({ agentId: agent.id, threadId: oneChat({ agentId: agent.id }) })
       label = `${agent.name} — ${agent.role}`
     }
   } else {
     const squad = db.select().from(squads).where(eq(squads.id, id)).get()
     if (squad) {
-      setTarget({ squadId: squad.id, threadId: latestThread({ squadId: squad.id }) })
+      setTarget({ squadId: squad.id, threadId: oneChat({ squadId: squad.id }) })
       label = `squad ${squad.name}`
     }
   }
@@ -529,35 +533,16 @@ async function handleCallback(token: string, query: TgCallbackQuery) {
       token,
       chatId,
       query.message.message_id,
-      `Now talking to <b>${escape(label)}</b>. Continuing its latest thread — /new starts a fresh one.`
+      `Now talking to <b>${escape(label)}</b>. Continuing its one ongoing chat.`
     )
   }
 }
 
-function latestThread(owner: { agentId?: string; squadId?: string }) {
-  const row = db
-    .select({ id: threads.id })
-    .from(threads)
-    .where(
-      owner.agentId
-        ? eq(threads.agentId, owner.agentId)
-        : eq(threads.squadId, owner.squadId!)
-    )
-    .orderBy(desc(threads.activeAt))
-    .get()
-  return row?.id
-}
-
-async function newThread(token: string, chatId: number) {
-  const target = resolveTarget()
-  if (!target) return sendAgentPicker(token, chatId)
-  const [thread] = db
-    .insert(threads)
-    .values({ agentId: target.agentId ?? null, squadId: target.squadId ?? null })
-    .returning({ id: threads.id })
-    .all()
-  setTarget({ ...target, threadId: thread.id })
-  await say(token, chatId, "🆕 Fresh thread. What's next?")
+// The target's one ongoing chat
+function oneChat(owner: { agentId?: string; squadId?: string }) {
+  return owner.squadId
+    ? ensureCanonicalSquadThread(owner.squadId).id
+    : ensureCanonicalAgentThread(owner.agentId!).id
 }
 
 // The current target, falling back to the only agent when there is one
@@ -579,7 +564,7 @@ function resolveTarget(): Target | null {
   if (all.length === 1) {
     const fallback = {
       agentId: all[0].id,
-      threadId: latestThread({ agentId: all[0].id }),
+      threadId: oneChat({ agentId: all[0].id }),
     }
     setTarget(fallback)
     return fallback
@@ -667,20 +652,9 @@ async function converse(
     }
   }
 
-  // Keep using the current thread unless it was deleted
-  let threadId = target.threadId
-  if (
-    !threadId ||
-    !db.select({ id: threads.id }).from(threads).where(eq(threads.id, threadId)).get()
-  ) {
-    const [thread] = db
-      .insert(threads)
-      .values({ agentId: target.agentId ?? null, squadId: target.squadId ?? null })
-      .returning({ id: threads.id })
-      .all()
-    threadId = thread.id
-    setTarget({ ...target, threadId })
-  }
+  // Every message goes to the target's one ongoing chat
+  const threadId = oneChat(target)
+  if (target.threadId !== threadId) setTarget({ ...target, threadId })
 
   const message = {
     id: nanoid(),

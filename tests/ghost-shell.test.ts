@@ -406,26 +406,26 @@ describe("Sidebar", () => {
     expect(botSubtitle({ glyph: "x", role: " " })).toBe("Personal assistant")
   })
 
-  it("filters bots by name or role and threads by title", () => {
+  it("filters bots by name or role", () => {
     const agents = [
       agent({ name: "Mira", role: "Research" }),
       agent({ id: "a2", name: "Vega", role: "Travel" }),
     ]
-    const threads = [
-      { title: "Trip to Rome" },
-      { title: "Reading list" },
-      { title: null },
-    ]
-    expect(filterSidebar(agents, threads, "")).toEqual({ agents, threads: [] })
-    expect(filterSidebar(agents, threads, "  TRAV ").agents.map((a) => a.name)).toEqual([
-      "Vega",
-    ])
-    expect(filterSidebar(agents, threads, "search").agents.map((a) => a.name)).toEqual([
-      "Mira",
-    ])
-    expect(filterSidebar(agents, threads, "read").threads).toEqual([
-      { title: "Reading list" },
-    ])
+    expect(filterSidebar(agents, "")).toEqual({ agents })
+    expect(filterSidebar(agents, "  TRAV ").agents.map((a) => a.name)).toEqual(["Vega"])
+    expect(filterSidebar(agents, "search").agents.map((a) => a.name)).toEqual(["Mira"])
+    expect(filterSidebar(agents, "rome")).toEqual({ agents: [] })
+    expect(filterSidebar(agents, "")).not.toHaveProperty("threads")
+  })
+
+  it("has no Threads section and searches bots only", () => {
+    const sidebar = read("components/workspace/sidebar.tsx")
+    expect(sidebar).toContain('placeholder="Search bots"')
+    expect(sidebar).not.toContain(">Threads<")
+    expect(sidebar).not.toContain("nav.threads")
+    expect(read("components/workspace/command-palette.tsx")).not.toContain(
+      'heading="Threads"'
+    )
   })
 
   it("picks the avatar: upload, then letter, legacy pet:gpt-chan glyphs included", () => {
@@ -625,12 +625,12 @@ describe("GHO-189 screen alignment", () => {
     }
   })
 
-  it("has no + on Working, only the 32px New chat + on Threads", () => {
+  it("has no + on Working and no New chat", () => {
     const panel = read("components/workbench/activity-panel.tsx")
     expect(panel).not.toContain(
       'aria-label={spawnOpen ? "Close spawn worker" : "Spawn worker"}'
     )
-    expect(panel).toContain('"grid size-8 place-items-center rounded-full bg-[#222226]')
+    expect(panel).not.toContain("New chat")
   })
 
   it("offers Model, Voice and Permissions as matching Ghost dropdowns in the bot modal", () => {

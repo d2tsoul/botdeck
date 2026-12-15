@@ -322,9 +322,9 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
         <Step n={4} title="Talk from anywhere" done={paired} active={paired}>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             Message the bot like you would message the agent here. <Code>/agents</Code>{" "}
-            switches agent or squad, <Code>/new</Code> starts a fresh thread,{" "}
-            <Code>/stop</Code> interrupts. Threads started from Telegram show up in this
-            app too. Xiryn has to be running on this computer for the bot to answer.
+            switches agent or squad, <Code>/stop</Code> interrupts. Each bot keeps one
+            ongoing chat, the same one you see in this app. Xiryn has to be running on
+            this computer for the bot to answer.
           </p>
         </Step>
       </ol>

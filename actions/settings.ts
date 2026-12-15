@@ -135,7 +135,7 @@ export async function getGhostSettings(): Promise<GhostSettings> {
       language: readEnum("ghost.language", ["English", "Russian"] as const, "English"),
       returnSends: readToggle("ghost.return_sends", true),
       showTodoList: readToggle("ghost.show_todo_list", true),
-      autoCompact: readToggle("ghost.auto_compact", false),
+      autoCompact: readToggle("ghost.auto_compact", true),
     },
     voice: {
       elevenLabsApiKey: {

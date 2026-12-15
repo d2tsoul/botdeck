@@ -215,6 +215,71 @@ export function TimeDivider({ date, now }: { date: Date; now?: Date }) {
   )
 }
 
+// Where an old thread started, once threads were merged into one chat
+export function threadDividerOf(
+  message: Pick<XirynMessage, "role" | "parts">
+): { title: string | null; startedAt: Date | null } | null {
+  if (message.role !== "system") return null
+  const part = (message.parts as { type?: string; data?: unknown }[]).find(
+    (p) => p.type === "data-thread-divider"
+  )
+  if (!part) return null
+  const data = (part.data ?? {}) as { title?: unknown; startedAt?: unknown }
+  const startedAt = typeof data.startedAt === "string" ? new Date(data.startedAt) : null
+  return {
+    title: typeof data.title === "string" && data.title.trim() ? data.title : null,
+    startedAt: startedAt && !Number.isNaN(startedAt.getTime()) ? startedAt : null,
+  }
+}
+
+export function ThreadDivider({
+  title,
+  startedAt,
+  now,
+}: {
+  title: string | null
+  startedAt: Date | null
+  now?: Date
+}) {
+  return (
+    <div
+      data-slot="thread-divider"
+      className="flex items-center gap-3 py-2 text-[12px] text-[#9A9AA0] select-none"
+    >
+      <span aria-hidden className="h-px flex-1 bg-[var(--line,#2A2A2E)]" />
+      <span className="truncate">
+        {[startedAt && formatChatTimestamp(startedAt, now), title]
+          .filter(Boolean)
+          .join(" · ") || "Earlier chat"}
+      </span>
+      <span aria-hidden className="h-px flex-1 bg-[var(--line,#2A2A2E)]" />
+    </div>
+  )
+}
+
+// Loads the page of messages before the first one once the top of the chat
+// scrolls into view
+function LoadOlder({ onLoad }: { onLoad: () => Promise<unknown> }) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const [loading, setLoading] = React.useState(false)
+  React.useEffect(() => {
+    const node = ref.current
+    if (!node || loading) return
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      setLoading(true)
+      void onLoad().finally(() => setLoading(false))
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [onLoad, loading])
+  return (
+    <div ref={ref} className="py-2 text-center text-[12px] text-[#9A9AA0]">
+      {loading ? "Loading earlier messages…" : "\u00a0"}
+    </div>
+  )
+}
+
 // 29kB, 1.2MB; the file type when the size isn't known
 export function fileCardDetail(file: {
   filename?: string
@@ -992,6 +1057,7 @@ export function Transcript({
   isSquad,
   empty,
   footer,
+  onLoadOlder,
 }: {
   messages: XirynMessage[]
   members: AgentLite[]
@@ -999,6 +1065,8 @@ export function Transcript({
   isSquad: boolean
   empty: React.ReactNode
   footer?: React.ReactNode
+  // Set while older messages are left to load
+  onLoadOlder?: () => Promise<unknown>
 }) {
   const busy = status === "submitted" || status === "streaming"
   const last = messages[messages.length - 1]
@@ -1008,7 +1076,10 @@ export function Transcript({
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
       <StickToBottom.Content className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
+        {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
         {messages.map((message, index) => {
+          const threadDivider = threadDividerOf(message)
+          if (threadDivider) return <ThreadDivider key={message.id} {...threadDivider} />
           const voiceMs = voiceCallDuration(message)
           const divider = dividers[index]
           const body =
