@@ -374,12 +374,12 @@ describe("Composer", () => {
       })
     )
 
-  it("shows Send with Stop next to it while busy, and nothing named steer", () => {
+  it("shows only Stop while busy, and nothing named steer", () => {
     const out = sendControls({ busy: true })
-    const send = out.indexOf('aria-label="Send"')
-    const stop = out.indexOf('aria-label="Stop the agent"')
-    expect(send).toBeGreaterThanOrEqual(0)
-    expect(stop).toBeGreaterThan(send)
+    expect(out).toContain('aria-label="Stop the agent"')
+    expect(out).not.toContain('aria-label="Send"')
+    expect(out.match(/<button/g)).toHaveLength(1)
+    expect(out).toMatch(/data-testid="composer-send".*data-testid="composer-stop"/s)
     expect(out).not.toMatch(/(aria-label|title)="[^"]*steer/i)
   })
 
@@ -389,10 +389,27 @@ describe("Composer", () => {
     expect(out).not.toContain("Stop the agent")
   })
 
-  it("disables Send but never Stop when the composer is disabled", () => {
+  it("never disables Stop, even when the composer is disabled", () => {
     const out = sendControls({ busy: true, disabled: true })
-    expect(out).toMatch(/<button[^>]*aria-label="Send"[^>]*disabled=""/)
+    expect(out).toContain('aria-label="Stop the agent"')
     expect(out).not.toMatch(/<button[^>]*aria-label="Stop the agent"[^>]*disabled=""/)
+    expect(out).not.toContain('aria-label="Send"')
+  })
+
+  it("disables Send when idle and the composer is disabled", () => {
+    const out = sendControls({ busy: false, disabled: true })
+    expect(out).toMatch(/<button[^>]*aria-label="Send"[^>]*disabled=""/)
+    expect(out).not.toContain("composer-stop")
+  })
+
+  it("keeps Send and Stop in one fixed 40px slot that swaps with a short crossfade", () => {
+    const src = read("components/thread/composer.tsx")
+    const controls = src.slice(src.indexOf("export function ComposerSendControls"))
+    expect(controls).toMatch(/data-testid="composer-send" className="[^"]*size-10 shrink-0/)
+    expect(controls).toContain("<AnimatePresence")
+    expect(controls).toContain("useReducedMotion()")
+    expect(controls).toMatch(/duration: reduce \? 0 : 0\.15/)
+    expect(controls).not.toContain("Stop sits next to it")
   })
 
   it("keeps the normal placeholder and hint while busy, sending mid-answer to onSteer", () => {

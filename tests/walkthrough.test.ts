@@ -232,6 +232,21 @@ describe("scripts/walkthrough.mjs", () => {
     expect(composer).toContain('data-testid="composer"')
   })
 
+  it("checks in stop that the send slot holds only Stop while busy and saves stop-busy.png", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const step = script.slice(script.indexOf('name: "stop"'), script.indexOf('name: "issues"'))
+    expect(step).toContain("stop-busy.png")
+    expect(step).toContain('expectOneSendSlotButton("Stop the agent")')
+    expect(step.indexOf('expectOneSendSlotButton("Stop the agent")')).toBeLessThan(
+      step.indexOf('measure(\n          "stop"')
+    )
+    expect(step.lastIndexOf('expectOneSendSlotButton("Send")')).toBeGreaterThan(
+      step.indexOf('measure(\n          "stop"')
+    )
+    expect(script).toContain(`page.locator('[data-testid="composer-send"] button')`)
+    expect(script).toMatch(/\(await buttons\.count\(\)\) === 1/)
+  })
+
   it("checks in milestone-filter, right after move-issue, that the label fits or ellipsizes", () => {
     const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
     const moveIssue = script.indexOf('name: "move-issue"')

@@ -333,6 +333,18 @@ function buildSteps(ctx) {
     if (viaEnter) await input.press("Enter")
     else await testId(page, "composer-send").click()
   }
+  // The send slot holds exactly one button: Send when idle, Stop while busy
+  const expectOneSendSlotButton = (label) =>
+    waitFor(
+      async () => {
+        const buttons = page.locator('[data-testid="composer-send"] button')
+        return (
+          (await buttons.count()) === 1 &&
+          (await buttons.first().getAttribute("aria-label")) === label
+        )
+      },
+      { timeoutMs: 5_000, what: `one "${label}" button in the send slot` }
+    )
 
   return [
     {
@@ -402,6 +414,8 @@ function buildSteps(ctx) {
           bottom <= innerHeight,
           `the composer ends at ${bottom}px, below the window's innerHeight of ${innerHeight}px`
         )
+        // Idle: the send slot holds only Send
+        await expectOneSendSlotButton("Send")
       },
     },
     {
@@ -412,6 +426,15 @@ function buildSteps(ctx) {
         // Step one streams for ~4 s; send again while it is still going
         await testId(page, "composer-stop").first().waitFor()
         await sleep(1_500)
+        // While it answers, Stop replaces Send; Return still sends
+        assert(
+          await testId(page, "composer-stop").first().isVisible(),
+          "the answer ended before the mid-answer send"
+        )
+        assert(
+          !(await page.locator('button[aria-label="Send"]').first().isVisible()),
+          "Send shows next to Stop while the bot answers"
+        )
         await send(MID_ANSWER_TEXT, { viaEnter: true })
         // It shows as a plain user message while the answer still runs
         await testId(page, "user-message")
@@ -514,12 +537,16 @@ function buildSteps(ctx) {
         while ((await remove.count()) > 0) await remove.first().click()
         await send("Walkthrough, list the issues and then stop.")
         await testId(page, "composer-stop").first().waitFor()
+        // Busy: the send slot holds only Stop
+        await expectOneSendSlotButton("Stop the agent")
+        await captureWindow(electronApp, path.join(ctx.outDir, "stop-busy.png"))
         await measure(
           "stop",
           { css: '[data-testid="composer-stop"] button' },
           { gone: '[data-testid="composer-stop"]' }
         )
         await testId(page, "composer-send").first().waitFor()
+        await expectOneSendSlotButton("Send")
       },
     },
     {
