@@ -25,6 +25,8 @@ export type HarnessStreamEvent =
   | { type: "image"; path: string }
   // An image tool (agy's `image-generator` subagent / `generate_image`) started
   | { type: "image-start"; prompt?: string }
+  // claude (`--replay-user-messages`): a user message it took in from stdin
+  | { type: "user-echo"; text: string }
 
 const HARNESS_PREFIX = "harness:"
 
@@ -110,7 +112,8 @@ export function buildHarnessArgs({
   }
   // The prompt goes in on stdin as stream-json (never as an argument, so a
   // prompt starting with `-` can't be read as a flag), and steering can
-  // follow it in the same session
+  // follow it in the same session. Each stdin message is echoed back once
+  // claude takes it in, which is when a steer counts as read
   const args = [
     "-p",
     "--output-format",
@@ -118,6 +121,7 @@ export function buildHarnessArgs({
     "--verbose",
     "--input-format",
     "stream-json",
+    "--replay-user-messages",
   ]
   const permission = claudePermissionFlag(permissionMode)
   if (permission) args.push("--permission-mode", permission)
@@ -385,6 +389,18 @@ export function parseHarnessStreamLine(
     case "init":
       return sessionId ? [{ type: "session", sessionId }] : []
 
+    // claude: {"type":"user","message":{"content":"…"}}, a stdin message
+    // echoed back; tool results come as user lines too and are skipped
+    case "user": {
+      if (harness !== "claude") return []
+      const content = (event.message as Json | undefined)?.content
+      if (typeof content === "string") return [{ type: "user-echo", text: content }]
+      if (!Array.isArray(content)) return []
+      const types = content.map((block) => (block as Json | null)?.type)
+      if (!types.includes("text") || types.includes("tool_result")) return []
+      return [{ type: "user-echo", text: textOfContent(content) }]
+    }
+
     // claude: {"type":"assistant","message":{"content":[{"type":"text",…}]}}
     case "assistant": {
       const message = event.message as Json | undefined
@@ -555,6 +571,11 @@ export type HarnessTurnInput = HarnessArgsInput & {
   // claude only: asked each time claude finishes answering, for the next
   // message in the same session; null (or no callback) ends the turn
   nextMessage?: () => string | null
+  // Hands over a push that writes a steer to claude's stdin right away; it
+  // returns false (and writes nothing) once stdin is closed, and always for agy
+  onSteerReady?: (push: (text: string) => boolean) => void
+  // claude echoed a pushed steer back: it has read it
+  onSteerRead?: (text: string) => void
 }
 
 export type HarnessTurnResult = {
@@ -618,6 +639,14 @@ function spawnHarnessTurn(
       child.stdin?.end()
     }
     if (streamInput) child.stdin?.write(streamInputLine(input.prompt, input.images))
+    // Pushed steers claude hasn't echoed back yet; stdin stays open for them
+    const unread: string[] = []
+    input.onSteerReady?.((steer) => {
+      if (!inputOpen) return false
+      child.stdin?.write(streamInputLine(steer))
+      unread.push(steer)
+      return true
+    })
 
     let text = ""
     let resultText = ""
@@ -661,11 +690,16 @@ function spawnHarnessTurn(
           if (imagePending) continue
           imagePending = true
           onImageStart?.(event.prompt)
+        } else if (event.type === "user-echo") {
+          const at = unread.indexOf(event.text)
+          if (at === -1) continue
+          unread.splice(at, 1)
+          input.onSteerRead?.(event.text)
         } else if (event.type === "result") {
           resultText = event.text
           setSession(event.sessionId)
           imagesFromReply()
-          if (inputOpen) {
+          if (inputOpen && unread.length === 0) {
             const next = input.nextMessage?.()
             if (next) child.stdin?.write(streamInputLine(next))
             else endInput()

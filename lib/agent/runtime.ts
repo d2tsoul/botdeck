@@ -91,6 +91,11 @@ type Run = {
   end: () => void
   // Messages the person sent while the run works, not yet read by the agent
   steers: Steer[]
+  // Steers already written to a Claude Code run, waiting for it to read them
+  sent: Steer[]
+  // Claude Code only: writes a steer into the running session right away;
+  // false when it can't take one any more
+  pushSteer?: (steer: Steer) => boolean
   // Set once the run stops taking steering: what's left goes to the next turn
   closing: boolean
   // Who answers and on what, for a turn started from leftover steering
@@ -214,10 +219,11 @@ export function subscribe(run: Run) {
 export function steerRun(threadId: string, text: string, id = nanoid()): Steer | null {
   const run = getActiveRun(threadId)
   if (!run || run.closing) return null
-  const queued = run.steers.find((steer) => steer.id === id)
+  const queued = [...run.sent, ...run.steers].find((steer) => steer.id === id)
   if (queued) return queued
   const steer = { id, text }
-  run.steers.push(steer)
+  if (!run.controller.signal.aborted && run.pushSteer?.(steer)) run.sent.push(steer)
+  else run.steers.push(steer)
   return steer
 }
 
@@ -225,7 +231,8 @@ export function steerRun(threadId: string, text: string, id = nanoid()): Steer |
 // Steering nobody read is never lost: it becomes the next turn's message.
 export function settleSteers(run: Run) {
   run.closing = true
-  const left = run.steers.splice(0)
+  run.pushSteer = undefined
+  const left = [...run.sent.splice(0), ...run.steers.splice(0)]
   if (left.length === 0) return
   const message: XirynMessage = {
     id: nanoid(),
@@ -790,6 +797,7 @@ function createRun(threadId: string, next: Run["next"]): Run {
   let end = () => {}
   const run: Run = {
     steers: [],
+    sent: [],
     closing: false,
     next,
     id: nanoid(),
@@ -1478,25 +1486,41 @@ function startHarnessRun({
     const pieces: ({ kind: "text"; text: string } | { kind: "steer"; steer: Steer })[] =
       []
     let pieceText = ""
-    // Claude Code takes steering in the same session once it finishes a
-    // step; agy can't, so its steering starts the next turn
-    const nextMessage =
-      harness.harness === "claude"
-        ? () => {
-            if (run.controller.signal.aborted) return null
-            const steers = run.steers.splice(0)
-            if (steers.length === 0) return null
-            if (textId) publish(run, { type: "text-end", id: textId })
-            textId = null
-            pieces.push({ kind: "text", text: pieceText })
-            pieceText = ""
-            for (const steer of steers) {
-              publish(run, steerPart(steer))
-              pieces.push({ kind: "steer", steer })
-            }
-            return steerPrompt(steers.map((steer) => steer.text).join("\n\n"))
-          }
-        : undefined
+    // Ends the text so far and shows the steering the agent just read
+    const markRead = (steers: Steer[]) => {
+      if (textId) publish(run, { type: "text-end", id: textId })
+      textId = null
+      pieces.push({ kind: "text", text: pieceText })
+      pieceText = ""
+      for (const steer of steers) {
+        publish(run, steerPart(steer))
+        pieces.push({ kind: "steer", steer })
+      }
+    }
+    // Claude Code gets steering written to its stdin right away and reads it
+    // at its next step; steering it couldn't take goes in once it finishes
+    // answering. agy can't take any, so its steering starts the next turn
+    const claude = harness.harness === "claude"
+    const nextMessage = claude
+      ? () => {
+          if (run.controller.signal.aborted) return null
+          const steers = run.steers.splice(0)
+          if (steers.length === 0) return null
+          markRead(steers)
+          return steerPrompt(steers.map((steer) => steer.text).join("\n\n"))
+        }
+      : undefined
+    const onSteerReady = claude
+      ? (push: (text: string) => boolean) => {
+          run.pushSteer = (steer) => push(steerPrompt(steer.text))
+        }
+      : undefined
+    // Shown only once claude echoes it back, never when it's written
+    const onSteerRead = (text: string) => {
+      const at = run.sent.findIndex((steer) => steerPrompt(steer.text) === text)
+      if (at === -1) return
+      markRead(run.sent.splice(at, 1))
+    }
     const publishForming = (
       id: string,
       data: { prompt?: string; status: "forming" | "done"; url?: string }
@@ -1524,6 +1548,8 @@ function startHarnessRun({
         cwd: worker?.cwd,
         signal: run.controller.signal,
         nextMessage,
+        onSteerReady,
+        onSteerRead,
         onText,
         onSessionId: keepSession,
         onImageStart: (imagePrompt) => {
