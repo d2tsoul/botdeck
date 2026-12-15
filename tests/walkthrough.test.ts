@@ -8,6 +8,7 @@ import {
   LATENCY_ACTIONS,
   LATENCY_LIMIT_MS,
   latencyError,
+  LONG_MILESTONE_NAME,
   makeTempDirs,
   MAIN_ENTRY,
   measureLatency,
@@ -229,6 +230,58 @@ describe("scripts/walkthrough.mjs", () => {
       "utf8"
     )
     expect(composer).toContain('data-testid="composer"')
+  })
+
+  it("checks in milestone-filter, right after move-issue, that the label fits or ellipsizes", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const moveIssue = script.indexOf('name: "move-issue"')
+    const milestone = script.indexOf('name: "milestone-filter"')
+    expect(moveIssue).toBeGreaterThan(-1)
+    expect(milestone).toBeGreaterThan(moveIssue)
+    // No other step sits between them
+    expect(script.slice(moveIssue + 1, milestone)).not.toMatch(/\n {6}name: "/)
+    const step = script.slice(milestone, script.indexOf('name: "create-issue"'))
+    expect(step).toContain("scrollWidth")
+    expect(step).toContain("clientWidth")
+    expect(step).toContain('"ellipsis"')
+    expect(step).toContain("selectOption({ label: LONG_MILESTONE_NAME })")
+    expect(step).toContain('selectOption("")')
+    const seed = script.slice(
+      script.indexOf("async function seed("),
+      script.indexOf("function killPortListener(")
+    )
+    expect(seed).toContain('post("/api/milestones", { name: LONG_MILESTONE_NAME })')
+  })
+
+  it("seeds a long milestone name the API accepts", () => {
+    expect(LONG_MILESTONE_NAME.length).toBeGreaterThan(60)
+    expect(LONG_MILESTONE_NAME.length).toBeLessThanOrEqual(80)
+  })
+
+  it("runs a step's after() once its screenshot is taken", async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "walkthrough-after-"))
+    const order: string[] = []
+    try {
+      const result = await runSteps(
+        [
+          {
+            name: "one",
+            run: async () => order.push("run"),
+            after: async () => order.push("after"),
+          },
+        ],
+        {
+          page: { waitForLoadState: async () => {} },
+          outDir,
+          capture: async () => order.push("capture"),
+          settleMs: 0,
+        }
+      )
+      expect(order).toEqual(["run", "capture", "after"])
+      expect(result.failed).toBe(false)
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true })
+    }
   })
 
   it("opens the pasted picture in the viewer between paste-picture and copy-reply", () => {

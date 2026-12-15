@@ -33,6 +33,9 @@ export const ISSUE_TITLES = ["Walkthrough issue one", "Walkthrough issue two"]
 const WORKER_TITLE = "Walkthrough worker"
 const GHOST_WORKER_TITLE = "Walkthrough Ghost worker"
 const NEW_ISSUE_TITLE = "Walkthrough new issue"
+// Longer than the milestone filter is wide, so its label must end in "…"
+export const LONG_MILESTONE_NAME =
+  "Walkthrough milestone with a name far too long to fit the filter"
 const FAILING_ISSUE_TITLE = "Walkthrough issue the server refuses"
 // Sent while the bot is still answering; it joins the conversation as is
 const MID_ANSWER_TEXT = "Walkthrough, also mention the second issue."
@@ -274,6 +277,7 @@ async function seed({ dataDir, baseUrl }) {
     const data = await post("/api/issues", { title, agentId })
     issues.push(data.issue ?? data)
   }
+  await post("/api/milestones", { name: LONG_MILESTONE_NAME })
   const data = await post("/api/workers", {
     agentId,
     source: "orchestrator",
@@ -548,6 +552,88 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "milestone-filter",
+      run: async () => {
+        const select = page.getByRole("combobox", { name: "Milestone filter" }).first()
+        const label = visibleTestId(page, "milestone-filter-label")
+        const fit = () =>
+          label.evaluate((el) => ({
+            text: el.textContent,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            textOverflow: getComputedStyle(el).textOverflow,
+          }))
+        // Every header control on one line, none clipped, no sideways scroll
+        const oneLineHeader = async () => {
+          const header = page
+            .locator("div.ml-auto", { has: page.getByTestId("milestone-filter") })
+            .locator("visible=true")
+            .first()
+          const result = await header.evaluate((row) => {
+            const rowBox = row.getBoundingClientRect()
+            const controls = [...row.children].map((el) => {
+              const box = el.getBoundingClientRect()
+              return { top: box.top, left: box.left, right: box.right }
+            })
+            return {
+              controls,
+              rowLeft: rowBox.left,
+              rowRight: rowBox.right,
+              scrolls: row.scrollWidth > row.clientWidth,
+              pageScrolls:
+                document.documentElement.scrollWidth >
+                document.documentElement.clientWidth,
+            }
+          })
+          const tops = result.controls.map((c) => c.top)
+          assert(
+            Math.max(...tops) - Math.min(...tops) <= 2,
+            `header controls are on more than one line: ${JSON.stringify(tops)}`
+          )
+          assert(
+            result.controls.every(
+              (c) => c.left >= result.rowLeft - 1 && c.right <= result.rowRight + 1
+            ),
+            `a header control is clipped: ${JSON.stringify(result)}`
+          )
+          assert(!result.scrolls && !result.pageScrolls, "the header scrolls sideways")
+        }
+        const all = await fit()
+        assert(all.text === "All milestones", `label reads "${all.text}"`)
+        assert(
+          all.scrollWidth <= all.clientWidth,
+          `"All milestones" is clipped: ${all.scrollWidth} > ${all.clientWidth}`
+        )
+        await oneLineHeader()
+        await page.getByRole("button", { name: "Filter issues" }).first().click()
+        await oneLineHeader()
+        await page
+          .getByRole("searchbox", { name: "Filter issues" })
+          .first()
+          .press("Escape")
+
+        await select.selectOption({ label: LONG_MILESTONE_NAME })
+        const long = await fit()
+        assert(long.text === LONG_MILESTONE_NAME, `label reads "${long.text}"`)
+        assert(
+          long.scrollWidth > long.clientWidth,
+          `the long milestone name is not truncated: ${long.scrollWidth} <= ${long.clientWidth}`
+        )
+        assert(
+          long.textOverflow === "ellipsis",
+          `text-overflow is ${long.textOverflow}, not ellipsis`
+        )
+        await oneLineHeader()
+      },
+      // Back to every milestone after the picture so later steps see all issues
+      after: async () => {
+        await page
+          .getByRole("combobox", { name: "Milestone filter" })
+          .first()
+          .selectOption("")
+      },
+    },
+    {
       name: "create-issue",
       run: async () => {
         await submitIssue(NEW_ISSUE_TITLE)
@@ -687,6 +773,7 @@ const withTimeout = (promise, ms, what) =>
 // Runs every step, even after one fails, with a screenshot after each.
 // onStart(name, step) fires before a step, onStep(entry) after it.
 // capture(file) takes the picture; page.screenshot by default.
+// A step's optional after() runs once its picture is taken, to undo its state.
 export async function runSteps(
   steps,
   {
@@ -717,6 +804,13 @@ export async function runSteps(
       await capture(screenshot)
     } catch (caught) {
       error ??= caught
+    }
+    if (step.after) {
+      try {
+        await withTimeout(step.after(), timeoutMs, `${name} after`)
+      } catch (caught) {
+        error ??= caught
+      }
     }
     const entry = {
       name,

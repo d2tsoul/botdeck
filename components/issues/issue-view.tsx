@@ -398,6 +398,12 @@ export const IssueView = React.memo(function IssueView({
   const [grouping, setGrouping] = React.useState<IssueGrouping>("status")
   // "" shows every milestone, NO_MILESTONE_KEY issues in none, else one milestone's id
   const [milestoneFilter, setMilestoneFilter] = React.useState("")
+  // What the select shows: an unknown (deleted) id falls back to its first option
+  const milestoneFilterLabel =
+    milestoneFilter === NO_MILESTONE_KEY
+      ? "No milestone"
+      : (milestones.find((milestone) => milestone.id === milestoneFilter)?.name ??
+        "All milestones")
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")
   const [spawningId, setSpawningId] = React.useState<string | null>(null)
@@ -574,7 +580,7 @@ export const IssueView = React.memo(function IssueView({
       </div>
       {/* Search stays a quiet, unfilled icon so the header reads as
           Issues · N open on the left, [List | Board] + New issue on the right */}
-      <div className="ml-auto flex min-w-0 items-center gap-3">
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {searchOpen ? (
           <input
             type="search"
@@ -616,22 +622,50 @@ export const IssueView = React.memo(function IssueView({
             </svg>
           </button>
         )}
-        <select
-          aria-label="Milestone filter"
-          value={milestoneFilter}
-          onChange={(e) => setMilestoneFilter(e.target.value)}
-          className="h-8 max-w-36 min-w-0 shrink rounded-[8px] bg-[#1A1A1D] px-2 text-[12px] text-[#F2F2F3] outline-none focus:shadow-[0_0_0_1.5px_#9A9AA0]"
-        >
-          <option value="">All milestones</option>
-          <option value={NO_MILESTONE_KEY}>No milestone</option>
-          {milestones.map((milestone) => (
-            <option key={milestone.id} value={milestone.id}>
-              {milestone.name}
-            </option>
-          ))}
-        </select>
+        {/* Chromium won't ellipsize a native <select>, so a transparent select
+            sits over a visible label that truncates with "…" */}
         <div
-          className="gh-switch shrink-0 whitespace-nowrap"
+          data-testid="milestone-filter"
+          className="relative flex h-8 max-w-44 min-w-28 shrink items-center gap-1 rounded-[8px] bg-[#1A1A1D] pr-2 pl-2.5 text-[12px] text-[#F2F2F3] has-[select:focus-visible]:shadow-[0_0_0_1.5px_#9A9AA0]"
+        >
+          <span
+            aria-hidden="true"
+            data-testid="milestone-filter-label"
+            className="min-w-0 flex-1 truncate"
+          >
+            {milestoneFilterLabel}
+          </span>
+          <svg
+            aria-hidden="true"
+            width="10"
+            height="10"
+            viewBox="0 0 10 10"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="shrink-0 text-[#9A9AA0]"
+          >
+            <path d="M2.5 4 5 6.5 7.5 4" />
+          </svg>
+          <select
+            aria-label="Milestone filter"
+            value={milestoneFilter}
+            onChange={(e) => setMilestoneFilter(e.target.value)}
+            className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
+          >
+            <option value="">All milestones</option>
+            <option value={NO_MILESTONE_KEY}>No milestone</option>
+            {milestones.map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div
+          className="gh-switch shrink-0 whitespace-nowrap [&>button]:px-3"
           role="group"
           aria-label="Group"
         >
@@ -651,7 +685,7 @@ export const IssueView = React.memo(function IssueView({
           </button>
         </div>
         <div
-          className="gh-switch shrink-0 whitespace-nowrap"
+          className="gh-switch shrink-0 whitespace-nowrap [&>button]:px-3"
           role="group"
           aria-label="Layout"
         >
