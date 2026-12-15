@@ -7,6 +7,7 @@ import {
   readIssueResponse,
   type IssueAgent,
   type IssueRecord,
+  type MilestoneOption,
 } from "@/components/issues/issue-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -50,6 +51,9 @@ export interface IssueGroupFilter {
   agentId?: string | null
   // Case-insensitive match on identifier, title, description or labels
   search?: string
+  // Only keep issues in this milestone; null keeps issues in no milestone,
+  // undefined keeps every issue
+  milestoneId?: string | null
 }
 
 export type IssueGroup<T> = {
@@ -61,8 +65,22 @@ export type IssueGroup<T> = {
 
 type GroupableIssue = Pick<
   IssueRecord,
-  "identifier" | "title" | "description" | "status" | "labels" | "agentId"
+  "identifier" | "title" | "description" | "status" | "labels" | "agentId" | "milestoneId"
 >
+
+function matchesFilter(issue: GroupableIssue, filter: IssueGroupFilter): boolean {
+  if (filter.agentId && issue.agentId !== filter.agentId) return false
+  if (filter.milestoneId !== undefined && issue.milestoneId !== filter.milestoneId) {
+    return false
+  }
+  const query = filter.search?.trim().toLowerCase() ?? ""
+  return (
+    !query ||
+    [issue.identifier, issue.title, issue.description ?? "", ...issue.labels].some(
+      (field) => field.toLowerCase().includes(query)
+    )
+  )
+}
 
 // Filters issues and buckets them into the three Ghost groups:
 // In progress, To do, and Done. Input order is preserved.
@@ -70,7 +88,6 @@ export function groupIssuesByStatus<T extends GroupableIssue>(
   issues: readonly T[],
   filter: IssueGroupFilter = {}
 ): IssueGroup<T>[] {
-  const query = filter.search?.trim().toLowerCase() ?? ""
   const groups = GHOST_ISSUE_GROUPS.map((group) => ({
     status: group.key,
     label: group.label,
@@ -80,18 +97,62 @@ export function groupIssuesByStatus<T extends GroupableIssue>(
   const byKey = new Map(groups.map((group) => [group.status, group]))
 
   for (const issue of issues) {
-    if (filter.agentId && issue.agentId !== filter.agentId) continue
-    if (
-      query &&
-      ![issue.identifier, issue.title, issue.description ?? "", ...issue.labels].some(
-        (field) => field.toLowerCase().includes(query)
-      )
-    ) {
-      continue
-    }
+    if (!matchesFilter(issue, filter)) continue
     byKey.get(ghostGroupForStatus(issue.status))?.issues.push(issue)
   }
   return groups
+}
+
+export const NO_MILESTONE_KEY = "none"
+
+export type IssueSection<T> = { key: string; label: string; issues: T[] }
+
+// Filters issues and buckets them by milestone, in milestone order, with a
+// trailing "No milestone" section. Issues whose milestone is unknown land there too.
+export function groupIssuesByMilestone<T extends GroupableIssue>(
+  issues: readonly T[],
+  milestones: readonly MilestoneOption[],
+  filter: IssueGroupFilter = {}
+): IssueSection<T>[] {
+  const sections: IssueSection<T>[] = [
+    ...milestones.map((milestone) => ({
+      key: milestone.id,
+      label: milestone.name,
+      issues: [] as T[],
+    })),
+    { key: NO_MILESTONE_KEY, label: "No milestone", issues: [] as T[] },
+  ]
+  const byKey = new Map(sections.map((section) => [section.key, section]))
+  const none = sections[sections.length - 1]
+  for (const issue of issues) {
+    if (!matchesFilter(issue, filter)) continue
+    ;(byKey.get(issue.milestoneId ?? NO_MILESTONE_KEY) ?? none).issues.push(issue)
+  }
+  return sections
+}
+
+// An issue is blocked while any of its blockers isn't done
+export function isIssueBlocked(
+  issue: Pick<IssueRecord, "blockedBy">,
+  byId: ReadonlyMap<string, Pick<IssueRecord, "status">>
+): boolean {
+  return issue.blockedBy.some((id) => {
+    const blocker = byId.get(id)
+    return blocker !== undefined && blocker.status !== "done"
+  })
+}
+
+function BlockedMark() {
+  return (
+    <span
+      role="img"
+      aria-label="Blocked"
+      title="Blocked by an unfinished issue"
+      className="inline-flex h-[20px] shrink-0 items-center rounded-[6px] bg-[#3A2224] px-1.5 text-[11px] text-[#F2B8B5]"
+    >
+      Blocked
+    </span>
+  )
 }
 
 export function countOpenIssues(issues: readonly Pick<IssueRecord, "status">[]): number {
@@ -128,6 +189,7 @@ export function resolveWorkerAgentId(
 }
 
 export type IssueLayout = "list" | "board"
+export type IssueGrouping = "status" | "milestone"
 export type IssueScope = "bot" | "all"
 
 export function resolveInitialIssueScope(
@@ -248,13 +310,22 @@ export function issuesCacheKey(scope: IssueScope = "all"): string {
 }
 export const ISSUE_WORKERS_CACHE_KEY = "workers:all"
 
+export const MILESTONES_CACHE_KEY = "milestones:all"
+
 const NO_ISSUES: IssueRecord[] = []
 const NO_WORKERS: WorkerSummary[] = []
+const NO_MILESTONES: MilestoneOption[] = []
 
 async function fetchIssues(): Promise<IssueRecord[]> {
   const res = await fetch("/api/issues", { cache: "no-store" })
   const data = await readIssueResponse<{ issues: IssueRecord[] }>(res)
   return data.issues
+}
+
+async function fetchMilestones(): Promise<MilestoneOption[]> {
+  const res = await fetch("/api/milestones", { cache: "no-store" })
+  const data = await readIssueResponse<{ milestones: MilestoneOption[] }>(res)
+  return data.milestones
 }
 
 async function fetchAllWorkers(): Promise<WorkerSummary[]> {
@@ -280,6 +351,9 @@ export const IssueView = React.memo(function IssueView({
   const workersQuery = useCachedFetch(ISSUE_WORKERS_CACHE_KEY, fetchAllWorkers)
   const issues = issuesQuery.data ?? NO_ISSUES
   const workers = workersQuery.data ?? NO_WORKERS
+  const milestonesQuery = useCachedFetch(MILESTONES_CACHE_KEY, fetchMilestones)
+  const milestones = milestonesQuery.data ?? NO_MILESTONES
+  const { refresh: refreshMilestones } = milestonesQuery
   const loading =
     issuesQuery.isValidating || (issuesQuery.data === undefined && !issuesQuery.error)
   // Keep showing cached issues when a background refresh fails
@@ -297,11 +371,16 @@ export const IssueView = React.memo(function IssueView({
   React.useEffect(
     () =>
       listen((event) => {
-        if (event.type === "issues-changed") void refreshIssues()
+        if (event.type !== "issues-changed") return
+        void refreshIssues()
+        void refreshMilestones()
       }),
-    [listen, refreshIssues]
+    [listen, refreshIssues, refreshMilestones]
   )
   const [layout, setLayout] = React.useState<IssueLayout>("list")
+  const [grouping, setGrouping] = React.useState<IssueGrouping>("status")
+  // "" shows every milestone, NO_MILESTONE_KEY issues in none, else one milestone's id
+  const [milestoneFilter, setMilestoneFilter] = React.useState("")
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")
   const [spawningId, setSpawningId] = React.useState<string | null>(null)
@@ -335,9 +414,28 @@ export const IssueView = React.memo(function IssueView({
 
   const filterAgentId = activeAgentId && scope === "bot" ? activeAgentId : null
 
-  const groups = React.useMemo(
-    () => groupIssuesByStatus(issues, { agentId: filterAgentId, search }),
-    [issues, filterAgentId, search]
+  const groups = React.useMemo((): IssueSection<IssueRecord>[] => {
+    const filter: IssueGroupFilter = {
+      agentId: filterAgentId,
+      search,
+      milestoneId:
+        milestoneFilter === ""
+          ? undefined
+          : milestoneFilter === NO_MILESTONE_KEY
+            ? null
+            : milestoneFilter,
+    }
+    if (grouping === "milestone")
+      return groupIssuesByMilestone(issues, milestones, filter)
+    return groupIssuesByStatus(issues, filter).map((group) => ({
+      key: group.status,
+      label: group.label,
+      issues: group.issues,
+    }))
+  }, [issues, milestones, filterAgentId, search, milestoneFilter, grouping])
+  const issuesById = React.useMemo(
+    () => new Map(issues.map((issue) => [issue.id, issue])),
+    [issues]
   )
   const openCount = React.useMemo(
     () =>
@@ -499,6 +597,36 @@ export const IssueView = React.memo(function IssueView({
             </svg>
           </button>
         )}
+        <select
+          aria-label="Milestone filter"
+          value={milestoneFilter}
+          onChange={(e) => setMilestoneFilter(e.target.value)}
+          className="h-8 max-w-36 rounded-[8px] bg-[#1A1A1D] px-2 text-[12px] text-[#F2F2F3] outline-none focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+        >
+          <option value="">All milestones</option>
+          <option value={NO_MILESTONE_KEY}>No milestone</option>
+          {milestones.map((milestone) => (
+            <option key={milestone.id} value={milestone.id}>
+              {milestone.name}
+            </option>
+          ))}
+        </select>
+        <div className="gh-switch" role="group" aria-label="Group">
+          <button
+            type="button"
+            aria-current={grouping === "status" ? "true" : undefined}
+            onClick={() => setGrouping("status")}
+          >
+            Status
+          </button>
+          <button
+            type="button"
+            aria-current={grouping === "milestone" ? "true" : undefined}
+            onClick={() => setGrouping("milestone")}
+          >
+            Milestone
+          </button>
+        </div>
         <div className="gh-switch" role="group" aria-label="Layout">
           <button
             type="button"
@@ -538,7 +666,9 @@ export const IssueView = React.memo(function IssueView({
     </div>
   )
 
-  const renderListRow = (issue: IssueRecord, groupKey: GhostIssueGroupKey) => {
+  const renderListRow = (issue: IssueRecord) => {
+    const groupKey = ghostGroupForStatus(issue.status)
+    const blocked = isIssueBlocked(issue, issuesById)
     const boundWorker = workersByIssue.get(issue.id)
     const workerNum = boundWorker ? (workerNumbers.get(boundWorker.id) ?? 1) : 1
     const isDone = groupKey === "done"
@@ -581,6 +711,7 @@ export const IssueView = React.memo(function IssueView({
           >
             {issue.title}
           </span>
+          {blocked && <BlockedMark />}
           {boundWorker && (
             <WorkerBadge worker={boundWorker} number={workerNum} onOpen={onOpenWorker} />
           )}
@@ -608,7 +739,9 @@ export const IssueView = React.memo(function IssueView({
     )
   }
 
-  const renderBoardCard = (issue: IssueRecord, groupKey: GhostIssueGroupKey) => {
+  const renderBoardCard = (issue: IssueRecord) => {
+    const groupKey = ghostGroupForStatus(issue.status)
+    const blocked = isIssueBlocked(issue, issuesById)
     const boundWorker = workersByIssue.get(issue.id)
     const workerNum = boundWorker ? (workerNumbers.get(boundWorker.id) ?? 1) : 1
     const isDone = groupKey === "done"
@@ -644,6 +777,7 @@ export const IssueView = React.memo(function IssueView({
             <span className="flex-1 text-[12px] text-[#9A9AA0] tabular-nums">
               {issue.identifier}
             </span>
+            {blocked && <BlockedMark />}
             <span className="text-[12px] text-[#9A9AA0] tabular-nums">{timeLabel}</span>
           </span>
           <span
@@ -690,11 +824,7 @@ export const IssueView = React.memo(function IssueView({
           <div className="flex w-full max-w-[680px] flex-col gap-5">
             {headerBar}
             {groups.map((group) => (
-              <section
-                key={group.status}
-                aria-label={group.label}
-                className="flex flex-col"
-              >
+              <section key={group.key} aria-label={group.label} className="flex flex-col">
                 <h2 className="m-0 flex min-h-[32px] items-center gap-2 text-[12px] font-normal text-[#9A9AA0]">
                   {group.label}
                   <span className="tabular-nums">{group.issues.length}</span>
@@ -703,7 +833,7 @@ export const IssueView = React.memo(function IssueView({
                   <p className="py-2 text-[12px] text-[#8F8F91]">No issues.</p>
                 ) : (
                   <ul className="m-0 -mx-[10px] flex list-none flex-col gap-[2px] p-0">
-                    {group.issues.map((issue) => renderListRow(issue, group.status))}
+                    {group.issues.map(renderListRow)}
                   </ul>
                 )}
               </section>
@@ -716,7 +846,7 @@ export const IssueView = React.memo(function IssueView({
           <div className="flex min-h-0 flex-1 items-start gap-[12px]">
             {groups.map((group) => (
               <section
-                key={group.status}
+                key={group.key}
                 aria-label={group.label}
                 className="flex min-w-0 flex-1 flex-col rounded-[20px] bg-[#141416] px-2 pt-1 pb-2"
               >
@@ -728,7 +858,7 @@ export const IssueView = React.memo(function IssueView({
                   <p className="px-[6px] py-2 text-[12px] text-[#8F8F91]">No issues.</p>
                 ) : (
                   <ul className="m-0 flex list-none flex-col gap-[8px] p-0">
-                    {group.issues.map((issue) => renderBoardCard(issue, group.status))}
+                    {group.issues.map(renderBoardCard)}
                   </ul>
                 )}
               </section>
@@ -744,6 +874,8 @@ export const IssueView = React.memo(function IssueView({
         defaultStatus={dialog?.status}
         defaultAgentId={activeAgentId}
         agents={agents}
+        milestones={milestones}
+        issues={issues}
         onSaved={upsert}
         onDeleted={(id) =>
           setIssues((current = NO_ISSUES) => current.filter((item) => item.id !== id))

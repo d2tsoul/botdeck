@@ -1,19 +1,30 @@
-import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm"
 import { z } from "zod"
 
 import { db as defaultDb, type DB } from "@/db"
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
+  issueRelations,
   issues,
-  type Issue,
+  milestones,
+  type Issue as IssueRow,
   type IssuePriority,
   type IssueStatus,
 } from "@/db/schema"
 import { emit } from "@/lib/events"
 
 export { ISSUE_PRIORITIES, ISSUE_STATUSES }
-export type { Issue, IssuePriority, IssueStatus }
+export type { IssuePriority, IssueStatus }
+
+// An issue row plus the ids of the issues blocking it
+export type Issue = IssueRow & { blockedBy: string[] }
+
+// The app's database or an open transaction on it
+type Conn = DB | Parameters<Parameters<DB["transaction"]>[0]>[0]
+
+// A milestone or blocker link the request can't use; routes answer 400 with the message
+export class IssueLinkError extends Error {}
 
 // New issues are numbered GH-1, GH-2, … in the order they were created.
 // Issues made before the switch keep their BOT-n identifiers, and the
@@ -32,6 +43,12 @@ const issueFields = {
   priority: z.enum(ISSUE_PRIORITIES),
   labels: z.array(z.string().trim().min(1).max(40)).max(20),
   agentId: z.string().min(1).nullish(),
+  milestoneId: z.string().min(1).nullish(),
+  // Ids of the issues that must be done first; duplicates are dropped
+  blockedBy: z
+    .array(z.string().min(1))
+    .max(50, "An issue can have at most 50 blockers.")
+    .transform((ids) => [...new Set(ids)]),
 }
 
 export const createIssueSchema = z.object({
@@ -39,6 +56,7 @@ export const createIssueSchema = z.object({
   status: issueFields.status.optional(),
   priority: issueFields.priority.optional(),
   labels: issueFields.labels.optional(),
+  blockedBy: issueFields.blockedBy.optional(),
 })
 
 export const updateIssueSchema = z.object(issueFields).partial()
@@ -53,6 +71,91 @@ export type IssueFilter = {
   agentId?: string | null
   // Case-insensitive match on identifier, title or description
   search?: string
+  // A milestone's id, or null for issues in no milestone
+  milestoneId?: string | null
+}
+
+// blockedBy for each of the given issues, in one query
+function withBlockers(rows: IssueRow[], db: Conn): Issue[] {
+  if (rows.length === 0) return []
+  const relations =
+    rows.length === 1
+      ? db
+          .select()
+          .from(issueRelations)
+          .where(eq(issueRelations.issueId, rows[0].id))
+          .all()
+      : db.select().from(issueRelations).all()
+  const byIssue = new Map<string, string[]>()
+  for (const { issueId, blockedById } of relations) {
+    const list = byIssue.get(issueId)
+    if (list) list.push(blockedById)
+    else byIssue.set(issueId, [blockedById])
+  }
+  return rows.map((row) => ({ ...row, blockedBy: byIssue.get(row.id) ?? [] }))
+}
+
+// True when making `issueId` blocked by `blockedBy` closes a loop: some
+// blocker is (directly or transitively) already blocked by `issueId`.
+// Depth-first over issue_relations, following "is blocked by" edges.
+export function wouldCreateCycle(
+  issueId: string,
+  blockedBy: readonly string[],
+  db: Conn = defaultDb
+): boolean {
+  if (blockedBy.includes(issueId)) return true
+  const seen = new Set<string>()
+  const stack = [...blockedBy]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (current === issueId) return true
+    if (seen.has(current)) continue
+    seen.add(current)
+    const next = db
+      .select({ id: issueRelations.blockedById })
+      .from(issueRelations)
+      .where(eq(issueRelations.issueId, current))
+      .all()
+    for (const { id } of next) if (!seen.has(id)) stack.push(id)
+  }
+  return false
+}
+
+function assertMilestoneExists(milestoneId: string | null | undefined, tx: Conn) {
+  if (!milestoneId) return
+  const found = tx
+    .select({ id: milestones.id })
+    .from(milestones)
+    .where(eq(milestones.id, milestoneId))
+    .get()
+  if (!found) throw new IssueLinkError("Milestone does not exist.")
+}
+
+// Checks the blockers, then replaces the issue's blocker set. Runs inside
+// the caller's transaction so a refusal writes nothing.
+function replaceBlockers(issueId: string, blockedBy: string[] | undefined, tx: Conn) {
+  if (blockedBy === undefined) return
+  if (blockedBy.includes(issueId))
+    throw new IssueLinkError("An issue can't block itself.")
+  if (blockedBy.length > 0) {
+    const known = tx
+      .select({ id: issues.id })
+      .from(issues)
+      .where(inArray(issues.id, blockedBy))
+      .all()
+    if (known.length !== blockedBy.length) {
+      throw new IssueLinkError("Blocking issue does not exist.")
+    }
+    if (wouldCreateCycle(issueId, blockedBy, tx)) {
+      throw new IssueLinkError("That link would create a cycle.")
+    }
+  }
+  tx.delete(issueRelations).where(eq(issueRelations.issueId, issueId)).run()
+  if (blockedBy.length > 0) {
+    tx.insert(issueRelations)
+      .values(blockedBy.map((blockedById) => ({ issueId, blockedById })))
+      .run()
+  }
 }
 
 export function listIssues(filter: IssueFilter = {}, db: DB = defaultDb): Issue[] {
@@ -61,6 +164,8 @@ export function listIssues(filter: IssueFilter = {}, db: DB = defaultDb): Issue[
   if (filter.priority) where.push(eq(issues.priority, filter.priority))
   if (filter.agentId === null) where.push(isNull(issues.agentId))
   else if (filter.agentId) where.push(eq(issues.agentId, filter.agentId))
+  if (filter.milestoneId === null) where.push(isNull(issues.milestoneId))
+  else if (filter.milestoneId) where.push(eq(issues.milestoneId, filter.milestoneId))
   const search = filter.search?.trim().toLowerCase()
   if (search) {
     // instr() rather than LIKE so "%" and "_" in the query match literally
@@ -70,21 +175,24 @@ export function listIssues(filter: IssueFilter = {}, db: DB = defaultDb): Issue[
         or instr(lower(coalesce(${issues.description}, '')), ${search}) > 0)`
     )
   }
-  return db
+  const rows = db
     .select()
     .from(issues)
     .where(and(...where))
     .orderBy(desc(issues.createdAt), desc(sql`rowid`))
     .all()
+  return withBlockers(rows, db)
 }
 
 export function getIssueById(id: string, db: DB = defaultDb): Issue | undefined {
-  return db.select().from(issues).where(eq(issues.id, id)).get()
+  const row = db.select().from(issues).where(eq(issues.id, id)).get()
+  return row && withBlockers([row], db)[0]
 }
 
 export function createIssue(input: CreateIssueInput, db: DB = defaultDb): Issue {
-  const values = createIssueSchema.parse(input)
-  // Numbering and insert in one transaction so two creates can't share a number
+  const { blockedBy, ...values } = createIssueSchema.parse(input)
+  // Numbering, insert and links in one transaction so two creates can't
+  // share a number and a refused link writes nothing
   return db.transaction((tx) => {
     const prefixes = [ISSUE_PREFIX, ...LEGACY_ISSUE_PREFIXES]
     const row = tx
@@ -102,11 +210,14 @@ export function createIssue(input: CreateIssueInput, db: DB = defaultDb): Issue 
       )
       .get()
     const identifier = `${ISSUE_PREFIX}-${(row?.last ?? 0) + 1}`
-    return tx
+    assertMilestoneExists(values.milestoneId, tx)
+    const created = tx
       .insert(issues)
       .values({ ...values, identifier })
       .returning()
       .get()
+    replaceBlockers(created.id, blockedBy, tx)
+    return { ...created, blockedBy: blockedBy ?? [] }
   })
 }
 
@@ -115,13 +226,19 @@ export function updateIssue(
   input: UpdateIssueInput,
   db: DB = defaultDb
 ): Issue | undefined {
-  const values = updateIssueSchema.parse(input)
-  return db
-    .update(issues)
-    .set({ ...values, updatedAt: new Date() })
-    .where(eq(issues.id, id))
-    .returning()
-    .get()
+  const { blockedBy, ...values } = updateIssueSchema.parse(input)
+  return db.transaction((tx) => {
+    assertMilestoneExists(values.milestoneId, tx)
+    const row = tx
+      .update(issues)
+      .set({ ...values, updatedAt: new Date() })
+      .where(eq(issues.id, id))
+      .returning()
+      .get()
+    if (!row) return undefined
+    replaceBlockers(id, blockedBy, tx)
+    return withBlockers([row], tx)[0]
+  })
 }
 
 export function deleteIssue(id: string, db: DB = defaultDb): boolean {

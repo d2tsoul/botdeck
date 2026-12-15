@@ -10,10 +10,15 @@ import { toast } from "@/components/ui/toast"
 import type { Issue, IssuePriority, IssueStatus } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 
-// Issues as they arrive over JSON: dates are serialized
+// Issues as they arrive over JSON (with blockedBy ids): dates are serialized
 export type IssueRecord = Omit<Issue, "createdAt" | "updatedAt"> & {
   createdAt: string | number
   updatedAt: string | number
+}
+
+export interface MilestoneOption {
+  id: string
+  name: string
 }
 
 export interface IssueAgent {
@@ -64,6 +69,9 @@ const PILL =
 interface IssueFormProps {
   issue?: IssueRecord | null
   agents: IssueAgent[]
+  milestones?: MilestoneOption[]
+  // Issues that can be picked as blockers
+  issues?: Pick<IssueRecord, "id" | "identifier" | "title">[]
   defaultAgentId?: string | null
   defaultStatus?: IssueStatus
   onSaved: (issue: IssueRecord) => void
@@ -74,6 +82,8 @@ interface IssueFormProps {
 function IssueForm({
   issue,
   agents,
+  milestones = [],
+  issues = [],
   defaultAgentId,
   defaultStatus,
   onSaved,
@@ -92,6 +102,9 @@ function IssueForm({
   const [agentId, setAgentId] = React.useState(
     issue ? (issue.agentId ?? "") : (defaultAgentId ?? "")
   )
+  const [milestoneId, setMilestoneId] = React.useState(issue?.milestoneId ?? "")
+  const [blockedBy, setBlockedBy] = React.useState<string[]>(issue?.blockedBy ?? [])
+  const blockerOptions = issues.filter((option) => option.id !== issue?.id)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -112,6 +125,8 @@ function IssueForm({
       priority,
       labels: parseLabels(labels),
       agentId: agentId || null,
+      milestoneId: milestoneId || null,
+      blockedBy,
     }
     try {
       const res = await fetch(issue ? `/api/issues/${issue.id}` : "/api/issues", {
@@ -129,7 +144,9 @@ function IssueForm({
       onSaved(data.issue)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't save the issue.")
+      const message = err instanceof Error ? err.message : "Couldn't save the issue."
+      setError(message)
+      toast.add({ type: "error", title: "Couldn't save the issue", description: message })
     } finally {
       setSaving(false)
     }
@@ -257,6 +274,61 @@ function IssueForm({
           />
         </span>
       </label>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="gh-label">Milestone</span>
+        <span className="relative">
+          <select
+            aria-label="Milestone"
+            value={milestoneId}
+            onChange={(e) => setMilestoneId(e.target.value)}
+            className="gh-field gh-dropdown pr-9"
+          >
+            <option value="">No milestone</option>
+            {milestones.map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+          />
+        </span>
+      </label>
+
+      <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+        <legend className="gh-label mb-1.5 p-0">Blocked by</legend>
+        {blockerOptions.length === 0 ? (
+          <p className="text-[12px] text-[var(--ink-muted)]">No other issues yet.</p>
+        ) : (
+          <div className="gh-field flex h-auto max-h-[140px] flex-col gap-1 overflow-y-auto py-2">
+            {blockerOptions.map((option) => (
+              <label
+                key={option.id}
+                className="flex min-w-0 cursor-pointer items-center gap-2 text-[13px]"
+              >
+                <input
+                  type="checkbox"
+                  checked={blockedBy.includes(option.id)}
+                  onChange={(e) =>
+                    setBlockedBy((current) =>
+                      e.target.checked
+                        ? [...current, option.id]
+                        : current.filter((id) => id !== option.id)
+                    )
+                  }
+                />
+                <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
+                  {option.identifier}
+                </span>
+                <span className="truncate">{option.title}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
 
       {error && (
         <p role="alert" className="text-[13px] text-[var(--down)]">

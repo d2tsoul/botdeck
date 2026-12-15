@@ -1,6 +1,13 @@
 import type { z } from "zod"
 
-import { deleteIssue, getIssueById, updateIssue, updateIssueSchema } from "@/lib/issues"
+import {
+  deleteIssue,
+  emitIssueChanged,
+  getIssueById,
+  IssueLinkError,
+  updateIssue,
+  updateIssueSchema,
+} from "@/lib/issues"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -59,8 +66,12 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     if (!issue) {
       return Response.json({ error: "Issue not found." }, { status: 404 })
     }
+    emitIssueChanged(issue, "updated")
     return Response.json({ issue })
   } catch (error) {
+    if (error instanceof IssueLinkError) {
+      return Response.json({ error: error.message }, { status: 400 })
+    }
     if (isForeignKeyError(error)) {
       return Response.json({ error: "Assigned agent does not exist." }, { status: 400 })
     }

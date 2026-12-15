@@ -12,6 +12,7 @@ import {
   PATCH as patchRoute,
 } from "@/app/api/issues/[id]/route"
 import * as schema from "@/db/schema"
+import { subscribe, type XirynEvent } from "@/lib/events"
 
 function openTestDb() {
   const sqlite = new Database(":memory:")
@@ -79,6 +80,8 @@ describe("POST /api/issues", () => {
       priority: "medium",
       labels: [],
       agentId: null,
+      milestoneId: null,
+      blockedBy: [],
     })
   })
 
@@ -103,6 +106,8 @@ describe("POST /api/issues", () => {
       priority: "high",
       labels: ["api", "backend"],
       agentId,
+      milestoneId: null,
+      blockedBy: [],
     })
   })
 
@@ -244,6 +249,8 @@ describe("/api/issues/[id]", () => {
     expect((await getRes.json()).issue).toMatchObject({
       id: created.id,
       title: "Draft",
+      milestoneId: null,
+      blockedBy: [],
     })
 
     const patchRes = await patchRoute(
@@ -264,6 +271,8 @@ describe("/api/issues/[id]", () => {
       priority: "urgent",
       labels: ["bug", "ui"],
       agentId,
+      milestoneId: null,
+      blockedBy: [],
     })
 
     const deleteRes = await deleteRoute(
@@ -337,5 +346,133 @@ describe("/api/issues/[id]", () => {
     )
     expect(deleteRes.status).toBe(404)
     expect(await deleteRes.json()).toEqual({ error: "Issue not found." })
+  })
+})
+
+describe("milestones and blockers through the issues API", () => {
+  const post = async (body: unknown) =>
+    createRoute(jsonRequest("http://localhost/api/issues", "POST", body))
+  const patch = async (id: string, body: unknown) =>
+    patchRoute(jsonRequest(`http://localhost/api/issues/${id}`, "PATCH", body), idCtx(id))
+  const make = async (body: Record<string, unknown>) =>
+    (await (await post(body)).json()).issue
+  const list = async (query = "") =>
+    (await (await listRoute(new Request(`http://localhost/api/issues${query}`))).json())
+      .issues as { id: string; milestoneId: string | null; blockedBy: string[] }[]
+
+  it("round-trips milestoneId and blockedBy through POST, PATCH and GET", async () => {
+    const milestoneId = conn.db
+      .insert(schema.milestones)
+      .values({ name: "M1" })
+      .returning()
+      .get().id
+    const a = await make({ title: "A" })
+    const b = await make({ title: "B", milestoneId, blockedBy: [a.id, a.id] })
+    expect(b).toMatchObject({ milestoneId, blockedBy: [a.id] })
+
+    const c = await make({ title: "C" })
+    const patched = await patch(b.id, { milestoneId: null, blockedBy: [c.id] })
+    expect(patched.status).toBe(200)
+    expect((await patched.json()).issue).toMatchObject({
+      milestoneId: null,
+      blockedBy: [c.id],
+    })
+
+    const got = await getRoute(
+      new Request(`http://localhost/api/issues/${b.id}`),
+      idCtx(b.id)
+    )
+    expect((await got.json()).issue).toMatchObject({
+      milestoneId: null,
+      blockedBy: [c.id],
+    })
+    expect((await list()).find((i) => i.id === b.id)?.blockedBy).toEqual([c.id])
+  })
+
+  it("filters by milestoneId, including none", async () => {
+    const milestoneId = conn.db
+      .insert(schema.milestones)
+      .values({ name: "M1" })
+      .returning()
+      .get().id
+    const a = await make({ title: "A", milestoneId })
+    const b = await make({ title: "B" })
+    expect((await list(`?milestoneId=${milestoneId}`)).map((i) => i.id)).toEqual([a.id])
+    expect((await list("?milestoneId=none")).map((i) => i.id)).toEqual([b.id])
+  })
+
+  it("returns 400 for unknown ids, self-blocks, too many blockers and cycles, writing nothing", async () => {
+    const a = await make({ title: "A" })
+    const b = await make({ title: "B", blockedBy: [a.id] })
+    const c = await make({ title: "C", blockedBy: [b.id] })
+    const expect400 = async (res: Response, error: string | RegExp) => {
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toMatch(error)
+    }
+
+    await expect400(
+      await post({ title: "X", milestoneId: "nope" }),
+      "Milestone does not exist."
+    )
+    await expect400(
+      await post({ title: "X", blockedBy: ["nope"] }),
+      "Blocking issue does not exist."
+    )
+    await expect400(
+      await patch(a.id, { blockedBy: [a.id] }),
+      "An issue can't block itself."
+    )
+    await expect400(
+      await patch(a.id, { blockedBy: Array.from({ length: 51 }, (_, i) => `id${i}`) }),
+      /blockedBy/
+    )
+    await expect400(
+      await patch(a.id, { title: "Renamed", blockedBy: [b.id] }),
+      "That link would create a cycle."
+    )
+    await expect400(
+      await patch(a.id, { blockedBy: [c.id] }),
+      "That link would create a cycle."
+    )
+
+    const all = await list()
+    expect(all).toHaveLength(3)
+    expect(all.find((i) => i.id === a.id)).toMatchObject({ blockedBy: [] })
+    expect(conn.db.select().from(schema.issueRelations).all()).toHaveLength(2)
+    const got = await getRoute(
+      new Request(`http://localhost/api/issues/${a.id}`),
+      idCtx(a.id)
+    )
+    expect((await got.json()).issue.title).toBe("A")
+  })
+
+  it("unblocks issues when their blocker is deleted", async () => {
+    const a = await make({ title: "A" })
+    const b = await make({ title: "B", blockedBy: [a.id] })
+    await deleteRoute(new Request(`http://localhost/api/issues/${a.id}`), idCtx(a.id))
+    expect((await list()).find((i) => i.id === b.id)?.blockedBy).toEqual([])
+  })
+
+  it("emits issues-changed on create and PATCH", async () => {
+    const events: XirynEvent[] = []
+    const unsubscribe = subscribe((event) => events.push(event))
+    try {
+      const a = await make({ title: "A" })
+      await patch(a.id, { blockedBy: [] })
+      expect(events).toEqual([
+        expect.objectContaining({
+          type: "issues-changed",
+          issueId: a.id,
+          action: "created",
+        }),
+        expect.objectContaining({
+          type: "issues-changed",
+          issueId: a.id,
+          action: "updated",
+        }),
+      ])
+    } finally {
+      unsubscribe()
+    }
   })
 })
