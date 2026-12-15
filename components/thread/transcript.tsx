@@ -310,19 +310,31 @@ export function stripLocalImageMarkdown(text: string): string {
     .trim()
 }
 
-function steerTextOf(part: Part): string | null {
+export type SteerNoteImage = { url: string; mediaType?: string }
+
+function steerOf(part: Part): { text: string; images: SteerNoteImage[] } | null {
   if (part.type !== "data-steer") return null
-  const text = (part as { data?: { text?: unknown } }).data?.text
-  return typeof text === "string" ? text : null
+  const data = (part as { data?: { text?: unknown; images?: unknown } }).data
+  if (typeof data?.text !== "string") return null
+  const images = Array.isArray(data.images)
+    ? data.images.filter(
+        (image): image is SteerNoteImage =>
+          typeof (image as { url?: unknown } | null)?.url === "string"
+      )
+    : []
+  return { text: data.text, images }
 }
 
 // A message the person sent while the bot worked: read where it sits in the
-// reply, still waiting for the bot to read it, or not taken at all
+// reply, still waiting for the bot to read it, or not taken at all. Pictures
+// sent with it show as thumbnails next to the text.
 export function SteerNote({
   text,
+  images = [],
   status = "read",
 }: {
   text: string
+  images?: readonly SteerNoteImage[]
   status?: "read" | "pending" | "failed"
 }) {
   return (
@@ -344,6 +356,20 @@ export function SteerNote({
                 : "You steered: "}
           </span>
           {text}
+          {images.length > 0 && (
+            <span className="mt-1 flex flex-wrap gap-1.5">
+              {images.map((image) => (
+                <a key={image.url} href={image.url} target="_blank" rel="noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- small thumbnail of an upload */}
+                  <img
+                    src={image.url}
+                    alt="Picture sent with the steer"
+                    className="size-12 rounded-md border border-border/70 object-cover"
+                  />
+                </a>
+              ))}
+            </span>
+          )}
         </span>
       </div>
     </div>
@@ -689,8 +715,9 @@ function Parts({
             </React.Fragment>
           )
         }
-        const steer = steerTextOf(part)
-        if (steer !== null) return <SteerNote key={index} text={steer} />
+        const steer = steerOf(part)
+        if (steer !== null)
+          return <SteerNote key={index} text={steer.text} images={steer.images} />
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null

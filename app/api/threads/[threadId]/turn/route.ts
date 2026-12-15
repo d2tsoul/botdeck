@@ -10,7 +10,7 @@ import {
   TurnError,
 } from "@/lib/agent/runtime"
 import type { XirynMessage } from "@/lib/agent/tools"
-import { isUploadedPicturePart } from "@/lib/attachments"
+import { isUploadedPicturePart, MAX_PICTURES } from "@/lib/attachments"
 import { EFFORT_LEVELS } from "@/lib/harnesses/models"
 
 const bodySchema = z.object({
@@ -101,9 +101,15 @@ export async function GET(_: Request, ctx: { params: Promise<{ threadId: string 
 }
 
 const steerSchema = z.object({
-  text: z.string().trim().min(1).max(100_000),
+  // May be empty when the steer is only pictures
+  text: z.string().trim().max(100_000),
   // The client's id for the note it shows until the bot reads it
   id: z.string().min(1).max(64).optional(),
+  // Pictures as the server saved them, the same as on a message
+  images: z
+    .array(z.object({ type: z.literal("file") }).loose())
+    .max(MAX_PICTURES)
+    .optional(),
 })
 
 // Steer the running turn: the agent reads the message before its next step,
@@ -115,7 +121,19 @@ export async function PATCH(
   const { threadId } = await ctx.params
   const parsed = steerSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return fail("Malformed message.")
-  const steer = steerRun(threadId, parsed.data.text, parsed.data.id)
+  const { text, id, images = [] } = parsed.data
+  if (!images.every(isUploadedPicturePart)) return fail("Unsupported attachment.")
+  if (!text && images.length === 0) return fail("Message is empty.")
+  const steer = steerRun(
+    threadId,
+    text,
+    id,
+    images.map((image) => ({
+      type: "file" as const,
+      mediaType: image.mediaType as string,
+      url: image.url as string,
+    }))
+  )
   if (!steer) return fail("No turn is running.", 409)
   return Response.json({ queued: true, id: steer.id }, { status: 202 })
 }

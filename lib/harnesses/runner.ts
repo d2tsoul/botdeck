@@ -570,10 +570,11 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onImageStart?: (prompt?: string) => void
   // claude only: asked each time claude finishes answering, for the next
   // message in the same session; null (or no callback) ends the turn
-  nextMessage?: () => string | null
-  // Hands over a push that writes a steer to claude's stdin right away; it
-  // returns false (and writes nothing) once stdin is closed, and always for agy
-  onSteerReady?: (push: (text: string) => boolean) => void
+  nextMessage?: () => string | { text: string; images?: HarnessImage[] } | null
+  // Hands over a push that writes a steer (and its pictures) to claude's stdin
+  // right away; it returns false (and writes nothing) once stdin is closed,
+  // and always for agy
+  onSteerReady?: (push: (text: string, images?: HarnessImage[]) => boolean) => void
   // claude echoed a pushed steer back: it has read it
   onSteerRead?: (text: string) => void
 }
@@ -641,9 +642,9 @@ function spawnHarnessTurn(
     if (streamInput) child.stdin?.write(streamInputLine(input.prompt, input.images))
     // Pushed steers claude hasn't echoed back yet; stdin stays open for them
     const unread: string[] = []
-    input.onSteerReady?.((steer) => {
+    input.onSteerReady?.((steer, steerImages) => {
       if (!inputOpen) return false
-      child.stdin?.write(streamInputLine(steer))
+      child.stdin?.write(streamInputLine(steer, steerImages))
       unread.push(steer)
       return true
     })
@@ -701,7 +702,8 @@ function spawnHarnessTurn(
           imagesFromReply()
           if (inputOpen && unread.length === 0) {
             const next = input.nextMessage?.()
-            if (next) child.stdin?.write(streamInputLine(next))
+            if (typeof next === "string") child.stdin?.write(streamInputLine(next))
+            else if (next) child.stdin?.write(streamInputLine(next.text, next.images))
             else endInput()
           }
         } else {

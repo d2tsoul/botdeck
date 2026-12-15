@@ -421,7 +421,13 @@ function EmptyThread({
 
 // A steering message the bot hasn't read yet. `after`: how many messages the
 // thread had when it was sent.
-type PendingSteer = { id: string; text: string; after: number; failed?: boolean }
+type PendingSteer = {
+  id: string
+  text: string
+  images: FileUIPart[]
+  after: number
+  failed?: boolean
+}
 
 function ChatSession({
   threadId,
@@ -511,16 +517,21 @@ function ChatSession({
           )
         )
         if (read) return false
-        // Leftover steering comes back as the next turn's message
-        return !messages
-          .slice(queued.after)
-          .some(
-            (message) =>
-              message.role === "user" &&
+        // Leftover steering comes back as the next turn's message: its text
+        // and its pictures (a blank text alone would match any message)
+        return !messages.slice(queued.after).some((message) => {
+          if (message.role !== "user") return false
+          const urls = message.parts.flatMap((part) =>
+            part.type === "file" ? [part.url] : []
+          )
+          return (
+            (!queued.text ||
               message.parts.some(
                 (part) => part.type === "text" && part.text.includes(queued.text)
-              )
+              )) &&
+            queued.images.every((image) => urls.includes(image.url))
           )
+        })
       }),
     [messages, steers]
   )
@@ -531,16 +542,22 @@ function ChatSession({
 
   // Resolves false when the turn didn't take it: the note shows it failed
   // and the composer gets the text back
-  const steer = async (text: string) => {
+  const steer = async ({
+    text,
+    images = [],
+  }: {
+    text: string
+    images?: FileUIPart[]
+  }) => {
     const id = crypto.randomUUID()
     setSteers((queued) => [
       ...queued.filter((old) => !old.failed),
-      { id, text, after: messages.length },
+      { id, text, images, after: messages.length },
     ])
     const ok = await fetch(api, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, text }),
+      body: JSON.stringify({ id, text, images }),
     })
       .then((response) => response.ok)
       .catch(() => false)
@@ -779,6 +796,7 @@ function ChatSession({
                   <SteerNote
                     key={queued.id}
                     text={queued.text}
+                    images={queued.images}
                     status={queued.failed ? "failed" : "pending"}
                   />
                 ))}

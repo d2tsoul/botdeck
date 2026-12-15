@@ -835,3 +835,234 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
     expect(run.controller.signal.aborted).toBe(true)
   })
 })
+
+describe("steering with pictures", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9])
+  let names: string[] = []
+  // A picture saved the way POST /api/attachments saves it
+  const upload = () => {
+    const name = `steer-pic-${Date.now()}-${names.length}.png`
+    const file = path.join(os.tmpdir(), "uploads", name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, png)
+    names.push(file)
+    return {
+      type: "file" as const,
+      mediaType: "image/png",
+      url: `/api/media/uploads/${name}`,
+    }
+  }
+  afterEach(() => {
+    for (const file of names) fs.rmSync(file, { force: true })
+    names = []
+  })
+
+  const patch = (body: unknown) =>
+    steerRoute(
+      new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ threadId }) }
+    )
+
+  it("PATCH takes a picture-only steer with 202 and refuses bad pictures with 400", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: reply("ok"), gate: hold.opened },
+      { parts: reply("saw it") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await model.calls[0]
+    const image = upload()
+    const foreign = { ...image, url: "https://example.com/cat.png" }
+    expect((await patch({ text: "", images: [foreign] })).status).toBe(400)
+    expect((await patch({ text: "x", images: Array(6).fill(image) })).status).toBe(400)
+    expect((await patch({ text: "  " })).status).toBe(400)
+    expect((await patch({ text: "", images: [] })).status).toBe(400)
+    const response = await patch({ id: "p1", text: "", images: [image] })
+    expect(response.status).toBe(202)
+    expect(run.steers).toEqual([{ id: "p1", text: "", images: [image] }])
+    hold.open()
+    await run.ended
+    await model.calls[1]
+    await getActiveRun(threadId)?.ended
+  })
+
+  it("gives an API bot's prepareStep steer the picture as a file part", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: toolCall, gate: hold.opened },
+      { parts: reply("nice picture") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+    await model.calls[0]
+    const image = upload()
+    steerRun(threadId, "like this", "s1", [image])
+    hold.open()
+    await run.ended
+    const last = model.prompts[1].at(-1)!
+    expect(last.role).toBe("user")
+    expect(promptText(last)).toContain("like this")
+    const filePart = (last.content as { type: string }[]).find(
+      (part) => part.type === "file"
+    ) as { mediaType: string; data: unknown } | undefined
+    expect(filePart?.mediaType).toBe("image/png")
+    expect(filePart?.data).toEqual({ type: "data", data: png.toString("base64") })
+    const saved = loadMessages(threadId).at(-1)!
+    expect(saved.parts.find((part) => part.type === "data-steer")).toMatchObject({
+      data: { id: "s1", text: "like this", images: [image] },
+    })
+  })
+
+  it("replays a saved steer's picture as a file part on the user message", () => {
+    const image = {
+      type: "file" as const,
+      mediaType: "image/png",
+      url: "/api/media/uploads/abc.png",
+    }
+    const saved: XirynMessage = {
+      id: "r",
+      role: "assistant",
+      parts: [
+        text("before"),
+        {
+          type: "data-steer",
+          id: "s",
+          data: { id: "s", text: "", images: [image] },
+        } as Part,
+        text("after"),
+      ],
+    }
+    const split = splitSteers([saved])
+    expect(split.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(split[1].parts[0]).toMatchObject({ type: "text" })
+    expect(split[1].parts[1]).toEqual(image)
+  })
+})
+
+describe.skipIf(process.platform === "win32")(
+  "steering harness bots with pictures",
+  () => {
+    let dir: string
+    const pathBefore = process.env.PATH
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5])
+    let uploaded: string
+    let image: { type: "file"; mediaType: string; url: string }
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "steer-pic-bot-"))
+      process.env.PATH = `${dir}${path.delimiter}${pathBefore ?? ""}`
+      clearHarnessBinaryCache()
+      const name = `steer-bot-${Date.now()}.png`
+      uploaded = path.join(os.tmpdir(), "uploads", name)
+      fs.mkdirSync(path.dirname(uploaded), { recursive: true })
+      fs.writeFileSync(uploaded, png)
+      image = { type: "file", mediaType: "image/png", url: `/api/media/uploads/${name}` }
+    })
+    afterEach(async () => {
+      fs.writeFileSync(path.join(dir, "release-all"), "")
+      for (let i = 0; i < 50 && getActiveRun(threadId); i++) {
+        await getActiveRun(threadId)?.ended
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      process.env.PATH = pathBefore
+      clearHarnessBinaryCache()
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(uploaded, { force: true })
+    })
+
+    const useHarness = (model: string) =>
+      current
+        .conn!.db.update(schema.agents)
+        .set({ model, permissionMode: "default" })
+        .run()
+
+    it("writes a Claude Code steer's picture as a base64 image block and reads it on its echo", async () => {
+      useHarness("harness:claude")
+      const cli = echoingClaude(dir)
+      const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+      await waitFor(
+        () =>
+          run.chunks.some((chunk) =>
+            String((chunk as { delta?: unknown }).delta).includes("reply 1")
+          ),
+        "the first reply"
+      )
+      steerRun(threadId, "like this", "s1", [image])
+      await waitFor(() => cli.lines().length >= 2, "the steer in stdin")
+      const blocks = cli.lines()[1] as { type: string; text?: string; source?: unknown }[]
+      expect(blocks[0]).toMatchObject({ type: "text" })
+      expect(blocks[0].text).toContain("like this")
+      expect(blocks[1]).toEqual({
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
+      })
+      expect(run.chunks.some((chunk) => chunk.type === "data-steer")).toBe(false)
+      cli.release("all")
+      await run.ended
+      expect(run.sent).toEqual([])
+      const saved = loadMessages(threadId).at(-1)!
+      expect(saved.parts).toEqual([
+        { type: "text", text: "reply 1" },
+        {
+          type: "data-steer",
+          id: "s1",
+          data: { id: "s1", text: "like this", images: [image] },
+        },
+        { type: "text", text: "reply 2" },
+      ])
+      // Later turns see the picture where the steer was read
+      const replayed = splitSteers([saved])[1]
+      expect(replayed.role).toBe("user")
+      expect(replayed.parts).toContainEqual(image)
+    })
+
+    it("starts agy's next turn from leftover steering with Attached image: in its args", async () => {
+      useHarness("harness:agy")
+      const log = path.join(dir, "args.log")
+      // Logs its args; the first call waits for release-all, so the test can steer
+      fs.writeFileSync(
+        path.join(dir, "agy"),
+        `#!${process.execPath}
+const fs = require("node:fs")
+const path = require("node:path")
+const dir = ${JSON.stringify(dir)}
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n")
+const first = fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").length === 1
+const done = () => {
+  process.stdout.write(JSON.stringify({ type: "message", role: "assistant", content: "ok", delta: true }) + "\\n")
+  process.exit(0)
+}
+const check = () => (!first || fs.existsSync(path.join(dir, "release-all")) ? done() : setTimeout(check, 10))
+check()
+`,
+        { mode: 0o755 }
+      )
+      const calls = () =>
+        (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[])
+      const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+      await waitFor(() => calls().length === 1, "agy to start")
+      steerRun(threadId, "see this", "s1", [image])
+      expect(run.steers).toEqual([{ id: "s1", text: "see this", images: [image] }])
+      fs.writeFileSync(path.join(dir, "release-all"), "")
+      await run.ended
+      await waitFor(() => calls().length === 2, "the follow-up turn")
+      await getActiveRun(threadId)?.ended
+      const args = calls()[1].join("\n")
+      expect(args).toContain("see this")
+      expect(args).toMatch(/Attached image: .*steer-bot-.*\.png/)
+      const leftover = loadMessages(threadId).find(
+        (message) => message.role === "user" && message.id !== "u1"
+      )
+      expect(leftover?.parts).toEqual([{ type: "text", text: "see this" }, image])
+    })
+  }
+)
