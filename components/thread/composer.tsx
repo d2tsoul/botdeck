@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import type { FileUIPart } from "ai"
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion"
 import { CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
@@ -642,7 +643,9 @@ export function Composer({
   )
 }
 
-// Send is always there; while the bot answers, Stop sits next to it
+// One round button in a fixed 40px slot: Send while the bot is idle, Stop
+// while it answers (Return still sends mid-answer). The swap crossfades in
+// place so the rest of the toolbar never moves.
 export function ComposerSendControls({
   busy,
   onSend,
@@ -654,14 +657,46 @@ export function ComposerSendControls({
   onStop: () => void
   disabled?: boolean
 }) {
+  const reduce = Boolean(useReducedMotion())
   return (
-    <span data-testid="composer-send" className="inline-flex shrink-0 items-center gap-1">
-      <SlingshotSend onSend={onSend} disabled={disabled} />
-      {busy && (
-        <span data-testid="composer-stop" className="inline-flex">
-          <SlingshotSend busy onStop={onStop} onSend={onSend} />
-        </span>
-      )}
+    <span data-testid="composer-send" className="relative inline-flex size-10 shrink-0">
+      <AnimatePresence initial={false}>
+        <SendSlotLayer key={busy ? "stop" : "send"} stop={busy} reduce={reduce}>
+          {busy ? (
+            <SlingshotSend busy onStop={onStop} onSend={onSend} />
+          ) : (
+            <SlingshotSend onSend={onSend} disabled={disabled} />
+          )}
+        </SendSlotLayer>
+      </AnimatePresence>
     </span>
+  )
+}
+
+// A layer stacked in the send slot. While it fades out it is inert and drops
+// its composer-stop id, so only the incoming button counts as on screen.
+function SendSlotLayer({
+  stop,
+  reduce,
+  children,
+}: {
+  stop: boolean
+  reduce: boolean
+  children: React.ReactNode
+}) {
+  const present = useIsPresent()
+  return (
+    <motion.span
+      data-testid={stop && present ? "composer-stop" : undefined}
+      aria-hidden={present ? undefined : true}
+      inert={!present}
+      className={cn("absolute inset-0 inline-flex", !present && "pointer-events-none")}
+      initial={reduce ? false : { opacity: 0, scale: 0.8 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.8 }}
+      transition={{ duration: reduce ? 0 : 0.15, ease: "easeOut" }}
+    >
+      {children}
+    </motion.span>
   )
 }
