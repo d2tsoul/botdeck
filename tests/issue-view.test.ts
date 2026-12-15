@@ -221,6 +221,26 @@ describe("Ghost Issues view & dialog markup", () => {
     expect(view).toContain('method: "PATCH"')
   })
 
+  it("shows the milestone filter's label in full or ending in an ellipsis", () => {
+    const filter = view.slice(
+      view.indexOf('data-testid="milestone-filter"'),
+      view.indexOf("</select>")
+    )
+    expect(filter).toContain('aria-label="Milestone filter"')
+    // A transparent native select over a visible label that truncates
+    expect(filter).toMatch(
+      /data-testid="milestone-filter-label"\s+className="[^"]*\btruncate\b/
+    )
+    expect(filter).toContain("absolute inset-0")
+    expect(filter).toContain("opacity-0")
+    // Never squeezed below "All milestones", capped so long names get "…"
+    expect(filter).toMatch(/className="[^"]*\bmin-w-28\b[^"]*"/)
+    expect(filter).toMatch(/\bmax-w-44\b/)
+    expect(view).not.toContain("max-w-36 min-w-0 shrink")
+    // A deleted milestone falls back to what the select shows
+    expect(view).toContain('"All milestones")')
+  })
+
   it("renders 3 equal #141416 board columns with #1A1A1D cards and 44px list rows", () => {
     expect(view).toContain("h-[44px]")
     expect(view).toContain("rounded-[10px]")
