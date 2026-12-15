@@ -47,7 +47,12 @@ export function isWorkerLost(
   )
 }
 
-export type WorkerFilter = { agentId?: string; issueId?: string; status?: WorkerStatus }
+export type WorkerFilter = {
+  agentId?: string
+  issueId?: string
+  status?: WorkerStatus
+  source?: WorkerSource
+}
 
 // Thrown for input that names an agent or issue that doesn't exist
 export class WorkerInputError extends Error {}
@@ -124,6 +129,7 @@ export function listWorkers(filter: WorkerFilter = {}, db: DB = defaultDb): Work
   if (filter.agentId) where.push(eq(workerSessions.agentId, filter.agentId))
   if (filter.issueId) where.push(eq(workerSessions.issueId, filter.issueId))
   if (filter.status) where.push(eq(workerSessions.status, filter.status))
+  if (filter.source) where.push(eq(workerSessions.source, filter.source))
   return selectWorkers(db, and(...where))
 }
 

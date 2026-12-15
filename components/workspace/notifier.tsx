@@ -52,7 +52,10 @@ function took(ms: number) {
 type Kind = "done" | "attention" | "error"
 
 function describe(
-  event: Exclude<XirynEvent, { type: "turn-started" | "issues-changed" }>
+  event: Exclude<
+    XirynEvent,
+    { type: "turn-started" | "issues-changed" | "worker-updated" }
+  >
 ) {
   if (event.type !== "turn-finished") {
     const status =
@@ -114,8 +117,11 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       } catch {
         return
       }
-      router.refresh()
       for (const listener of listeners.current) listener(event)
+      // Worker transcript updates are only for the open session view: no
+      // refresh, notification or sound
+      if (event.type === "worker-updated") return
+      router.refresh()
       // A turn starting is news only for the page showing it; issue changes
       // only refresh the Issues tab
       if (

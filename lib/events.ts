@@ -44,6 +44,14 @@ export type XirynEvent =
       action: "created" | "updated" | "deleted"
       via: "web" | "telegram"
     }
+  | {
+      // An orchestrator worker accepted a batch of events: an open session
+      // view refetches it; it never refreshes the page or notifies
+      type: "worker-updated"
+      workerId: string
+      threadId: string
+      status: "working" | "finished" | "failed"
+    }
 
 type Listener = (event: XirynEvent) => void
 
@@ -60,11 +68,18 @@ export function emit(event: XirynEvent) {
   }
   // Every open Xiryn tab listens; with none open, the operating system
   // shows it instead (Telegram turns are already on the person's phone)
-  if (listeners.size === 0 && event.via !== "telegram" && event.type !== "issues-changed")
+  if (
+    listeners.size === 0 &&
+    event.type !== "issues-changed" &&
+    event.type !== "worker-updated" &&
+    event.via !== "telegram"
+  )
     desktopNotice(event)
 }
 
-function desktopNotice(event: Exclude<XirynEvent, { type: "issues-changed" }>) {
+function desktopNotice(
+  event: Exclude<XirynEvent, { type: "issues-changed" | "worker-updated" }>
+) {
   switch (event.type) {
     case "turn-finished":
       return notifyDesktop(
