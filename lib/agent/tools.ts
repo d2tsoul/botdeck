@@ -959,4 +959,12 @@ export type XirynMetadata = {
   }
 }
 
-export type XirynMessage = UIMessage<XirynMetadata, UIDataTypes, InferUITools<XirynTools>>
+// Data parts a message can carry. `steer`: what the person sent while the
+// bot worked, at the point the bot read it.
+export type XirynDataTypes = UIDataTypes & { steer: { id: string; text: string } }
+
+export type XirynMessage = UIMessage<
+  XirynMetadata,
+  XirynDataTypes,
+  InferUITools<XirynTools>
+>

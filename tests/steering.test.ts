@@ -1,0 +1,483 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import type {
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
+} from "@ai-sdk/provider"
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import * as schema from "@/db/schema"
+import type { XirynMessage } from "@/lib/agent/tools"
+import { buildHarnessArgs, runHarnessTurn, streamInputLine } from "@/lib/harnesses/runner"
+
+function openTestDb() {
+  const sqlite = new Database(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+  migrate(db, { migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations") })
+  return { sqlite, db }
+}
+
+const current = vi.hoisted(() => ({
+  conn: null as null | ReturnType<typeof openTestDb>,
+  model: null as unknown,
+}))
+
+vi.mock("@/db", () => ({
+  get db() {
+    current.conn ??= openTestDb()
+    return current.conn.db
+  },
+  get sqlite() {
+    current.conn ??= openTestDb()
+    return current.conn.sqlite
+  },
+  DATA_DIR: os.tmpdir(),
+  DB_PATH: ":memory:",
+}))
+
+// Every API turn runs on the scripted model below
+vi.mock("@/lib/providers/registry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/providers/registry")>()),
+  resolveModelSpec: () => "openai/mock",
+  createModel: () => current.model,
+}))
+
+const runtime = await import("@/lib/agent/runtime")
+const { getActiveRun, loadMessages, placeSteers, splitSteers, startTurn, steerRun } =
+  runtime
+const { PATCH: steerRoute, POST: sendRoute } =
+  await import("@/app/api/threads/[threadId]/turn/route")
+
+type Part = XirynMessage["parts"][number]
+
+const text = (value: string) => ({ type: "text", text: value }) as Part
+const stepStart = { type: "step-start" } as Part
+const userMessage = (id: string, value: string): XirynMessage => ({
+  id,
+  role: "user",
+  parts: [{ type: "text", text: value }],
+})
+
+const usage = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+}
+const finish = (unified: "stop" | "tool-calls"): LanguageModelV4StreamPart => ({
+  type: "finish",
+  finishReason: { unified, raw: unified },
+  usage,
+})
+const reply = (value: string): LanguageModelV4StreamPart[] => [
+  { type: "text-start", id: "t" },
+  { type: "text-delta", id: "t", delta: value },
+  { type: "text-end", id: "t" },
+  finish("stop"),
+]
+const toolCall: LanguageModelV4StreamPart[] = [
+  { type: "tool-call", toolCallId: "call-1", toolName: "routine_list", input: "{}" },
+  finish("tool-calls"),
+]
+
+// A model that plays one scripted step per call. A step can wait on a gate
+// so the test can steer while the model works.
+function scriptedModel(
+  steps: { parts: LanguageModelV4StreamPart[]; gate?: Promise<void> }[]
+) {
+  const prompts: LanguageModelV4CallOptions["prompt"][] = []
+  const called: (() => void)[] = []
+  const calls = steps.map(
+    (_, index) => new Promise<void>((resolve) => (called[index] = resolve))
+  )
+  current.model = new MockLanguageModelV4({
+    doStream: async (options) => {
+      const index = prompts.length
+      prompts.push(options.prompt)
+      called[index]?.()
+      const step = steps[index] ?? { parts: reply("(unscripted)") }
+      await step.gate
+      return { stream: convertArrayToReadableStream(step.parts) }
+    },
+  })
+  return { prompts, calls }
+}
+
+function gate() {
+  let open = () => {}
+  const opened = new Promise<void>((resolve) => (open = resolve))
+  return { opened, open }
+}
+
+async function drain(stream: ReadableStream<{ type: string }>) {
+  const chunks: { type: string; [key: string]: unknown }[] = []
+  const reader = stream.getReader()
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) return chunks
+    chunks.push(value)
+  }
+}
+
+const promptText = (message: { content: unknown }) =>
+  typeof message.content === "string"
+    ? message.content
+    : (message.content as { type: string; text?: string }[])
+        .map((part) => part.text ?? "")
+        .join("")
+
+let threadId: string
+
+beforeEach(() => {
+  current.conn = openTestDb()
+  const agent = current.conn.db
+    .insert(schema.agents)
+    .values({ name: "Verdia", role: "Engineer", model: "openai/mock" })
+    .returning()
+    .get()
+  threadId = current.conn.db
+    .insert(schema.threads)
+    .values({ agentId: agent.id })
+    .returning()
+    .get().id
+})
+
+afterEach(async () => {
+  // Let any follow-up turn settle before the database goes away
+  for (let i = 0; i < 50 && getActiveRun(threadId); i++) {
+    await getActiveRun(threadId)?.ended
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  current.conn?.sqlite.close()
+  current.conn = null
+})
+
+describe("PATCH /api/threads/[threadId]/turn", () => {
+  const patch = (body: unknown) =>
+    steerRoute(
+      new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+        method: "PATCH",
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ threadId }) }
+    )
+
+  it("queues the message with 202 while a run is active", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: reply("ok"), gate: hold.opened },
+      { parts: reply("read the steer") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await model.calls[0]
+    const response = await patch({ text: "  also check the logs  " })
+    expect(response.status).toBe(202)
+    const body = await response.json()
+    expect(body).toEqual({ queued: true, id: expect.any(String) })
+    expect(run.steers).toEqual([{ id: body.id, text: "also check the logs" }])
+    // A normal send while it runs is still refused
+    const send = await sendRoute(
+      new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+        method: "POST",
+        body: JSON.stringify({ message: userMessage("u2", "again") }),
+      }),
+      { params: Promise.resolve({ threadId }) }
+    )
+    expect(send.status).toBe(409)
+    hold.open()
+    await run.ended
+    // Never read in that one-step answer: it became the next turn
+    await model.calls[1]
+    await getActiveRun(threadId)?.ended
+  })
+
+  it("returns 409 when no run is active", async () => {
+    expect(steerRun(threadId, "hi")).toBeNull()
+    expect((await patch({ text: "hi" })).status).toBe(409)
+  })
+
+  it("returns 400 for empty, too long or malformed bodies", async () => {
+    expect((await patch({ text: "   " })).status).toBe(400)
+    expect((await patch({ text: "x".repeat(100_001) })).status).toBe(400)
+    expect((await patch({ message: "hi" })).status).toBe(400)
+    expect((await patch("{not json")).status).toBe(400)
+  })
+})
+
+describe("steering an API bot", () => {
+  it("drains the queue in prepareStep and publishes data-steer before that step's start-step", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: toolCall, gate: hold.opened },
+      { parts: reply("done, logs checked") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+    const chunks = drain(runtime.subscribe(run))
+    await model.calls[0]
+    expect(steerRun(threadId, "check the logs", "s1")).toEqual({
+      id: "s1",
+      text: "check the logs",
+    })
+    hold.open()
+    const types = (await chunks).map((chunk) => chunk.type)
+    await run.ended
+
+    // Read before the second step, and gone from the queue
+    expect(run.steers).toEqual([])
+    const steerAt = types.indexOf("data-steer")
+    const starts = types.flatMap((type, index) => (type === "start-step" ? [index] : []))
+    expect(starts).toHaveLength(2)
+    expect(steerAt).toBeGreaterThan(starts[0])
+    expect(steerAt).toBeLessThan(starts[1])
+    const steerChunk = (await chunks)[steerAt]
+    expect(steerChunk).toMatchObject({
+      id: "s1",
+      data: { id: "s1", text: "check the logs" },
+    })
+
+    // The second step sees it as the last message, a user one
+    const second = model.prompts[1]
+    expect(second.at(-1)?.role).toBe("user")
+    expect(promptText(second.at(-1)!)).toContain("check the logs")
+    expect(model.prompts[0].some((m) => promptText(m).includes("check the logs"))).toBe(
+      false
+    )
+
+    // The saved reply keeps it in order: tool call, steer, then the answer
+    const saved = loadMessages(threadId).at(-1)!
+    expect(saved.role).toBe("assistant")
+    const kinds = saved.parts
+      .map((part) => part.type)
+      .filter((type) => type !== "step-start")
+    expect(kinds).toEqual(["tool-routine_list", "data-steer", "text"])
+    expect(saved.parts.find((part) => part.type === "data-steer")).toMatchObject({
+      data: { id: "s1", text: "check the logs" },
+    })
+
+    // The next turn's model history has the steer as a user message between
+    // the reply's earlier and later content
+    const next = scriptedModel([{ parts: reply("sure") }])
+    const second2 = await startTurn({ threadId, message: userMessage("u2", "thanks") })
+    await next.calls[0]
+    await second2.ended
+    const history = next.prompts[0].filter((message) => message.role !== "system")
+    expect(history.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "user",
+      "assistant",
+      "user",
+    ])
+    expect(promptText(history[3])).toContain("check the logs")
+    expect(promptText(history[4])).toBe("done, logs checked")
+    expect(promptText(history[5])).toBe("thanks")
+  })
+
+  it("starts a new turn with steering the run never read", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: reply("first answer"), gate: hold.opened },
+      { parts: reply("answering the leftovers") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await model.calls[0]
+    steerRun(threadId, "one more thing")
+    steerRun(threadId, "and another")
+    hold.open()
+    await run.ended
+
+    // The follow-up turn starts on its own with both texts as one message
+    await model.calls[1]
+    const followUp = getActiveRun(threadId)
+    expect(followUp).toBeDefined()
+    expect(followUp).not.toBe(run)
+    await followUp!.ended
+    const last = model.prompts[1].at(-1)!
+    expect(last.role).toBe("user")
+    expect(promptText(last)).toBe("one more thing\n\nand another")
+
+    const saved = loadMessages(threadId)
+    expect(saved.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(saved[1].parts.some((part) => part.type === "data-steer")).toBe(false)
+    expect(saved[2].parts).toEqual([
+      { type: "text", text: "one more thing\n\nand another" },
+    ])
+  })
+
+  it("starts a new turn with unread steering after a stop", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: reply("never finished"), gate: hold.opened },
+      { parts: reply("picked it up") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await model.calls[0]
+    steerRun(threadId, "change of plan")
+    runtime.stopRun(threadId)
+    hold.open()
+    await run.ended
+    await model.calls[1]
+    await getActiveRun(threadId)?.ended
+    expect(promptText(model.prompts[1].at(-1)!)).toBe("change of plan")
+  })
+})
+
+describe("placing and replaying steering", () => {
+  it("puts steering right before the step that read it, or last", () => {
+    const parts = [stepStart, text("one"), stepStart, text("two")]
+    const placed = placeSteers(parts, [
+      { step: 1, steers: [{ id: "a", text: "faster" }] },
+      { step: 5, steers: [{ id: "b", text: "late" }] },
+    ])
+    expect(placed.map((part) => part.type)).toEqual([
+      "step-start",
+      "text",
+      "data-steer",
+      "step-start",
+      "text",
+      "data-steer",
+    ])
+    expect(placeSteers(parts, [])).toBe(parts)
+  })
+
+  it("splits a reply around its steering for the model", () => {
+    const reply: XirynMessage = {
+      id: "r",
+      role: "assistant",
+      parts: [
+        text("before"),
+        { type: "data-steer", id: "s", data: { id: "s", text: "go left" } } as Part,
+        text("after"),
+      ],
+    }
+    const split = splitSteers([userMessage("u", "hi"), reply])
+    expect(split.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(split[2].parts[0]).toMatchObject({ type: "text" })
+    expect((split[2].parts[0] as { text: string }).text).toContain("go left")
+    expect(split[3].parts).toEqual([text("after")])
+  })
+})
+
+describe("claude stream input", () => {
+  it("passes --input-format stream-json and no trailing prompt", () => {
+    const args = buildHarnessArgs({ harness: "claude", prompt: "-rf hi" })
+    expect(args[args.indexOf("--input-format") + 1]).toBe("stream-json")
+    expect(args).not.toContain("--")
+    expect(args).not.toContain("-rf hi")
+  })
+
+  it("leaves agy's args alone", () => {
+    const args = buildHarnessArgs({ harness: "agy", prompt: "hi" })
+    expect(args).not.toContain("--input-format")
+    expect(args.slice(-2)).toEqual(["-p", "hi"])
+  })
+
+  it("writes one stream-json user message per line", () => {
+    const line = streamInputLine("hello")
+    expect(line.endsWith("\n")).toBe(true)
+    expect(JSON.parse(line)).toEqual({
+      type: "user",
+      message: { role: "user", content: "hello" },
+      parent_tool_use_id: null,
+      session_id: "",
+    })
+  })
+})
+
+describe.skipIf(process.platform === "win32")("steering a harness turn", () => {
+  let dir: string | undefined
+  afterEach(() => {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    dir = undefined
+  })
+
+  // A stand-in CLI that answers each stdin line with a reply and a result,
+  // logs what it was sent, and exits once stdin is closed
+  function fakeCli(name: "claude" | "agy") {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "steer-cli-"))
+    const file = path.join(dir, name)
+    const log = path.join(dir, "stdin.log")
+    fs.writeFileSync(
+      file,
+      [
+        "#!/bin/sh",
+        "n=0",
+        `: > '${log}'`,
+        "while IFS= read -r line; do",
+        "  n=$((n+1))",
+        `  printf '%s\\n' "$line" >> '${log}'`,
+        `  printf '{"type":"assistant","message":{"content":[{"type":"text","text":"reply %s"}]}}\\n' "$n"`,
+        `  printf '{"type":"result","subtype":"success","result":"reply %s","session_id":"s1"}\\n' "$n"`,
+        "done",
+        `echo closed >> '${log}'`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 }
+    )
+    return { file, log }
+  }
+
+  it("writes the prompt and a steer to claude's stdin, then closes it after result", async () => {
+    const { file, log } = fakeCli("claude")
+    const queue = ["skip the tests"]
+    const nextMessage = vi.fn(() => queue.shift() ?? null)
+    const result = await runHarnessTurn({
+      harness: "claude",
+      prompt: "--build it",
+      binaryPath: file,
+      nextMessage,
+    })
+    expect(result.error).toBeNull()
+    expect(result.exitCode).toBe(0)
+    expect(result.text).toBe("reply 1\n\nreply 2")
+    // Asked after each result; the second time nothing waits, so stdin closes
+    expect(nextMessage).toHaveBeenCalledTimes(2)
+    const lines = fs.readFileSync(log, "utf8").trim().split("\n")
+    expect(lines.at(-1)).toBe("closed")
+    expect(lines.slice(0, -1).map((line) => JSON.parse(line).message.content)).toEqual([
+      "--build it",
+      "skip the tests",
+    ])
+  })
+
+  it("closes claude's stdin after the first result when nothing is waiting", async () => {
+    const { file } = fakeCli("claude")
+    const result = await runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath: file,
+    })
+    expect(result.text).toBe("reply 1")
+    expect(result.exitCode).toBe(0)
+  })
+
+  it("never writes agy steering to stdin: it stays queued", async () => {
+    const { file, log } = fakeCli("agy")
+    const nextMessage = vi.fn(() => "steer")
+    const result = await runHarnessTurn({
+      harness: "agy",
+      prompt: "hi",
+      binaryPath: file,
+      nextMessage,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(nextMessage).not.toHaveBeenCalled()
+    expect(fs.readFileSync(log, "utf8").trim()).toBe("closed")
+  })
+})

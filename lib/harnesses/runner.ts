@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcessByStdio } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import type { Readable, Writable } from "node:stream"
 
 import type { HarnessId } from "@/db/schema"
 import {
@@ -89,7 +90,17 @@ export function buildHarnessArgs({
     args.push("-p", fullPrompt)
     return args
   }
-  const args = ["-p", "--output-format", "stream-json", "--verbose"]
+  // The prompt goes in on stdin as stream-json (never as an argument, so a
+  // prompt starting with `-` can't be read as a flag), and steering can
+  // follow it in the same session
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+  ]
   if (externalSessionId) args.push("--resume", externalSessionId)
   args.push(
     "--model",
@@ -98,8 +109,17 @@ export function buildHarnessArgs({
     effort && isEffortLevel(effort) ? effort : DEFAULT_CLAUDE_EFFORT
   )
   if (system) args.push("--append-system-prompt", system)
-  args.push("--", prompt)
   return args
+}
+
+// One user message for claude's stream-json input
+export function streamInputLine(content: string) {
+  return `${JSON.stringify({
+    type: "user",
+    message: { role: "user", content },
+    parent_tool_use_id: null,
+    session_id: "",
+  })}\n`
 }
 
 type Json = Record<string, unknown>
@@ -453,6 +473,9 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSessionId?: (sessionId: string) => void
   onImage?: (path: string) => void
   onImageStart?: (prompt?: string) => void
+  // claude only: asked each time claude finishes answering, for the next
+  // message in the same session; null (or no callback) ends the turn
+  nextMessage?: () => string | null
 }
 
 export type HarnessTurnResult = {
@@ -488,11 +511,25 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
   }
 
   return new Promise((resolve, reject) => {
+    // claude reads its messages from stdin; agy takes its prompt as an
+    // argument and gets no stdin
+    const streamInput = harness === "claude"
     const child = spawn(binary, buildHarnessArgs(input), {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
       env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    })
+      stdio: [streamInput ? "pipe" : "ignore", "pipe", "pipe"],
+    }) as ChildProcessByStdio<Writable | null, Readable, Readable>
+
+    // A closed pipe surfaces as the process's own exit, not here
+    child.stdin?.on("error", () => {})
+    // Open while claude may get another message; closing it ends the turn
+    let inputOpen = streamInput
+    const endInput = () => {
+      if (!inputOpen) return
+      inputOpen = false
+      child.stdin?.end()
+    }
+    if (streamInput) child.stdin?.write(streamInputLine(input.prompt))
 
     let text = ""
     let resultText = ""
@@ -540,7 +577,15 @@ export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResu
           resultText = event.text
           setSession(event.sessionId)
           imagesFromReply()
-        } else error = event.message
+          if (inputOpen) {
+            const next = input.nextMessage?.()
+            if (next) child.stdin?.write(streamInputLine(next))
+            else endInput()
+          }
+        } else {
+          error = event.message
+          endInput()
+        }
       }
     }
 
