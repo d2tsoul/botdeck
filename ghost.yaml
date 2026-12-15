@@ -75,3 +75,7 @@ locks:
     - destructive_delete
     - key_or_account
     - external_message
+
+release:
+  command: sh scripts/release.sh
+  timeout_minutes: 30
