@@ -120,9 +120,7 @@ function PicturePicker({
   const inputRef = React.useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = React.useState(false)
   const source =
-    avatarUrl || glyph?.startsWith("pet:") || name.trim()
-      ? botAvatarSource({ name, glyph, avatarUrl })
-      : null
+    avatarUrl || name.trim() ? botAvatarSource({ name, glyph, avatarUrl }) : null
 
   const onFile = async (file: File | undefined) => {
     if (!file) return

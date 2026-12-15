@@ -24,7 +24,6 @@ import {
   pickDefaultHarness,
 } from "@/lib/harnesses/detect"
 import { createIssue, getIssueById } from "@/lib/issues"
-import { getPetActivityState } from "@/lib/pets"
 import {
   createWorker,
   deleteWorker,
@@ -454,18 +453,6 @@ describe("updateWorker / deleteWorker", () => {
     expect(deleteWorker(worker.id)).toBe(false)
     expect(getWorkerByThreadId(worker.threadId)).toBeUndefined()
     expect(getIssueById(worker.issueId!)).toBeDefined()
-  })
-})
-
-describe("getPetActivityState", () => {
-  it("is running while a worker is working", () => {
-    const worker = createWorker({ agentId, title: "Do it" })
-    // The bound issue alone would also say running; move it so only the worker counts
-    conn.db.update(schema.issues).set({ status: "done" }).run()
-    expect(getPetActivityState()).toBe("running")
-    finishWorker(worker.id)
-    conn.db.update(schema.issues).set({ status: "done" }).run()
-    expect(getPetActivityState()).toBe("idle")
   })
 })
 

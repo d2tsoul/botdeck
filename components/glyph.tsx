@@ -44,13 +44,10 @@ function Sky({
   )
 }
 
-const PET_SEED = /^pet:([a-z0-9-]+)$/
-
 const glyphFrame =
   "size-7 shrink-0 overflow-hidden rounded-[22%] ring-1 ring-black/10 ring-inset dark:ring-white/10"
 
-// An agent's face: a small generated constellation, or a pet's portrait for
-// "pet:<id>" seeds
+// An agent's face: a small generated constellation
 export function Glyph({
   seed,
   className,
@@ -60,21 +57,6 @@ export function Glyph({
   className?: string
   title?: string
 }) {
-  const pet = PET_SEED.exec(seed)?.[1]
-  if (pet) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element -- tiny static portrait
-      <img
-        data-slot="glyph"
-        src={`/pets/${pet}/avatar.png`}
-        alt=""
-        title={title}
-        aria-hidden={title ? undefined : true}
-        draggable={false}
-        className={cn(glyphFrame, "bg-muted object-cover", className)}
-      />
-    )
-  }
   return (
     <svg
       data-slot="glyph"
@@ -92,11 +74,10 @@ export function Glyph({
 export type BotAvatarSource =
   { kind: "image"; src: string } | { kind: "letter"; letter: string }
 
-// What a Ghost avatar shows: the uploaded picture, a pet's portrait for
-// "pet:<id>" glyphs, else a quiet grey tile with the bot's first letter
+// What a Ghost avatar shows: the uploaded picture, else a quiet grey tile
+// with the bot's first letter
 export function botAvatarSource({
   name,
-  glyph,
   avatarUrl,
 }: {
   name: string
@@ -104,8 +85,6 @@ export function botAvatarSource({
   avatarUrl?: string | null
 }): BotAvatarSource {
   if (avatarUrl?.trim()) return { kind: "image", src: avatarUrl.trim() }
-  const pet = glyph ? PET_SEED.exec(glyph)?.[1] : undefined
-  if (pet) return { kind: "image", src: `/pets/${pet}/avatar.png` }
   const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?"
   return { kind: "letter", letter }
 }
@@ -125,7 +104,7 @@ export function BotAvatar({
   const source = botAvatarSource({ name, glyph, avatarUrl })
   if (source.kind === "image") {
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- local avatar or pet portrait
+      // eslint-disable-next-line @next/next/no-img-element -- local uploaded avatar
       <img
         data-slot="bot-avatar"
         src={source.src}

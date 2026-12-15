@@ -88,7 +88,6 @@ Model providers are documented in [docs/providers.md](docs/providers.md) and the
 Ghost is forked from and built upon these open-source projects:
 
 - [**SouravBeraAkaSpeed/xiryn**](https://github.com/SouravBeraAkaSpeed/xiryn) — the upstream open-source personal agent workspace Ghost is forked from (Next.js App Router, Drizzle/SQLite runtime, AI SDK agent loop, Docker workstation, encrypted vault, Telegram bridge; MIT License).
-- [**OrangeOrcaDraws/gpt-chan-codex-pet**](https://github.com/OrangeOrcaDraws/gpt-chan-codex-pet) — floating desktop companion character assets, sprite-sheet states and roaming mascot inspiration (`GPT-chan` & `Verdia`).
 - [**d2tsoul/ghost**](https://github.com/d2tsoul/ghost) — the autonomous multi-agent orchestrator used to plan, implement, review and merge milestones in this repository.
 
 Core open-source libraries and integrations:

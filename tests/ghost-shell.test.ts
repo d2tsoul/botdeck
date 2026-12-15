@@ -399,10 +399,9 @@ describe("Sidebar", () => {
     )
   })
 
-  it("subtitles bots by kind", () => {
-    expect(botSubtitle({ glyph: "pet:verdia", role: "Anything" })).toBe(
-      "Desktop companion"
-    )
+  it("subtitles bots by role, legacy pet:verdia glyphs included", () => {
+    expect(botSubtitle({ glyph: "pet:verdia", role: "Anything" })).toBe("Anything")
+    expect(botSubtitle({ glyph: "pet:verdia", role: "" })).toBe("Personal assistant")
     expect(botSubtitle({ glyph: "x", role: "Writer" })).toBe("Writer")
     expect(botSubtitle({ glyph: "x", role: " " })).toBe("Personal assistant")
   })
@@ -429,7 +428,7 @@ describe("Sidebar", () => {
     ])
   })
 
-  it("picks the avatar: upload, then pet portrait, then letter", () => {
+  it("picks the avatar: upload, then letter, legacy pet:gpt-chan glyphs included", () => {
     expect(
       botAvatarSource({
         name: "Mira",
@@ -438,8 +437,8 @@ describe("Sidebar", () => {
       })
     ).toEqual({ kind: "image", src: "/api/media/uploads/a.png" })
     expect(botAvatarSource({ name: "Mira", glyph: "pet:gpt-chan" })).toEqual({
-      kind: "image",
-      src: "/pets/gpt-chan/avatar.png",
+      kind: "letter",
+      letter: "M",
     })
     expect(botAvatarSource({ name: "mira", glyph: "abc" })).toEqual({
       kind: "letter",
@@ -447,11 +446,16 @@ describe("Sidebar", () => {
     })
   })
 
-  it("keeps the Now Playing slot, desktop pet switch and footer", () => {
+  it("draws the generated glyph for legacy pet:verdia seeds", () => {
+    const out = renderToStaticMarkup(createElement(Glyph, { seed: "pet:verdia" }))
+    expect(out).toMatch(/^<svg data-slot="glyph"/)
+    expect(out).not.toContain("<img")
+  })
+
+  it("keeps the Now Playing slot and footer with no desktop companion row", () => {
     const sidebar = read("components/workspace/sidebar.tsx")
     expect(sidebar).toContain('data-slot="sidebar-now-playing"')
-    expect(sidebar).toContain("On your desktop")
-    expect(sidebar).toContain("Switch")
+    expect(sidebar).not.toMatch(/On your desktop|Desktop companion/)
     expect(sidebar).toContain('"Connected"')
     expect(sidebar).toContain("Usage")
     expect(sidebar).toContain("SearchButton")
@@ -610,16 +614,6 @@ describe("GHO-189 screen alignment", () => {
     expect(sidebar).toMatch(
       /data-slot="sidebar-now-playing" className="w-full empty:hidden">\s*<NowPlaying className="w-full" \/>/
     )
-  })
-
-  it("uses an 8px-corner Switch and no duplicate avatar in the desktop pet row", () => {
-    const sidebar = read("components/workspace/sidebar.tsx")
-    const row = sidebar.slice(
-      sidebar.indexOf("function DesktopPetRow"),
-      sidebar.indexOf("<PopoverContent")
-    )
-    expect(row).toContain('className="gh-btn"')
-    expect(row).not.toMatch(/<img|radius-full|rounded-full/)
   })
 
   it("closes the ContextMeter popover on outside click, Escape and blur whenever open", () => {
