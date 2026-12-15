@@ -7,6 +7,7 @@ import {
   browserKey,
   sameSecret,
 } from "@/lib/browser-key"
+import { isLocalApiPath, isLocalApiToken } from "@/lib/local-api-token"
 
 // Xiryn has no accounts: anyone who can reach the server can drive your
 // agents. So it only answers on loopback, and refuses requests whose Host or
@@ -16,7 +17,9 @@ import {
 //
 // Loopback isn't only you, though: an agent's machine reaches it through
 // Docker and can forge Host and Origin. So Xiryn also only answers a browser
-// that was opened with its link (lib/browser-key.ts).
+// that was opened with its link (lib/browser-key.ts). Scripts on this
+// computer may instead send the local API token (lib/local-api-token.ts), but
+// only to the paths in LOCAL_API_PREFIXES.
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]", "::1"]
 
@@ -43,6 +46,20 @@ export function proxy(request: NextRequest) {
     })
   }
 
+  // A script on this computer, with the local API token. Only for the
+  // allowlisted API paths; anywhere else the header is ignored.
+  const authorization = request.headers.get("authorization")
+  if (authorization !== null && isLocalApiPath(request.nextUrl.pathname)) {
+    const bearer = authorization.match(/^Bearer[ \t]+(\S+)[ \t]*$/i)
+    if (!bearer || !isLocalApiToken(bearer[1])) {
+      return NextResponse.json(
+        { error: "Invalid or missing local API token." },
+        { status: 401 }
+      )
+    }
+    return crossOrigin(request, allowed) ?? NextResponse.next()
+  }
+
   // The link from the terminal: trade its key for a cookie, then drop the
   // key from the address bar
   const { key } = browserKey()
@@ -64,6 +81,11 @@ export function proxy(request: NextRequest) {
     return locked(request, false)
   }
 
+  return crossOrigin(request, allowed) ?? NextResponse.next()
+}
+
+// A 403 for a request that changes something from another site's page
+function crossOrigin(request: NextRequest, allowed: Set<string>) {
   const origin = request.headers.get("origin")
   if (origin && request.method !== "GET" && request.method !== "HEAD") {
     let originHost: string | null = null
@@ -74,8 +96,7 @@ export function proxy(request: NextRequest) {
       return new NextResponse("Cross-origin request refused.", { status: 403 })
     }
   }
-
-  return NextResponse.next()
+  return null
 }
 
 const LOCKED =

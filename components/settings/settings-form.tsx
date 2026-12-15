@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation"
 import { ChevronDownIcon, Trash2Icon } from "lucide-react"
 
 import {
+  copyLocalApiToken,
+  regenerateLocalApiToken,
+  type LocalApiTokenView,
+} from "@/actions/local-api-token"
+import {
   addMemory,
   addSharedMemory,
   deleteMemory,
@@ -222,14 +227,88 @@ function SettingsDropdown<T extends string>({
   )
 }
 
+// Lets scripts on this Mac call the issues API (lib/local-api-token.ts).
+// Only the masked token is in the page; Copy fetches the real one on demand.
+function LocalApiTokenRow({ initial }: { initial: LocalApiTokenView }) {
+  const [prevInitial, setPrevInitial] = React.useState(initial)
+  const [view, setView] = React.useState(initial)
+  const [copied, setCopied] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+
+  if (initial !== prevInitial) {
+    setPrevInitial(initial)
+    setView(initial)
+  }
+
+  React.useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(await copyLocalApiToken())
+      setCopied(true)
+    } catch {
+      toast.add({ type: "error", title: "Couldn't copy the token" })
+    }
+  }
+
+  const regenerate = async () => {
+    setBusy(true)
+    try {
+      setView(await regenerateLocalApiToken())
+      setCopied(false)
+      toast.add({
+        type: "success",
+        title: "New token made",
+        description: "The old one no longer works.",
+      })
+    } catch {
+      toast.add({ type: "error", title: "Couldn't make a new token" })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsRow title="Local API token" subtitle={view.path}>
+      <code
+        aria-label="Local API token (masked)"
+        className="font-mono text-[12px] text-[#9A9AA0]"
+      >
+        {view.masked}
+      </code>
+      <button type="button" className={ACTION_BTN} onClick={() => void copy()}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+      <Confirm
+        trigger={
+          <button type="button" className={ACTION_BTN} disabled={busy}>
+            {busy && <Spinner className="size-3" />}
+            Regenerate
+          </button>
+        }
+        title="Make a new local API token?"
+        description="Scripts using the current token stop working until they read the new one."
+        action="Regenerate"
+        onConfirm={regenerate}
+      />
+    </SettingsRow>
+  )
+}
+
 /* ──────────────────────────── sections ──────────────────────────── */
 
 function GeneralSection({
   ghost,
+  apiToken,
   onUpdate,
   savingKey,
 }: {
   ghost: GhostSettings
+  apiToken: LocalApiTokenView
   onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
   savingKey: string | null
 }) {
@@ -1144,9 +1223,11 @@ function AboutSection({ data }: { data: SettingsData }) {
 export function SettingsForm({
   data,
   ghost: initialGhost,
+  apiToken,
 }: {
   data: SettingsData
   ghost: GhostSettings
+  apiToken: LocalApiTokenView
 }) {
   const router = useRouter()
   const { status } = useWorkspace()
@@ -1296,6 +1377,7 @@ export function SettingsForm({
             {section === "general" && (
               <GeneralSection
                 ghost={ghost}
+                apiToken={apiToken}
                 onUpdate={updateSettings}
                 savingKey={savingKey}
               />

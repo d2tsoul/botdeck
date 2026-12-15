@@ -16,6 +16,11 @@ export async function register() {
     openInBrowser(unlockUrl())
   }
 
+  // The local API token for scripts on this computer (lib/local-api-token.ts).
+  // Made now so the file is there before any script reads it; never logged.
+  const { localApiToken } = await import("./lib/local-api-token")
+  localApiToken()
+
   // One-time vault entries (codes, a card used once) don't outlive a day
   const { sweepVault } = await import("./lib/vault")
   sweepVault()
