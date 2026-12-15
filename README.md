@@ -60,7 +60,7 @@ npm install
 npm run dist:mac
 ```
 
-Output: `dist/Ghost-0.8.0-arm64.dmg`.
+Output: `dist/Ghost-0.9.0-arm64.dmg`.
 
 ## Development
 
