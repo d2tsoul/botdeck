@@ -23,6 +23,10 @@ const timestamp = () =>
 
 /* ───────────────────────────── agents ───────────────────────────── */
 
+// Claude Code `--permission-mode` a bot runs with. Never a bypass mode.
+export const CLAUDE_PERMISSION_MODES = ["auto", "default", "acceptEdits"] as const
+export type ClaudePermissionMode = (typeof CLAUDE_PERMISSION_MODES)[number]
+
 export const agents = sqliteTable("agents", {
   id: id(),
   name: text().notNull(),
@@ -44,6 +48,8 @@ export const agents = sqliteTable("agents", {
   avatarUrl: text(),
   // Keep the bot's pet on the desktop when the app window is closed
   keepOnDesktop: integer({ mode: "boolean" }).notNull().default(false),
+  // Claude Code permission mode (claude bots only)
+  permissionMode: text({ enum: CLAUDE_PERMISSION_MODES }).notNull().default("auto"),
   createdAt: timestamp(),
   updatedAt: timestamp(),
 })
@@ -493,6 +499,7 @@ export const agentInputSchema = createInsertSchema(agents, {
       .trim()
       .regex(/^\/api\/media\/(uploads|generated)\/[\w-]+\.\w+$/, "Upload an image first.")
       .nullish(),
+  permissionMode: () => z.enum(CLAUDE_PERMISSION_MODES).optional(),
 }).omit({ id: true, workstationId: true, createdAt: true, updatedAt: true })
 
 export const squadInputSchema = createInsertSchema(squads, {

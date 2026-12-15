@@ -1310,6 +1310,17 @@ export async function startTurn({
  * this thread resumes the same session.
  * ────────────────────────────────────────────────────────────────── */
 
+// Agents already told their Claude Code can't take their permission mode
+const permissionFallbackNoted = new Set<string>()
+
+// The one-time note for a turn that fell back to Ask mode; null once the
+// agent has had it in this server process
+export function permissionFallbackNote(agent: Pick<Agent, "id" | "name">) {
+  if (permissionFallbackNoted.has(agent.id)) return null
+  permissionFallbackNoted.add(agent.id)
+  return `This version of Claude Code doesn't support auto permissions, so ${agent.name} is running in Ask mode. Update Claude Code to fix this.`
+}
+
 export function harnessSystemPrompt(agent: Agent) {
   return [
     `You are ${agent.name}, ${agent.role}.`,
@@ -1448,6 +1459,16 @@ function startHarnessRun({
       id: string,
       data: { prompt?: string; status: "forming" | "done"; url?: string }
     ) => publish(run, { type: "data-image-forming", id, data: { id, ...data } })
+    const onText = (delta: string) => {
+      pieceText += delta
+      if (postImageText === null) preImageText += delta
+      else postImageText += delta
+      if (!textId) {
+        textId = nanoid()
+        publish(run, { type: "text-start", id: textId })
+      }
+      publish(run, { type: "text-delta", id: textId, delta })
+    }
     try {
       const result = await runHarnessTurn({
         harness: harness.harness,
@@ -1456,19 +1477,11 @@ function startHarnessRun({
         systemPrompt: harnessSystemPrompt(agent),
         externalSessionId,
         effort,
+        permissionMode: agent.permissionMode,
         cwd: worker?.cwd,
         signal: run.controller.signal,
         nextMessage,
-        onText: (delta) => {
-          pieceText += delta
-          if (postImageText === null) preImageText += delta
-          else postImageText += delta
-          if (!textId) {
-            textId = nanoid()
-            publish(run, { type: "text-start", id: textId })
-          }
-          publish(run, { type: "text-delta", id: textId, delta })
-        },
+        onText,
         onSessionId: keepSession,
         onImageStart: (imagePrompt) => {
           if (postImageText === null) {
@@ -1500,6 +1513,8 @@ function startHarnessRun({
       })
       exitCode = result.exitCode
       failure = result.error
+      const note = result.permissionFallback ? permissionFallbackNote(agent) : null
+      if (note) onText(`${pieceText ? "\n\n" : ""}${note}`)
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error)
     }

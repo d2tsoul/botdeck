@@ -19,11 +19,13 @@ vi.mock("next/navigation", () => ({
 
 import {
   BOT_MODEL_OPTIONS,
+  BOT_PERMISSION_OPTIONS,
   BOT_VOICES,
   botModelOf,
   botModelSpec,
   buildBotInput,
   canSubmitBot,
+  DEFAULT_BOT_PERMISSION_MODE,
   DEFAULT_BOT_ROLE,
 } from "@/components/dialogs/agent-dialog"
 import {
@@ -151,6 +153,7 @@ const agent = (overrides: Partial<NavAgent> = {}) =>
     voice: "Male · Russian",
     avatarUrl: null,
     keepOnDesktop: false,
+    permissionMode: "auto",
     threads: [],
     latestThreadId: "t1",
     busy: false,
@@ -196,6 +199,7 @@ describe("New / Edit bot", () => {
       voice: "Female · Russian",
       avatarUrl: "/api/media/uploads/abc.png",
       keepOnDesktop: true,
+      permissionMode: "auto",
     })
     expect(input).toMatchObject({
       name: "Nova",
@@ -217,6 +221,7 @@ describe("New / Edit bot", () => {
         voice: "Male · Russian",
         avatarUrl: null,
         keepOnDesktop: false,
+        permissionMode: "auto",
       },
       existing
     )
@@ -237,6 +242,7 @@ describe("New / Edit bot", () => {
         voice: "Female · English",
         avatarUrl: null,
         keepOnDesktop: false,
+        permissionMode: "auto",
       },
       agent()
     )
@@ -250,6 +256,53 @@ describe("New / Edit bot", () => {
     expect(dialog).toContain('"/api/uploads"')
     expect(dialog).toContain("Keep on your desktop")
     expect(dialog).not.toMatch(/agentTemplates|Start from|reroll|Shuffle|effort/i)
+  })
+
+  it("offers Auto (default), Ask and Accept edits permissions, never Bypass", () => {
+    expect(BOT_PERMISSION_OPTIONS.map((o) => [o.id, o.label])).toEqual([
+      ["auto", "Auto"],
+      ["default", "Ask"],
+      ["acceptEdits", "Accept edits"],
+    ])
+    expect(DEFAULT_BOT_PERMISSION_MODE).toBe("auto")
+    const dialog = read("components/dialogs/agent-dialog.tsx")
+    expect(dialog).toContain('aria-label="Permissions"')
+    // An existing bot opens on its saved value
+    expect(dialog).toContain("agent?.permissionMode ?? DEFAULT_BOT_PERMISSION_MODE")
+    // Shown only while Model is Claude
+    expect(dialog).toMatch(/draft\.model === "claude" && \(\s*<label/)
+    expect(dialog).not.toMatch(/bypass|dangerously/)
+  })
+
+  it("sends a Claude bot's permission mode", () => {
+    const draft = {
+      name: "Mira",
+      model: "claude" as const,
+      voice: "Female · English",
+      avatarUrl: null,
+      keepOnDesktop: false,
+    }
+    expect(buildBotInput({ ...draft, permissionMode: "acceptEdits" })).toMatchObject({
+      permissionMode: "acceptEdits",
+    })
+    expect(
+      buildBotInput({ ...draft, permissionMode: "default" }, agent()).permissionMode
+    ).toBe("default")
+  })
+
+  it("leaves permissions out for a Gemini bot", () => {
+    const input = buildBotInput(
+      {
+        name: "Nova",
+        model: "agy",
+        voice: "Female · English",
+        avatarUrl: null,
+        keepOnDesktop: false,
+        permissionMode: "acceptEdits",
+      },
+      agent({ permissionMode: "default" })
+    )
+    expect(input).not.toHaveProperty("permissionMode")
   })
 })
 
@@ -586,11 +639,12 @@ describe("GHO-189 screen alignment", () => {
     expect(panel).toContain('"grid size-8 place-items-center rounded-full bg-[#222226]')
   })
 
-  it("offers Model and Voice as matching Ghost dropdowns in the bot modal", () => {
+  it("offers Model, Voice and Permissions as matching Ghost dropdowns in the bot modal", () => {
     const dialog = read("components/dialogs/agent-dialog.tsx")
     expect(dialog).toContain('aria-label="Model"')
     expect(dialog).toContain('aria-label="Voice"')
-    expect(dialog.match(/className=\{DROPDOWN\}/g)).toHaveLength(2)
+    expect(dialog).toContain('aria-label="Permissions"')
+    expect(dialog.match(/className=\{DROPDOWN\}/g)).toHaveLength(3)
   })
 
   it("only shows the panel re-open button in the thread header when the panel is closed", () => {

@@ -72,6 +72,7 @@ export async function POST(request: Request) {
     const result = await runHarnessTurn({
       harness: harness.harness,
       model: harness.model,
+      permissionMode: agent.permissionMode,
       prompt,
       systemPrompt: voiceSystemPrompt(agent, language),
       signal: request.signal,

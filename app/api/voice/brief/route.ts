@@ -54,6 +54,7 @@ async function summarize(agent: Agent, history: VoiceTurn[], signal: AbortSignal
     const result = await runHarnessTurn({
       harness: harness.harness,
       model: harness.model,
+      permissionMode: agent.permissionMode,
       systemPrompt: `You write the brief that closes a voice call between the user and ${agent.name}. Write in the language of the call.`,
       prompt: `Call transcript:
 ${historyTranscript(history, agent.name)}
