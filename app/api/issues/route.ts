@@ -1,10 +1,11 @@
 import { z } from "zod"
 
-import { emit } from "@/lib/events"
 import {
   countIssuesByStatus,
   createIssue,
   createIssueSchema,
+  emitIssueChanged,
+  IssueLinkError,
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
   listIssues,
@@ -18,6 +19,7 @@ const querySchema = z.object({
   status: z.enum(ISSUE_STATUSES).optional(),
   priority: z.enum(ISSUE_PRIORITIES).optional(),
   agentId: z.string().min(1).optional(),
+  milestoneId: z.string().min(1).optional(),
   q: z.string().optional(),
 })
 
@@ -52,6 +54,7 @@ export async function GET(request: Request) {
     status: searchParams.get("status") || undefined,
     priority: searchParams.get("priority") || undefined,
     agentId: searchParams.get("agentId") || undefined,
+    milestoneId: searchParams.get("milestoneId") || undefined,
     q: searchParams.get("q") || undefined,
   })
   if (!parsed.success) {
@@ -68,6 +71,11 @@ export async function GET(request: Request) {
       parsed.data.agentId === "unassigned" || parsed.data.agentId === "null"
         ? null
         : parsed.data.agentId
+  }
+
+  if (parsed.data.milestoneId !== undefined) {
+    filter.milestoneId =
+      parsed.data.milestoneId === "none" ? null : parsed.data.milestoneId
   }
 
   return Response.json({
@@ -91,15 +99,12 @@ export async function POST(request: Request) {
 
   try {
     const issue = createIssue(parsed.data)
-    emit({
-      type: "issues-changed",
-      issueId: issue.id,
-      identifier: issue.identifier,
-      action: "created",
-      via: "web",
-    })
+    emitIssueChanged(issue, "created")
     return Response.json({ issue }, { status: 201 })
   } catch (error) {
+    if (error instanceof IssueLinkError) {
+      return Response.json({ error: error.message }, { status: 400 })
+    }
     if (isForeignKeyError(error)) {
       return Response.json({ error: "Assigned agent does not exist." }, { status: 400 })
     }

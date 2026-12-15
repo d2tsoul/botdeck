@@ -309,6 +309,15 @@ export const ISSUE_STATUSES = [
 ] as const
 export const ISSUE_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const
 
+// A named batch of issues the orchestrator works through one at a time
+export const milestones = sqliteTable("milestones", {
+  id: id(),
+  name: text().notNull(),
+  description: text(),
+  createdAt: timestamp(),
+  updatedAt: timestamp(),
+})
+
 // Linear-style work items assigned to a bot. `identifier` is the human handle
 // ("BOT-12") and is numbered sequentially by lib/issues.ts.
 export const issues = sqliteTable(
@@ -325,12 +334,31 @@ export const issues = sqliteTable(
       .$type<string[]>()
       .default(sql`'[]'`),
     agentId: text().references(() => agents.id, { onDelete: "set null" }),
+    milestoneId: text().references(() => milestones.id, { onDelete: "set null" }),
     createdAt: timestamp(),
     updatedAt: timestamp(),
   },
   (t) => [
     index("issues_status_idx").on(t.status),
     index("issues_agent_idx").on(t.agentId),
+    index("issues_milestone_idx").on(t.milestoneId),
+  ]
+)
+
+// "issueId is blocked by blockedById": the issue can't start until its blocker is done
+export const issueRelations = sqliteTable(
+  "issue_relations",
+  {
+    issueId: text()
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    blockedById: text()
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.issueId, t.blockedById] }),
+    index("issue_relations_blocked_by_idx").on(t.blockedById),
   ]
 )
 
@@ -512,6 +540,8 @@ export type RoutineRun = typeof routineRuns.$inferSelect
 export type RoutineInput = z.infer<typeof routineInputSchema>
 export type MessageRow = typeof messages.$inferSelect
 export type Issue = typeof issues.$inferSelect
+export type Milestone = typeof milestones.$inferSelect
+export type IssueRelation = typeof issueRelations.$inferSelect
 export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
 export type WorkerSession = typeof workerSessions.$inferSelect

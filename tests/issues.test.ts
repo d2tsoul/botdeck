@@ -13,9 +13,12 @@ import {
   createIssueSchema,
   deleteIssue,
   getIssueById,
+  IssueLinkError,
   listIssues,
   updateIssue,
+  wouldCreateCycle,
 } from "@/lib/issues"
+import { createMilestone, listMilestones } from "@/lib/milestones"
 
 let db: DB
 let agentId: string
@@ -43,6 +46,8 @@ describe("issues", () => {
       priority: "medium",
       labels: [],
       agentId: null,
+      milestoneId: null,
+      blockedBy: [],
     })
     expect(issue.createdAt).toBeInstanceOf(Date)
     expect(getIssueById(issue.id, db)).toEqual(issue)
@@ -122,6 +127,8 @@ describe("issues", () => {
       status: "in_review",
       labels: ["bug", "ui"],
       agentId,
+      milestoneId: null,
+      blockedBy: [],
     })
     expect(updated!.updatedAt.getTime()).toBeGreaterThanOrEqual(issue.updatedAt.getTime())
     expect(updateIssue("missing", { title: "x" }, db)).toBeUndefined()
@@ -151,5 +158,120 @@ describe("issues", () => {
       in_review: 0,
       done: 1,
     })
+  })
+
+  it("migrates an empty database with milestones, relations and a null milestone_id", () => {
+    const sqlite = new Database(":memory:")
+    const fresh = drizzle({ client: sqlite, schema, casing: "snake_case" })
+    migrate(fresh, {
+      migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations"),
+    })
+    const tables = sqlite
+      .prepare("select name from sqlite_master where type = 'table'")
+      .all()
+      .map((row) => (row as { name: string }).name)
+    expect(tables).toEqual(expect.arrayContaining(["milestones", "issue_relations"]))
+    const columns = sqlite.prepare("pragma table_info(issues)").all() as {
+      name: string
+    }[]
+    expect(columns.map((c) => c.name)).toContain("milestone_id")
+    expect(listMilestones(fresh)).toEqual([])
+    expect(createIssue({ title: "Old" }, fresh).milestoneId).toBeNull()
+    sqlite.close()
+  })
+
+  it("round-trips milestoneId and blockedBy, dropping duplicate blockers", () => {
+    const milestone = createMilestone({ name: "M1" }, db)
+    const a = createIssue({ title: "A" }, db)
+    const b = createIssue({ title: "B" }, db)
+    const c = createIssue(
+      { title: "C", milestoneId: milestone.id, blockedBy: [a.id, a.id, b.id] },
+      db
+    )
+    expect(c).toMatchObject({ milestoneId: milestone.id, blockedBy: [a.id, b.id] })
+    expect(getIssueById(c.id, db)?.blockedBy.sort()).toEqual([a.id, b.id].sort())
+    // blockedBy replaces the whole set; leaving it out keeps it
+    expect(updateIssue(c.id, { blockedBy: [b.id] }, db)?.blockedBy).toEqual([b.id])
+    expect(updateIssue(c.id, { title: "C2" }, db)?.blockedBy).toEqual([b.id])
+    expect(updateIssue(c.id, { milestoneId: null }, db)?.milestoneId).toBeNull()
+    expect(listIssues({}, db).find((i) => i.id === c.id)?.blockedBy).toEqual([b.id])
+  })
+
+  it("filters by milestone, including issues in none", () => {
+    const milestone = createMilestone({ name: "M1" }, db)
+    const a = createIssue({ title: "A", milestoneId: milestone.id }, db)
+    const b = createIssue({ title: "B" }, db)
+    expect(listIssues({ milestoneId: milestone.id }, db).map((i) => i.id)).toEqual([a.id])
+    expect(listIssues({ milestoneId: null }, db).map((i) => i.id)).toEqual([b.id])
+  })
+
+  it("refuses self-blocks, unknown ids and cycles without writing anything", () => {
+    const a = createIssue({ title: "A" }, db)
+    const b = createIssue({ title: "B", blockedBy: [a.id] }, db)
+    const c = createIssue({ title: "C", blockedBy: [b.id] }, db)
+    const relationCount = () => db.select().from(schema.issueRelations).all().length
+    const refuse = (fn: () => unknown, message: string) => {
+      expect(fn).toThrow(IssueLinkError)
+      expect(fn).toThrow(message)
+    }
+
+    refuse(
+      () => updateIssue(a.id, { blockedBy: [a.id] }, db),
+      "An issue can't block itself."
+    )
+    refuse(
+      () => updateIssue(a.id, { blockedBy: ["nope"] }, db),
+      "Blocking issue does not exist."
+    )
+    refuse(
+      () => updateIssue(a.id, { milestoneId: "nope" }, db),
+      "Milestone does not exist."
+    )
+    refuse(
+      () => createIssue({ title: "D", blockedBy: ["nope"] }, db),
+      "Blocking issue does not exist."
+    )
+    // Direct (A↔B) and transitive (A→C→B→A) cycles
+    refuse(
+      () => updateIssue(a.id, { title: "Renamed", blockedBy: [b.id] }, db),
+      "That link would create a cycle."
+    )
+    refuse(
+      () => updateIssue(a.id, { blockedBy: [c.id] }, db),
+      "That link would create a cycle."
+    )
+
+    expect(relationCount()).toBe(2)
+    expect(getIssueById(a.id, db)).toMatchObject({ title: "A", blockedBy: [] })
+    expect(listIssues({}, db)).toHaveLength(3)
+  })
+
+  it("detects direct and transitive cycles with a DFS", () => {
+    const a = createIssue({ title: "A" }, db)
+    const b = createIssue({ title: "B", blockedBy: [a.id] }, db)
+    const c = createIssue({ title: "C", blockedBy: [b.id] }, db)
+    const d = createIssue({ title: "D" }, db)
+    expect(wouldCreateCycle(a.id, [a.id], db)).toBe(true)
+    expect(wouldCreateCycle(a.id, [b.id], db)).toBe(true)
+    expect(wouldCreateCycle(a.id, [c.id], db)).toBe(true)
+    expect(wouldCreateCycle(a.id, [d.id], db)).toBe(false)
+    expect(wouldCreateCycle(c.id, [a.id, d.id], db)).toBe(false)
+  })
+
+  it("cascades relation rows when an issue is deleted", () => {
+    const a = createIssue({ title: "A" }, db)
+    const b = createIssue({ title: "B", blockedBy: [a.id] }, db)
+    const c = createIssue({ title: "C" }, db)
+    updateIssue(a.id, { blockedBy: [c.id] }, db)
+    expect(deleteIssue(a.id, db)).toBe(true)
+    expect(getIssueById(b.id, db)?.blockedBy).toEqual([])
+    expect(db.select().from(schema.issueRelations).all()).toEqual([])
+  })
+
+  it("clears milestoneId when its milestone is deleted", () => {
+    const milestone = createMilestone({ name: "M1" }, db)
+    const issue = createIssue({ title: "A", milestoneId: milestone.id }, db)
+    db.delete(schema.milestones).run()
+    expect(getIssueById(issue.id, db)?.milestoneId).toBeNull()
   })
 })

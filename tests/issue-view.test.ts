@@ -9,7 +9,9 @@ import {
   formatIssueTime,
   GHOST_ISSUE_GROUPS,
   ghostGroupForStatus,
+  groupIssuesByMilestone,
   groupIssuesByStatus,
+  isIssueBlocked,
   nextStatusForGroup,
   resolveInitialIssueScope,
   resolveWorkerAgentId,
@@ -27,6 +29,8 @@ function makeIssue(overrides: Partial<IssueRecord> & { id: string }): IssueRecor
     priority: "medium",
     labels: [],
     agentId: null,
+    milestoneId: null,
+    blockedBy: [],
     createdAt: 0,
     updatedAt: 0,
     ...overrides,
@@ -201,9 +205,11 @@ describe("Ghost Issues view & dialog markup", () => {
     expect(view).toContain("This bot")
     expect(view).toContain("All bots")
     expect(view).toContain("Filter issues")
-    expect(view).toContain(
-      "groupIssuesByStatus(issues, { agentId: filterAgentId, search })"
-    )
+    expect(view).toContain("agentId: filterAgentId,")
+    expect(view).toContain("groupIssuesByStatus(issues, filter)")
+    expect(view).toContain("groupIssuesByMilestone(issues, milestones, filter)")
+    expect(view).toContain('aria-label="Milestone filter"')
+    expect(view).toContain('aria-label="Group"')
     expect(view).toContain("nextStatusForGroup(groupKey)")
     expect(view).toContain('method: "PATCH"')
   })
@@ -221,5 +227,67 @@ describe("Ghost Issues view & dialog markup", () => {
     expect(dialog).toContain("gh-field")
     expect(dialog).not.toMatch(/sky-|blue-|indigo-|cyan-/)
     expect(view).not.toMatch(/sky-|blue-|indigo-|cyan-/)
+  })
+})
+
+describe("milestones and blockers", () => {
+  const MILESTONES = [
+    { id: "m1", name: "Alpha" },
+    { id: "m2", name: "Beta" },
+  ]
+  const issues = [
+    makeIssue({ id: "1", milestoneId: "m2" }),
+    makeIssue({ id: "2", milestoneId: "m1", agentId: "a1" }),
+    makeIssue({ id: "3" }),
+    makeIssue({ id: "4", milestoneId: "m1" }),
+    makeIssue({ id: "5", milestoneId: "gone" }),
+  ]
+  const bucket = (sections: ReturnType<typeof groupIssuesByMilestone<IssueRecord>>) =>
+    sections.map((s) => [s.key, s.label, s.issues.map((i) => i.id)])
+
+  it("groups by milestone in milestone order with a trailing No milestone section", () => {
+    expect(bucket(groupIssuesByMilestone(issues, MILESTONES))).toEqual([
+      ["m1", "Alpha", ["2", "4"]],
+      ["m2", "Beta", ["1"]],
+      ["none", "No milestone", ["3", "5"]],
+    ])
+    expect(bucket(groupIssuesByMilestone([], []))).toEqual([["none", "No milestone", []]])
+  })
+
+  it("applies the milestone, bot and search filters when grouping", () => {
+    expect(
+      bucket(
+        groupIssuesByMilestone(issues, MILESTONES, { milestoneId: "m1", agentId: "a1" })
+      )
+    ).toEqual([
+      ["m1", "Alpha", ["2"]],
+      ["m2", "Beta", []],
+      ["none", "No milestone", []],
+    ])
+    expect(ids(groupIssuesByStatus(issues, { milestoneId: null }))).toEqual({
+      in_progress: [],
+      todo: ["3"],
+      done: [],
+    })
+    expect(ids(groupIssuesByStatus(issues, { milestoneId: "m2" })).todo).toEqual(["1"])
+  })
+
+  it("marks an issue blocked only while a blocker is unfinished", () => {
+    const byId = new Map([
+      ["a", { status: "done" as const }],
+      ["b", { status: "in_progress" as const }],
+      ["c", { status: "backlog" as const }],
+    ])
+    expect(isIssueBlocked({ blockedBy: [] }, byId)).toBe(false)
+    expect(isIssueBlocked({ blockedBy: ["a"] }, byId)).toBe(false)
+    expect(isIssueBlocked({ blockedBy: ["a", "b"] }, byId)).toBe(true)
+    expect(isIssueBlocked({ blockedBy: ["c"] }, byId)).toBe(true)
+    expect(isIssueBlocked({ blockedBy: ["missing"] }, byId)).toBe(false)
+  })
+
+  it("renders the Blocked mark in both List rows and Board cards", () => {
+    const source = read("components/issues/issue-view.tsx")
+    expect(source).toContain('aria-label="Blocked"')
+    expect(source.match(/\{blocked && <BlockedMark \/>\}/g)).toHaveLength(2)
   })
 })
