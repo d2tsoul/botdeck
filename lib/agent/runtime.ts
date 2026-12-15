@@ -64,6 +64,7 @@ import {
   cleanHarnessImageReply,
   type HarnessImage,
   type HarnessSpec,
+  type HarnessSteer,
 } from "@/lib/harnesses/runner"
 import { isUploadedPicturePart, uploadedPictureName } from "@/lib/attachments"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
@@ -98,6 +99,8 @@ type Run = {
   pushSteer?: (steer: Steer) => boolean
   // Set once the run stops taking steering: what's left goes to the next turn
   closing: boolean
+  // The CLI answering this run, or null for an API model
+  harness: string | null
   // Who answers and on what, for a turn started from leftover steering
   next: { agentId: string; model: string | null; effort: EffortLevel | null }
 }
@@ -237,22 +240,54 @@ export function subscribe(run: Run) {
   })
 }
 
+// Every step of a steer's life goes to ghost.log (stderr)
+function logSteer(run: Run, event: string, ids: string, detail = "") {
+  console.error(
+    `[xiryn] steer: ${event} thread=${run.threadId} run=${run.id} id=${ids}${detail}`
+  )
+}
+
+// Why a steer can't be written to the bot right now, or null when it can
+// (an API bot reads its queue before each step, so it never waits)
+type HeldReason = "no-push-yet" | "stdin-closed" | "closing" | "aborted" | "not-claude"
+
+// Writes a Claude Code steer to stdin, or says why it's held
+function pushSteer(run: Run, steer: Steer): HeldReason | null {
+  if (run.closing) return "closing"
+  if (run.controller.signal.aborted) return "aborted"
+  if (run.harness === null) return null
+  if (run.harness !== "claude") return "not-claude"
+  if (!run.pushSteer) return "no-push-yet"
+  return run.pushSteer(steer) ? null : "stdin-closed"
+}
+
 // Queues a message for the running turn. Null when no turn can take it any
-// more; the caller then sends it as a normal message.
+// more; the caller then sends it as a normal message. `held`: it won't reach
+// the bot until this answer ends. A Claude Code steer that comes before its
+// push is ready isn't held: it's written the moment the push is.
 export function steerRun(
   threadId: string,
   text: string,
   id = nanoid(),
   images: SteerImage[] = []
-): Steer | null {
+): (Steer & { held: boolean }) | null {
   const run = getActiveRun(threadId)
-  if (!run || run.closing) return null
+  if (!run || run.done) return null
+  // A retried PATCH gets the same answer, and nothing is queued twice
   const queued = [...run.sent, ...run.steers].find((steer) => steer.id === id)
-  if (queued) return queued
+  if (queued)
+    return { ...queued, held: run.harness !== null && run.steers.includes(queued) }
   const steer: Steer = images.length > 0 ? { id, text, images } : { id, text }
-  if (!run.controller.signal.aborted && run.pushSteer?.(steer)) run.sent.push(steer)
-  else run.steers.push(steer)
-  return steer
+  logSteer(run, "queued", id, ` harness=${run.harness ?? "api"}`)
+  const reason = pushSteer(run, steer)
+  if (reason === null && run.harness === "claude") {
+    run.sent.push(steer)
+    logSteer(run, "pushed", id)
+  } else {
+    run.steers.push(steer)
+    if (reason) logSteer(run, "held", id, ` reason=${reason}`)
+  }
+  return { ...steer, held: reason !== null && reason !== "no-push-yet" }
 }
 
 // Ends steering for a run, however it ended (completed, failed or stopped).
@@ -260,16 +295,18 @@ export function steerRun(
 export function settleSteers(run: Run) {
   run.closing = true
   run.pushSteer = undefined
-  const left = [...run.sent.splice(0), ...run.steers.splice(0)]
-  if (left.length === 0) return
-  const { text, images } = joinSteers(left)
-  const message: XirynMessage = {
-    id: nanoid(),
-    role: "user",
-    parts: [...(text ? [{ type: "text" as const, text }] : []), ...images],
-  }
-  // Once finish() has freed the thread for the new turn
+  // Once finish() has freed the thread for the new turn; steering that
+  // came in meanwhile goes along
   setTimeout(() => {
+    const left = [...run.sent.splice(0), ...run.steers.splice(0)]
+    if (left.length === 0) return
+    logSteer(run, "settled", left.map((steer) => steer.id).join(","), " into=next-turn")
+    const { text, images } = joinSteers(left)
+    const message: XirynMessage = {
+      id: nanoid(),
+      role: "user",
+      parts: [...(text ? [{ type: "text" as const, text }] : []), ...images],
+    }
     startTurn({ threadId: run.threadId, message, ...run.next }).catch((error) => {
       console.error("[xiryn] steering: the follow-up turn didn't start:", error)
       // Kept as a message, unless the turn saved it before failing
@@ -838,6 +875,7 @@ function createRun(threadId: string, next: Run["next"]): Run {
     steers: [],
     sent: [],
     closing: false,
+    harness: null,
     next,
     id: nanoid(),
     threadId,
@@ -1491,6 +1529,7 @@ function startHarnessRun({
     updateWorker(worker.id, { status: "working" })
 
   const run = createRun(threadId, next)
+  run.harness = harness.harness
   emit({
     type: "turn-started",
     threadId,
@@ -1547,6 +1586,7 @@ function startHarnessRun({
       pieces.push({ kind: "text", text: pieceText })
       pieceText = ""
       for (const steer of steers) {
+        logSteer(run, "read", steer.id)
         publish(run, steerPart(steer))
         pieces.push({ kind: "steer", steer })
       }
@@ -1560,20 +1600,38 @@ function startHarnessRun({
           if (run.controller.signal.aborted) return null
           const steers = run.steers.splice(0)
           if (steers.length === 0) return null
+          const ids = steers.map((steer) => steer.id).join(",")
+          logSteer(run, "settled", ids, " into=follow-up")
           markRead(steers)
           const { text, images } = joinSteers(steers)
           return { text: steerPrompt(text), images: steerHarnessImages(images) }
         }
       : undefined
+    // Steering that came before the push was ready is written now, once
     const onSteerReady = claude
-      ? (push: (text: string, images?: HarnessImage[]) => boolean) => {
+      ? (push: (steer: HarnessSteer) => boolean) => {
           run.pushSteer = (steer) =>
-            push(steerPrompt(steer.text), steerHarnessImages(steer.images ?? []))
+            push({
+              id: steer.id,
+              text: steerPrompt(steer.text),
+              images: steerHarnessImages(steer.images ?? []),
+            })
+          for (const steer of run.steers.splice(0)) {
+            const reason = pushSteer(run, steer)
+            if (reason === null) run.sent.push(steer)
+            else run.steers.push(steer)
+            logSteer(
+              run,
+              reason ? "held" : "pushed",
+              steer.id,
+              reason ? ` reason=${reason}` : ""
+            )
+          }
         }
       : undefined
     // Shown only once claude echoes it back, never when it's written
-    const onSteerRead = (text: string) => {
-      const at = run.sent.findIndex((steer) => steerPrompt(steer.text) === text)
+    const onSteerRead = (id: string) => {
+      const at = run.sent.findIndex((steer) => steer.id === id)
       if (at === -1) return
       markRead(run.sent.splice(at, 1))
     }

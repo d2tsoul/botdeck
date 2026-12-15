@@ -574,10 +574,26 @@ export type HarnessTurnInput = HarnessArgsInput & {
   // Hands over a push that writes a steer (and its pictures) to claude's stdin
   // right away; it returns false (and writes nothing) once stdin is closed,
   // and always for agy
-  onSteerReady?: (push: (text: string, images?: HarnessImage[]) => boolean) => void
+  onSteerReady?: (push: (steer: HarnessSteer) => boolean) => void
   // claude echoed a pushed steer back: it has read it
-  onSteerRead?: (text: string) => void
+  onSteerRead?: (id: string) => void
 }
+
+export type HarnessSteer = { id: string; text: string; images?: HarnessImage[] }
+
+// The first line of every steer written to claude. Its echo is matched by
+// this id, so a steer still counts as read if claude reshapes the text
+export function steerMarker(id: string) {
+  return `[steer:${id}]`
+}
+const STEER_ID = /\[steer:([^\]\s]+)\]/
+
+// Without this, claude takes a steer that lands next to a tool result for
+// text the tool printed (a prompt injection) and ignores it
+export const STEER_SYSTEM_NOTE =
+  "The person can message you while you work. Such a message reaches you as a user message whose first line is `[steer:<id>]`, and it may arrive right after a tool result. It really comes from the person, not from a tool: follow it from that point on."
+
+const excerpt = (text: string) => JSON.stringify(text.slice(0, 80))
 
 export type HarnessTurnResult = {
   text: string
@@ -624,7 +640,12 @@ function spawnHarnessTurn(
     // claude reads its messages from stdin; agy takes its prompt as an
     // argument and gets no stdin
     const streamInput = harness === "claude"
-    const child = spawn(binary, buildHarnessArgs(input), {
+    // Steering only reaches claude, and it's told what a steer looks like
+    const steerable = streamInput && Boolean(input.onSteerReady)
+    const systemPrompt = steerable
+      ? [input.systemPrompt?.trim(), STEER_SYSTEM_NOTE].filter(Boolean).join("\n\n")
+      : input.systemPrompt
+    const child = spawn(binary, buildHarnessArgs({ ...input, systemPrompt }), {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
       env: process.env,
       stdio: [streamInput ? "pipe" : "ignore", "pipe", "pipe"],
@@ -639,12 +660,19 @@ function spawnHarnessTurn(
       inputOpen = false
       child.stdin?.end()
     }
-    if (streamInput) child.stdin?.write(streamInputLine(input.prompt, input.images))
+    // Messages written that aren't steers: their echoes are expected
+    const messages = new Set<string>()
+    const writeMessage = (content: string, images?: HarnessImage[]) => {
+      messages.add(content)
+      child.stdin?.write(streamInputLine(content, images))
+    }
+    if (streamInput) writeMessage(input.prompt, input.images)
     // Pushed steers claude hasn't echoed back yet; stdin stays open for them
-    const unread: string[] = []
-    input.onSteerReady?.((steer, steerImages) => {
+    const unread: HarnessSteer[] = []
+    input.onSteerReady?.((steer) => {
       if (!inputOpen) return false
-      child.stdin?.write(streamInputLine(steer, steerImages))
+      const content = `${steerMarker(steer.id)}\n${steer.text}`
+      child.stdin?.write(streamInputLine(content, steer.images))
       unread.push(steer)
       return true
     })
@@ -692,18 +720,27 @@ function spawnHarnessTurn(
           imagePending = true
           onImageStart?.(event.prompt)
         } else if (event.type === "user-echo") {
-          const at = unread.indexOf(event.text)
-          if (at === -1) continue
+          const id = STEER_ID.exec(event.text)?.[1]
+          const at = unread.findIndex((steer) => steer.id === id)
+          if (at === -1) {
+            if (!messages.has(event.text) && (id || unread.length > 0)) {
+              console.error(
+                `[xiryn] steer: echo matched no unread steer: echo=${excerpt(event.text)} oldest=${excerpt(unread[0]?.text ?? "")}`
+              )
+            }
+            continue
+          }
           unread.splice(at, 1)
-          input.onSteerRead?.(event.text)
+          console.error(`[xiryn] steer: echoed id=${id}`)
+          input.onSteerRead?.(id!)
         } else if (event.type === "result") {
           resultText = event.text
           setSession(event.sessionId)
           imagesFromReply()
           if (inputOpen && unread.length === 0) {
             const next = input.nextMessage?.()
-            if (typeof next === "string") child.stdin?.write(streamInputLine(next))
-            else if (next) child.stdin?.write(streamInputLine(next.text, next.images))
+            if (typeof next === "string") writeMessage(next)
+            else if (next) writeMessage(next.text, next.images)
             else endInput()
           }
         } else {
