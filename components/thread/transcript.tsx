@@ -19,6 +19,7 @@ import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
 import { ImageCard } from "@/components/ghost/image-card"
+import { useImageViewer, type ViewerImage } from "@/components/ghost/image-viewer"
 import { writeClipboard } from "@/components/ghost/markdown-cards"
 import {
   MetricCard,
@@ -446,10 +447,51 @@ function imageFormingOf(part: Part): ImageForming | null {
   return data && typeof data === "object" ? (data as ImageForming) : null
 }
 
+type FileUIPartOf = Extract<Part, { type: "file" }>
+
+const isImageFile = (part: Part): part is FileUIPartOf =>
+  part.type === "file" && part.mediaType.startsWith("image/")
+
+// One message's pictures for the viewer, in the order they show
+function messageImages(parts: readonly Part[], formedUrls: ReadonlySet<string>) {
+  return parts.flatMap((part): ViewerImage[] => {
+    if (isImageFile(part))
+      return formedUrls.has(part.url)
+        ? []
+        : [{ src: part.url, name: part.filename, alt: part.filename }]
+    const forming = imageFormingOf(part)
+    return forming?.status === "done" && forming.url
+      ? [{ src: forming.url, alt: forming.prompt?.slice(0, 120) }]
+      : []
+  })
+}
+
+type OpenImage = (src: string, trigger: HTMLElement) => void
+
+// Opens the message's viewer at the picture with this src
+function useMessageViewer(images: ViewerImage[]) {
+  const { open, viewer } = useImageViewer(images)
+  const openSrc: OpenImage = (src, trigger) =>
+    open(
+      Math.max(
+        0,
+        images.findIndex((image) => image.src === src)
+      ),
+      trigger
+    )
+  return { openSrc, viewer }
+}
+
 // Pictures get the image card; everything else a file card
-function FilePart({ part }: { part: Extract<Part, { type: "file" }> }) {
+function FilePart({ part, onOpen }: { part: FileUIPartOf; onOpen?: OpenImage }) {
   if (part.mediaType.startsWith("image/")) {
-    return <ImageCard src={part.url} alt={part.filename ?? "Generated picture"} />
+    return (
+      <ImageCard
+        src={part.url}
+        alt={part.filename ?? "Generated picture"}
+        onOpen={onOpen && ((trigger) => onOpen(part.url, trigger))}
+      />
+    )
   }
   const size = (part.providerMetadata as { file?: { size?: unknown } } | undefined)?.file
     ?.size
@@ -692,6 +734,7 @@ function Parts({
       return forming?.status === "done" && forming.url ? [forming.url] : []
     })
   )
+  const { openSrc, viewer } = useMessageViewer(messageImages(parts, formedUrls))
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
@@ -780,7 +823,7 @@ function Parts({
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null
-          return <FilePart key={index} part={part} />
+          return <FilePart key={index} part={part} onOpen={openSrc} />
         }
         const imageForming = imageFormingOf(part)
         if (imageForming) {
@@ -793,6 +836,7 @@ function Parts({
               key={index}
               forming={live}
               src={url}
+              onOpen={url ? (trigger) => openSrc(url, trigger) : undefined}
               alt={
                 imageForming.prompt
                   ? imageForming.prompt.slice(0, 120)
@@ -812,6 +856,7 @@ function Parts({
         }
         return null
       })}
+      {viewer}
     </div>
   )
 }
@@ -827,6 +872,7 @@ export function UserMessage({
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
   const files = message.parts.flatMap((part) => (part.type === "file" ? [part] : []))
+  const { openSrc, viewer } = useMessageViewer(messageImages(files, new Set()))
 
   // Handing the desktop back reads as an event, not a chat bubble
   const handback = message.metadata?.handback
@@ -903,9 +949,10 @@ export function UserMessage({
           </span>
         )}
         {files.map((part, i) => (
-          <FilePart key={i} part={part} />
+          <FilePart key={i} part={part} onOpen={openSrc} />
         ))}
         {text && <div className={USER_BUBBLE_CLASS}>{text}</div>}
+        {viewer}
       </div>
     </div>
   )

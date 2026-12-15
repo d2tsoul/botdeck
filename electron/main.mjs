@@ -2,6 +2,7 @@
 // workspace window and offers a tray menu. BOTDECK_ELECTRON_SMOKE=1 boots
 // everything once, prints a JSON status line and exits.
 
+import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -77,6 +78,32 @@ function parseWindowError(payload) {
   }
 }
 
+// "/api/media/<uploads|generated>/<file>" → the real file under DATA_DIR, with
+// the same root, name and realpath checks as app/api/media/[...path]/route.ts;
+// null for anything else
+const MEDIA_ROOTS = ["uploads", "generated"]
+const MEDIA_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+const SAFE_MEDIA_NAME = /^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/
+function resolveMediaFile(mediaPath) {
+  if (typeof mediaPath !== "string") return null
+  const segments = mediaPath.split("/")
+  if (segments.length !== 5 || segments[0] !== "" || segments[1] !== "api") return null
+  const [, , media, root, name] = segments
+  if (media !== "media" || !MEDIA_ROOTS.includes(root) || !SAFE_MEDIA_NAME.test(name))
+    return null
+  if (!MEDIA_EXTENSIONS.includes(path.extname(name).toLowerCase())) return null
+  const dir = path.join(DATA_DIR, root)
+  try {
+    // Real paths, so a symlink can't lead outside the folder
+    const file = fs.realpathSync(path.join(dir, name))
+    if (path.dirname(file) !== fs.realpathSync(dir) || !fs.statSync(file).isFile())
+      return null
+    return file
+  } catch {
+    return null
+  }
+}
+
 const alive = (win) => Boolean(win && !win.isDestroyed())
 
 // Ghost chrome: on macOS the native traffic lights sit inside the app's own
@@ -135,6 +162,12 @@ function registerIpc() {
   ipcMain.handle("updater:install", (e, dmgUrl, version) =>
     installUpdate(e.sender, dmgUrl, version)
   )
+  ipcMain.handle("media:reveal", (_event, mediaPath) => {
+    const file = resolveMediaFile(mediaPath)
+    if (!file) return false
+    shell.showItemInFolder(file)
+    return true
+  })
   ipcMain.on("log:error", (_event, payload) => {
     const report = parseWindowError(payload)
     if (!report) return
