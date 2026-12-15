@@ -14,6 +14,7 @@ import {
   createPetWindow,
   PET_WINDOW_SIZE,
 } from "./pet-window.mjs"
+import { isPermissionAllowed, permissionRequestDecision } from "./permissions.mjs"
 import { ensureBotDeckServer } from "./server.mjs"
 import { downloadAndInstallDmg, resolveAppBundlePath } from "./updater.mjs"
 
@@ -363,18 +364,6 @@ async function shutdown(code) {
   app.exit(code)
 }
 
-const MEDIA_PERMISSIONS = new Set(["media", "microphone", "audioCapture"])
-
-// Only Ghost's own loopback server may use the microphone
-function isLoopbackOrigin(url) {
-  try {
-    const { hostname } = new URL(url)
-    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]"
-  } catch {
-    return false
-  }
-}
-
 async function askMicrophoneAccess() {
   if (process.platform !== "darwin") return true
   try {
@@ -384,23 +373,19 @@ async function askMicrophoneAccess() {
   }
 }
 
-// Local dictation and voice calls need the microphone (macOS asks once)
+// Local dictation and voice calls need the microphone (macOS asks once);
+// copy buttons need clipboard writes
 function configureMediaPermissions() {
   const ses = electron.session?.defaultSession
   if (!ses) return
-  ses.setPermissionCheckHandler(
-    (_webContents, permission, requestingOrigin) =>
-      MEDIA_PERMISSIONS.has(permission) && isLoopbackOrigin(requestingOrigin)
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
+    isPermissionAllowed(permission, requestingOrigin)
   )
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const origin = details?.requestingUrl ?? webContents?.getURL?.() ?? ""
-    if (!MEDIA_PERMISSIONS.has(permission) || !isLoopbackOrigin(origin))
-      return callback(false)
-    const wantsAudio =
-      permission !== "media" ||
-      !details?.mediaTypes?.length ||
-      details.mediaTypes.includes("audio")
-    if (!wantsAudio) return callback(false)
+    const decision = permissionRequestDecision(permission, origin, details)
+    if (decision === "grant") return callback(true)
+    if (decision === "deny") return callback(false)
     void askMicrophoneAccess().then((granted) => callback(Boolean(granted)))
   })
 }

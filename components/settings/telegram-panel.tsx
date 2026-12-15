@@ -285,7 +285,15 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(panel.link!)
+                      try {
+                        await navigator.clipboard.writeText(panel.link!)
+                      } catch {
+                        toast.add({
+                          type: "error",
+                          title: "Couldn't copy to the clipboard",
+                        })
+                        return
+                      }
                       setCopied(true)
                       setTimeout(() => setCopied(false), 1500)
                     }}
