@@ -18,6 +18,7 @@ describe("newerVersion", () => {
   it("compares patch, minor and major parts numerically", () => {
     expect(newerVersion("0.7.1", "0.7.0")).toBe(true)
     expect(newerVersion("0.8.0", "0.7.9")).toBe(true)
+    expect(newerVersion("0.9.0", "0.8.0")).toBe(true)
     expect(newerVersion("1.0.0", "0.99.99")).toBe(true)
     expect(newerVersion("0.7.10", "0.7.9")).toBe(true)
   })
@@ -25,6 +26,7 @@ describe("newerVersion", () => {
   it("is false for equal or older versions", () => {
     expect(newerVersion("0.7.0", "0.7.0")).toBe(false)
     expect(newerVersion("0.6.9", "0.7.0")).toBe(false)
+    expect(newerVersion("0.9.0", "0.9.0")).toBe(false)
   })
 
   it("ignores a leading v on either side", () => {
@@ -193,10 +195,10 @@ describe("sidebar Update button", () => {
 })
 
 describe("Ghost version", () => {
-  it("is 0.8.0 in package.json and package-lock.json", () => {
-    expect(JSON.parse(read("package.json")).version).toBe("0.8.0")
+  it("is 0.9.0 in package.json and package-lock.json", () => {
+    expect(JSON.parse(read("package.json")).version).toBe("0.9.0")
     const lock = JSON.parse(read("package-lock.json"))
-    expect(lock.version).toBe("0.8.0")
-    expect(lock.packages[""].version).toBe("0.8.0")
+    expect(lock.version).toBe("0.9.0")
+    expect(lock.packages[""].version).toBe("0.9.0")
   })
 })
