@@ -681,6 +681,8 @@ function ChatSession({
   const send = (text: string) => {
     if (proposeInstallFor(selectedModel)) return false
     clearError()
+    // A normal send supersedes any "Couldn't steer" note (its text went back to the composer)
+    setSteers((queued) => queued.filter((old) => !old.failed))
     sendMessage(
       { text, metadata: kind === "squad" ? { agentId: addressee.id } : undefined },
       { body: turnBody }
