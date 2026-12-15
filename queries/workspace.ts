@@ -159,6 +159,7 @@ export function getNavigation() {
       voice: agent.voice,
       avatarUrl: agent.avatarUrl,
       keepOnDesktop: agent.keepOnDesktop,
+      permissionMode: agent.permissionMode,
       threads: agentThreads.get(agent.id) ?? [],
       // One agent, one session: its canonical thread
       latestThreadId: ensureCanonicalAgentThread(agent.id).id,

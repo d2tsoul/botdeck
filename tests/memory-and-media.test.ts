@@ -88,6 +88,7 @@ describe("bot creation", () => {
       voice: "Female · English",
       avatarUrl: null,
       keepOnDesktop: false,
+      permissionMode: "auto",
     })
   })
 

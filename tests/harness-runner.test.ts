@@ -4,6 +4,7 @@ import path from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
+import { CLAUDE_PERMISSION_MODES, type ClaudePermissionMode } from "@/db/schema"
 import { POST as installHarness } from "@/app/api/harnesses/install/route"
 import { detectInstalledHarnesses, installHarnessCli } from "@/lib/harnesses/detect"
 import {
@@ -17,6 +18,8 @@ import {
 } from "@/lib/harnesses/models"
 import {
   buildHarnessArgs,
+  claudeSupportsPermissionMode,
+  parsePermissionModes,
   clearHarnessBinaryCache,
   cleanHarnessImageReply,
   findHarnessBinary,
@@ -165,6 +168,118 @@ describe("buildHarnessArgs", () => {
     expect(claude).not.toContain("--")
     const agy = buildHarnessArgs({ harness: "agy", prompt: "--output-format" })
     expect(agy.slice(-2)).toEqual(["-p", "--output-format"])
+  })
+})
+
+describe("buildHarnessArgs permission mode", () => {
+  const base = ["-p", "--output-format", "stream-json", "--verbose"]
+  const input = ["--input-format", "stream-json"]
+  const tail = [
+    "--resume",
+    SESSION,
+    "--model",
+    "claude-opus-5-5",
+    "--effort",
+    "medium",
+    "--append-system-prompt",
+    "Be brief.",
+  ]
+  const claudeArgs = (permissionMode?: ClaudePermissionMode | null) =>
+    buildHarnessArgs({
+      harness: "claude",
+      prompt: "hi",
+      systemPrompt: "Be brief.",
+      externalSessionId: SESSION,
+      permissionMode,
+    })
+
+  it("passes auto and acceptEdits right after the input format, before --resume", () => {
+    expect(claudeArgs("auto")).toEqual([
+      ...base,
+      ...input,
+      "--permission-mode",
+      "auto",
+      ...tail,
+    ])
+    expect(claudeArgs("acceptEdits")).toEqual([
+      ...base,
+      ...input,
+      "--permission-mode",
+      "acceptEdits",
+      ...tail,
+    ])
+  })
+
+  it("adds no flag for Ask (default) or no mode", () => {
+    for (const mode of ["default", null, undefined] as const)
+      expect(claudeArgs(mode)).toEqual([...base, ...input, ...tail])
+  })
+
+  it("never asks claude to bypass permissions, whatever the input", () => {
+    const modes = [
+      ...CLAUDE_PERMISSION_MODES,
+      "bypassPermissions",
+      "dontAsk",
+      "plan",
+      "",
+    ] as ClaudePermissionMode[]
+    for (const permissionMode of modes) {
+      const args = buildHarnessArgs({ harness: "claude", prompt: "hi", permissionMode })
+      expect(args).not.toContain("bypassPermissions")
+      expect(args).not.toContain("dontAsk")
+      expect(args).not.toContain("--dangerously-skip-permissions")
+    }
+    // An unknown string is Ask: no flag at all
+    expect(
+      buildHarnessArgs({
+        harness: "claude",
+        prompt: "hi",
+        permissionMode: "bypassPermissions" as ClaudePermissionMode,
+      })
+    ).not.toContain("--permission-mode")
+  })
+
+  it("leaves agy args unchanged", () => {
+    for (const permissionMode of CLAUDE_PERMISSION_MODES)
+      expect(buildHarnessArgs({ harness: "agy", prompt: "hi", permissionMode })).toEqual(
+        buildHarnessArgs({ harness: "agy", prompt: "hi" })
+      )
+  })
+})
+
+const HELP_WITH_AUTO = `Options:
+  --model <model>                       Model for the current session
+  --permission-mode <mode>              Permission mode to use for the session
+                                        (choices: "acceptEdits", "auto",
+                                        "bypassPermissions", "default", "plan")
+  --resume [value]                      Resume a conversation
+`
+const HELP_WITHOUT_AUTO = `Options:
+  --permission-mode <mode>  Permission mode to use for the session (choices: "acceptEdits", "bypassPermissions", "default", "plan")
+  --resume [value]          Resume a conversation (choices: "auto")
+`
+
+describe("parsePermissionModes", () => {
+  it("reads the choices on the --permission-mode line, wrapped or not", () => {
+    expect(parsePermissionModes(HELP_WITH_AUTO)).toEqual([
+      "acceptEdits",
+      "auto",
+      "bypassPermissions",
+      "default",
+      "plan",
+    ])
+    const modes = parsePermissionModes(HELP_WITHOUT_AUTO)
+    expect(modes).toEqual(["acceptEdits", "bypassPermissions", "default", "plan"])
+    expect(modes).not.toContain("auto")
+  })
+
+  it("finds nothing without the option or its choices", () => {
+    expect(parsePermissionModes("Options:\n  --model <model>  Model\n")).toEqual([])
+    expect(
+      parsePermissionModes(
+        `  --permission-mode <mode>  Permission mode\n  --x <y>  X (choices: "auto")\n`
+      )
+    ).toEqual([])
   })
 })
 
@@ -555,6 +670,53 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
     ])
     const result = await runHarnessTurn({ harness: "agy", prompt: "hi", binaryPath })
     expect(result.images).toEqual([])
+  })
+
+  // A stand-in `claude` whose `--help` prints `help` and which otherwise
+  // records its args and answers "ok"
+  function fakeClaude(help: string) {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-runner-"))
+    const file = path.join(dir, "claude")
+    const helpFile = path.join(dir, "help.txt")
+    fs.writeFileSync(helpFile, help)
+    const result = JSON.stringify({ type: "result", subtype: "success", result: "ok" })
+    fs.writeFileSync(
+      file,
+      [
+        "#!/bin/sh",
+        `if [ "$1" = "--help" ]; then cat '${helpFile}'; exit 0; fi`,
+        `printf '%s\\n' "$@" > '${dir}/args.txt'`,
+        `printf '%s\\n' '${result}'`,
+      ].join("\n"),
+      { mode: 0o755 }
+    )
+    return { binaryPath: file, args: () => fs.readFileSync(`${dir}/args.txt`, "utf8") }
+  }
+
+  it("drops the permission flag and reports a fallback when claude lacks the mode", async () => {
+    const { binaryPath, args } = fakeClaude(HELP_WITHOUT_AUTO)
+    await expect(claudeSupportsPermissionMode(binaryPath, "auto")).resolves.toBe(false)
+    const result = await runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath,
+      permissionMode: "auto",
+    })
+    expect(result).toMatchObject({ text: "ok", error: null, permissionFallback: true })
+    expect(args()).not.toContain("--permission-mode")
+  })
+
+  it("passes the permission mode when claude lists it", async () => {
+    const { binaryPath, args } = fakeClaude(HELP_WITH_AUTO)
+    const result = await runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath,
+      permissionMode: "auto",
+    })
+    expect(result.text).toBe("ok")
+    expect(result.permissionFallback).toBeUndefined()
+    expect(args()).toContain("--permission-mode\nauto\n")
   })
 
   it("reports a failing exit", async () => {

@@ -12,6 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
+import type { ClaudePermissionMode } from "@/db/schema"
 import { cn } from "@/lib/utils"
 import type { NavAgent } from "@/queries/workspace"
 
@@ -30,6 +31,15 @@ export const BOT_VOICES = [
   "Male · English",
   "Male · Russian",
 ] as const
+
+// How a Claude bot's Claude Code handles commands outside the allow list.
+// There is deliberately no Bypass option.
+export const BOT_PERMISSION_OPTIONS = [
+  { id: "auto", label: "Auto" },
+  { id: "default", label: "Ask" },
+  { id: "acceptEdits", label: "Accept edits" },
+] as const satisfies readonly { id: ClaudePermissionMode; label: string }[]
+export const DEFAULT_BOT_PERMISSION_MODE: ClaudePermissionMode = "auto"
 
 export const DEFAULT_BOT_ROLE = "Personal assistant"
 const MAX_NAME = 40
@@ -54,6 +64,7 @@ export type BotDraft = {
   voice: string
   avatarUrl: string | null
   keepOnDesktop: boolean
+  permissionMode: ClaudePermissionMode
 }
 
 // What the modal sends to createAgent / updateAgent. An existing bot keeps
@@ -69,6 +80,8 @@ export function buildBotInput(draft: BotDraft, agent?: NavAgent) {
     voice: draft.voice,
     avatarUrl: draft.avatarUrl,
     keepOnDesktop: draft.keepOnDesktop,
+    // Claude bots only; a Gemini bot keeps whatever it had
+    ...(draft.model === "claude" && { permissionMode: draft.permissionMode }),
   }
 }
 
@@ -185,6 +198,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
     voice: agent?.voice ?? BOT_VOICES[0],
     avatarUrl: agent?.avatarUrl ?? null,
     keepOnDesktop: agent?.keepOnDesktop ?? false,
+    permissionMode: agent?.permissionMode ?? DEFAULT_BOT_PERMISSION_MODE,
   }))
   const [saving, setSaving] = React.useState(false)
   const set = <K extends keyof BotDraft>(key: K, value: BotDraft[K]) =>
@@ -297,6 +311,29 @@ function BotForm({ agent }: { agent?: NavAgent }) {
           </span>
         </label>
       </div>
+
+      {draft.model === "claude" && (
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="gh-label">Permissions</span>
+          <span className="relative">
+            <select
+              aria-label="Permissions"
+              value={draft.permissionMode}
+              onChange={(event) =>
+                set("permissionMode", event.target.value as ClaudePermissionMode)
+              }
+              className={DROPDOWN}
+            >
+              {BOT_PERMISSION_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDownIcon aria-hidden className={CHEVRON} />
+          </span>
+        </label>
+      )}
 
       <div className="gh-toggle-row">
         <span className="flex flex-col">

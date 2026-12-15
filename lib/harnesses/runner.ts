@@ -1,10 +1,10 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process"
+import { execFile, spawn, type ChildProcessByStdio } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import type { Readable, Writable } from "node:stream"
 
-import type { HarnessId } from "@/db/schema"
+import type { ClaudePermissionMode, HarnessId } from "@/db/schema"
 import {
   isEffortLevel,
   resolveAgyModelForEffort,
@@ -53,6 +53,16 @@ export type HarnessArgsInput = {
   externalSessionId?: string | null
   model?: string | null
   effort?: EffortLevel | null
+  // claude only; agy always runs in its own auto mode
+  permissionMode?: ClaudePermissionMode | null
+}
+
+// The `--permission-mode` value for a bot's setting. Only `auto` and
+// `acceptEdits` pass a flag; `default` (Ask), null and anything unknown add
+// none, so no input can ever ask claude to bypass its permission checks
+type ClaudePermissionFlag = "auto" | "acceptEdits"
+export function claudePermissionFlag(mode: unknown): ClaudePermissionFlag | null {
+  return mode === "auto" || mode === "acceptEdits" ? mode : null
 }
 
 // The model each harness runs on when the spec names none
@@ -73,6 +83,7 @@ export function buildHarnessArgs({
   externalSessionId,
   model,
   effort,
+  permissionMode,
 }: HarnessArgsInput): string[] {
   const resolvedModel = model?.trim() || DEFAULT_HARNESS_MODELS[harness]
   const system = systemPrompt?.trim()
@@ -101,6 +112,8 @@ export function buildHarnessArgs({
     "--input-format",
     "stream-json",
   ]
+  const permission = claudePermissionFlag(permissionMode)
+  if (permission) args.push("--permission-mode", permission)
   if (externalSessionId) args.push("--resume", externalSessionId)
   args.push(
     "--model",
@@ -463,6 +476,51 @@ export function pickInstalledHarness(): HarnessId | null {
   return available.claude ? "claude" : available.agy ? "agy" : null
 }
 
+/* ─────────────────────────── permissions ──────────────────────────── */
+
+// The choices on the `--permission-mode` line of `claude --help`, e.g.
+// `(choices: "acceptEdits", "auto", …)`, which may wrap over several lines
+export function parsePermissionModes(helpText: string): string[] {
+  const start = helpText.indexOf("--permission-mode")
+  if (start === -1) return []
+  const rest = helpText.slice(start)
+  const open = rest.indexOf("(choices:")
+  // The choices belong to this option, not one listed after it
+  const nextOption = rest.slice(1).search(/\n\s*-/)
+  if (open === -1 || (nextOption !== -1 && open > nextOption + 1)) return []
+  const close = rest.indexOf(")", open)
+  const choices = rest.slice(open, close === -1 ? undefined : close)
+  return [...choices.matchAll(/"([^"]+)"/g)].map((match) => match[1])
+}
+
+const PERMISSION_PROBE_TIMEOUT_MS = 5_000
+const permissionModesCache = new Map<string, Promise<string[]>>()
+
+// The permission modes a claude binary takes, from one `--help` run per
+// binary path; a probe that fails or times out reports none
+function claudePermissionModes(binary: string): Promise<string[]> {
+  let modes = permissionModesCache.get(binary)
+  if (!modes) {
+    modes = new Promise((resolve) => {
+      execFile(
+        binary,
+        ["--help"],
+        { timeout: PERMISSION_PROBE_TIMEOUT_MS, encoding: "utf8" },
+        (error, stdout) => resolve(error ? [] : parsePermissionModes(stdout))
+      )
+    })
+    permissionModesCache.set(binary, modes)
+  }
+  return modes
+}
+
+export async function claudeSupportsPermissionMode(
+  binary: string,
+  mode: string
+): Promise<boolean> {
+  return (await claudePermissionModes(binary)).includes(mode)
+}
+
 /* ───────────────────────────── running ──────────────────────────── */
 
 export type HarnessTurnInput = HarnessArgsInput & {
@@ -484,6 +542,8 @@ export type HarnessTurnResult = {
   exitCode: number
   error: string | null
   images: string[]
+  // The CLI doesn't take the bot's permission mode, so it ran in Ask mode
+  permissionFallback?: boolean
 }
 
 function isFile(file: string) {
@@ -494,22 +554,29 @@ function isFile(file: string) {
   }
 }
 
-export function runHarnessTurn(input: HarnessTurnInput): Promise<HarnessTurnResult> {
-  const { harness, cwd, signal, onText, onSessionId, onImage, onImageStart } = input
-  const binary = input.binaryPath ?? findHarnessBinary(harness)
-  if (!binary) {
-    return Promise.reject(new Error(`The \`${harness}\` CLI isn't installed.`))
+export async function runHarnessTurn(
+  input: HarnessTurnInput
+): Promise<HarnessTurnResult> {
+  const binary = input.binaryPath ?? findHarnessBinary(input.harness)
+  if (!binary) throw new Error(`The \`${input.harness}\` CLI isn't installed.`)
+  const aborted = { text: "", sessionId: null, exitCode: 130, error: null, images: [] }
+  if (input.signal?.aborted) return aborted
+  // An older claude without the bot's mode runs in Ask mode instead of failing
+  const permission =
+    input.harness === "claude" ? claudePermissionFlag(input.permissionMode) : null
+  if (permission && !(await claudeSupportsPermissionMode(binary, permission))) {
+    if (input.signal?.aborted) return aborted
+    const result = await spawnHarnessTurn(binary, { ...input, permissionMode: null })
+    return { ...result, permissionFallback: true }
   }
-  if (signal?.aborted) {
-    return Promise.resolve({
-      text: "",
-      sessionId: null,
-      exitCode: 130,
-      error: null,
-      images: [],
-    })
-  }
+  return spawnHarnessTurn(binary, input)
+}
 
+function spawnHarnessTurn(
+  binary: string,
+  input: HarnessTurnInput
+): Promise<HarnessTurnResult> {
+  const { harness, cwd, signal, onText, onSessionId, onImage, onImageStart } = input
   return new Promise((resolve, reject) => {
     // claude reads its messages from stdin; agy takes its prompt as an
     // argument and gets no stdin
