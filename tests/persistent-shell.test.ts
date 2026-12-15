@@ -149,6 +149,14 @@ describe("parseRightPanelRoute", () => {
     expect(panel).toContain("useOrchestratorWorkers()")
     // Tabs and Activity / Files stay bot-page only; the section renders on any route
     expect(panel).toMatch(/\{route && \(\s*<div className="flex h-14/)
+    // The <aside> stays inside its 336px column
+    const aside = panel.slice(panel.indexOf("<aside"))
+    const asideClass = aside
+      .slice(0, aside.indexOf(">"))
+      .match(/className="([^"]+)"/)?.[1]
+    expect(asideClass?.split(" ")).toEqual(
+      expect.arrayContaining(["shrink-0", "min-w-0", "overflow-hidden"])
+    )
     expect(panel.indexOf("{orchestrator && (")).toBeLessThan(
       panel.indexOf('rightPanelTab !== "activity" && "hidden"')
     )

@@ -206,6 +206,31 @@ describe("electron main walkthrough env", () => {
 })
 
 describe("scripts/walkthrough.mjs", () => {
+  it("sizes the window to 1280x800 right after firstWindow", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const first = script.indexOf("electronApp.firstWindow(")
+    const resize = script.indexOf("setContentSize(1280, 800)")
+    expect(first).toBeGreaterThan(-1)
+    expect(resize).toBeGreaterThan(first)
+    expect(script).toContain("BrowserWindow.getAllWindows()[0].setContentSize(1280, 800)")
+  })
+
+  it("checks in send-reply that the composer ends above innerHeight", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const step = script.slice(
+      script.indexOf('name: "send-reply"'),
+      script.indexOf('name: "steer"')
+    )
+    expect(step).toContain('testId(page, "composer").boundingBox()')
+    expect(step).toContain("page.evaluate(() => window.innerHeight)")
+    expect(step).toMatch(/bottom <= innerHeight/)
+    const composer = fs.readFileSync(
+      path.join(ROOT, "components/thread/composer.tsx"),
+      "utf8"
+    )
+    expect(composer).toContain('data-testid="composer"')
+  })
+
   it("launches electron/main.mjs", () => {
     expect(MAIN_ENTRY).toBe(path.join(ROOT, "electron", "main.mjs"))
   })

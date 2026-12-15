@@ -156,10 +156,10 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
 
 const POLL_INTERVAL_MS = 4000
 const SECTION_HEAD =
-  "flex h-9 items-center justify-between px-2.5 text-[12px] text-[var(--ink-muted)]"
+  "flex h-9 min-w-0 items-center justify-between gap-2 px-2.5 text-[12px] text-[var(--ink-muted)]"
 const ROW =
-  "flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
-const EMPTY = "px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]"
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+const EMPTY = "min-w-0 px-2.5 py-1.5 break-words text-[12px] text-[var(--ink-faint)]"
 async function readApiError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { error?: unknown }
@@ -368,10 +368,10 @@ export const ActivityPanel = React.memo(function ActivityPanel({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-2 py-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto px-2 py-3">
       <section aria-label="Working">
         <div className={SECTION_HEAD}>
-          <span>Working</span>
+          <span className="min-w-0 truncate">Working</span>
           {/* No "+" here: workers spawn from the composer's Create menu; only
               offer closing the spawn form once it is open */}
           {spawnOpen && (
@@ -448,7 +448,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
 
       <section aria-label="Finished">
         <div className={SECTION_HEAD}>
-          <span>Finished</span>
+          <span className="min-w-0 truncate">Finished</span>
         </div>
         {finished.length === 0 ? (
           <p className={EMPTY}>

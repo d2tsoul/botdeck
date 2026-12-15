@@ -366,4 +366,25 @@ describe("optimistic issue rows", () => {
     expect(dialog).toContain("runOptimistic(")
     expect(view).toContain('data-testid="issue-new"')
   })
+
+  it("keeps the header's open count, scope toggle and New issue on one line", () => {
+    const view = fs.readFileSync(
+      path.join(root, "components/issues/issue-view.tsx"),
+      "utf8"
+    )
+    // The className on the element that renders each label
+    const classBefore = (marker: string) => {
+      const at = view.indexOf(marker)
+      expect(at).toBeGreaterThan(-1)
+      const head = view.slice(0, at)
+      return head.slice(head.lastIndexOf("className="))
+    }
+    expect(classBefore("{openCount} open")).toContain("whitespace-nowrap")
+    expect(classBefore('{scope === "bot" ? "This bot" : "All bots"}')).toContain(
+      "whitespace-nowrap"
+    )
+    const newButton = view.slice(view.indexOf('data-testid="issue-new"'))
+    expect(newButton.match(/className="([^"]+)"/)?.[1]).toContain("whitespace-nowrap")
+    expect(view).toMatch(/className="flex min-h-10 shrink-0 flex-wrap/)
+  })
 })
