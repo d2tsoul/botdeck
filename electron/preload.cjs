@@ -14,4 +14,6 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
     ipcRenderer.on(UPDATER_PROGRESS, listener)
     return () => ipcRenderer.removeListener(UPDATER_PROGRESS, listener)
   },
+  // { message, stack?, kind? } → ~/Library/Logs/Ghost/ghost.log (main validates)
+  logError: (payload) => ipcRenderer.send("log:error", payload),
 })

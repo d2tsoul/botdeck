@@ -99,11 +99,18 @@ function loadPreloadBridge() {
 }
 
 describe("preload botdeckDesktop bridge", () => {
-  it("exposes only isElectron and the updater bridge", () => {
+  it("exposes only isElectron, the updater bridge and logError", () => {
     const { bridge } = loadPreloadBridge()
     expect(Object.keys(bridge).sort()).toEqual(
-      ["installUpdate", "isElectron", "onUpdateProgress"].sort()
+      ["installUpdate", "isElectron", "logError", "onUpdateProgress"].sort()
     )
+  })
+
+  it("sends logError payloads on log:error", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    const payload = { message: "TypeError: boom", stack: "at x", kind: "error" }
+    bridge.logError(payload)
+    expect(calls).toEqual([{ kind: "send", channel: "log:error", args: [payload] }])
   })
 
   it("invokes updater:install and forwards updater:progress payloads", () => {
@@ -130,15 +137,20 @@ describe("preload botdeckDesktop bridge", () => {
 describe("electron main window wiring", () => {
   const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
 
-  it("registers only the updater IPC and creates only the main window", () => {
+  it("registers only the updater and log IPC and creates only the main window", () => {
     const channels = [...main.matchAll(/ipcMain\.(?:handle|on)\("([^"]+)"/g)].map(
       (match) => match[1]
     )
-    expect(channels).toEqual(["updater:install"])
+    expect(channels).toEqual(["updater:install", "log:error"])
     const localImports = [...main.matchAll(/from "\.\/([^"]+)"/g)].map(
       (match) => match[1]
     )
-    expect(localImports).toEqual(["permissions.mjs", "server.mjs", "updater.mjs"])
+    expect(localImports).toEqual([
+      "logger.mjs",
+      "permissions.mjs",
+      "server.mjs",
+      "updater.mjs",
+    ])
     expect(main.match(/new BrowserWindow\(/g)).toHaveLength(1)
     expect(main).not.toContain("screen.on(")
   })
@@ -161,6 +173,26 @@ describe("electron main window wiring", () => {
     expect(menu.match(/label:/g)).toHaveLength(2)
     expect(menu.match(/type: "separator"/g)).toHaveLength(1)
     expect(menu).not.toMatch(/Floating|Character|Roaming/)
+  })
+
+  it("keeps the standard app menus and adds Help → Open logs folder", () => {
+    const start = main.indexOf("function appMenuTemplate()")
+    const menu = main.slice(start, main.indexOf("\n}\n", start))
+    for (const role of ["appMenu", "editMenu", "viewMenu", "windowMenu", "help"]) {
+      expect(menu).toContain(`role: "${role}"`)
+    }
+    expect(menu).toContain('label: "Open logs folder"')
+    expect(menu).toContain('shell.openPath(app.getPath("logs"))')
+    expect(main).toContain(
+      "Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate()))"
+    )
+  })
+
+  it("logs uncaught main errors and validates window error payloads", () => {
+    expect(main).toContain('process.on("uncaughtException"')
+    expect(main).toContain('process.on("unhandledRejection"')
+    expect(main).toContain('if (typeof message !== "string") return null')
+    expect(main).toContain("20 * 1024")
   })
 })
 

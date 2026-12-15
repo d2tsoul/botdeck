@@ -60,3 +60,13 @@ export async function register() {
       .catch((error) => console.error("[xiryn] workstation image:", error))
   }
 }
+
+// A route handler or page failed (a 500): print it to stderr, which the
+// desktop app writes to ~/Library/Logs/Ghost/ghost.log (electron/server.mjs)
+export function onRequestError(
+  error: unknown,
+  request: { path: string; method: string }
+) {
+  const detail = error instanceof Error ? (error.stack ?? error.message) : String(error)
+  console.error(`[xiryn] request error ${request.method} ${request.path}: ${detail}`)
+}

@@ -37,6 +37,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { CopyErrorButton } from "@/components/error-reporter"
 import { openIssuesTab } from "@/components/ghost/task-card"
 import { useTakeover } from "@/components/thread/takeover"
 import { PaymentApprovalCard, SecretRequestCard } from "@/components/vault/request-cards"
@@ -192,6 +193,10 @@ function Details({ part }: { part: ToolPart }) {
         <Pre className="border-destructive/30 bg-destructive/5 text-destructive">
           {part.errorText}
         </Pre>
+        <CopyErrorButton
+          className="self-start"
+          getText={() => `Tool ${name} failed\n${part.errorText ?? ""}`}
+        />
       </div>
     )
   }

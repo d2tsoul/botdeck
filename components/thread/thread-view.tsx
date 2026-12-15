@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 
 import { threadMessages } from "@/actions/threads"
+import { CopyErrorButton } from "@/components/error-reporter"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
 import type { CreateActionId } from "@/components/ghost/create-menu"
@@ -815,7 +816,7 @@ function ChatSession({
             ) : error ? (
               <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-[13px]">
                 <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-                <div className="flex min-w-0 flex-col gap-1">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="font-medium text-destructive">The turn failed</span>
                   <span className="break-words text-muted-foreground">
                     {errorText(error)}
@@ -829,6 +830,7 @@ function ChatSession({
                     </Link>
                   )}
                 </div>
+                <CopyErrorButton getText={() => `The turn failed\n${errorText(error)}`} />
               </div>
             ) : null
           }
