@@ -675,6 +675,38 @@ export function createDelegateTool(
   }
 }
 
+/* ─────────────────────────── bot messages ───────────────────────── */
+
+export type MessageBotResult = {
+  agentId: string
+  name: string
+  from: string
+  fromName: string
+  message: string
+  reply: string
+}
+
+// Ask another bot something and get its answer back, keeping the turn
+export function createMessageBotTool(
+  send: (to: string, message: string) => Promise<MessageBotResult>
+) {
+  return {
+    message_bot: tool({
+      description:
+        "Send a question to another bot by name and get its reply back. The bot answers once, with its own instructions and model, and you keep the turn. Use it when another bot knows something you need. At most 5 bot messages per turn.",
+      inputSchema: z.object({
+        to: z.string().min(1).describe("The name of the bot to message"),
+        message: z.string().min(1).describe("What you want to ask or tell it"),
+      }),
+      execute: async ({ to, message }) => send(to, message),
+      toModelOutput: ({ output }) => ({
+        type: "text" as const,
+        value: `${output.name} replied: ${output.reply}`,
+      }),
+    }),
+  }
+}
+
 /* ──────────────────────────── routines ─────────────────────────── */
 
 const WEEKDAY_NAMES = [
@@ -935,7 +967,8 @@ export type XirynTools = ReturnType<typeof createWorkstationTools> &
   ReturnType<typeof createWebTools> &
   ReturnType<typeof createRoutineTools> &
   ReturnType<typeof createIssueTools> &
-  ReturnType<typeof createDelegateTool>
+  ReturnType<typeof createDelegateTool> &
+  ReturnType<typeof createMessageBotTool>
 
 export type XirynMetadata = {
   // The agent that started the reply, or that a squad message was sent to
