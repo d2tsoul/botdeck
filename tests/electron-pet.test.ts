@@ -1065,3 +1065,31 @@ describe("electron main packaged-app wiring", () => {
     expect(main).not.toContain('BotDeck"')
   })
 })
+
+describe("window zoom", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
+  const pet = fs.readFileSync(path.join(__dirname, "../electron/pet-window.mjs"), "utf8")
+
+  it("declares the main window zoom as 110%", () => {
+    expect(main).toContain("const MAIN_ZOOM = 1.1\n")
+    expect(main.match(/const MAIN_ZOOM\b/g)).toHaveLength(1)
+  })
+
+  it("opens the main window with an isolated 110% zoom", () => {
+    const start = main.indexOf("async function openMain(")
+    expect(start).toBeGreaterThanOrEqual(0)
+    const body = main.slice(start, main.indexOf("\n}\n", start))
+    expect(body).toContain("zoomFactor: MAIN_ZOOM")
+    expect(body).toContain('zoomMode: "isolated"')
+  })
+
+  it("keeps the pet window on its own isolated zoom at 100%", () => {
+    const start = pet.indexOf("webPreferences: {")
+    expect(start).toBeGreaterThanOrEqual(0)
+    const prefs = pet.slice(start, pet.indexOf("\n    },", start))
+    expect(prefs).toContain('zoomMode: "isolated"')
+    for (const [, value] of prefs.matchAll(/zoomFactor:\s*([^,\s}]+)/g)) {
+      expect(Number(value)).toBe(1)
+    }
+  })
+})

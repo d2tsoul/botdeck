@@ -214,6 +214,8 @@ export async function createPetWindow({
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
+      // Own zoom level so the main window's 110% never leaks in via same origin
+      zoomMode: "isolated",
     },
   })
   // Transparent pixels must never steal clicks, scrolls or hovers from apps

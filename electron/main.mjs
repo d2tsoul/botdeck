@@ -23,6 +23,8 @@ const DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(DIR, "..")
 const PRELOAD = path.join(DIR, "preload.cjs")
 const SMOKE = process.env.BOTDECK_ELECTRON_SMOKE === "1"
+// Main window zoom (110%) so text, icons and spacing grow together; pet stays 100%
+const MAIN_ZOOM = 1.1
 const PETS = [
   { id: "verdia", label: "Verdia" },
   { id: "gpt-chan", label: "GPT-chan" },
@@ -153,6 +155,8 @@ async function openMain(href = "/") {
         preload: PRELOAD,
         contextIsolation: true,
         nodeIntegration: false,
+        zoomMode: "isolated",
+        zoomFactor: MAIN_ZOOM,
       },
     })
     state.main.on("closed", () => (state.main = null))
