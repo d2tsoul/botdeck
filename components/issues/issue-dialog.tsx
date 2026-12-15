@@ -4,6 +4,7 @@ import * as React from "react"
 import { ChevronDownIcon, XIcon } from "lucide-react"
 
 import { Confirm } from "@/components/confirm"
+import { IssueComments } from "@/components/issues/issue-comments"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -413,6 +414,13 @@ export function IssueDialog({
             key={props.issue?.id ?? "new"}
             {...props}
             onClose={() => onOpenChange(false)}
+          />
+        )}
+        {open && props.issue && (
+          <IssueComments
+            key={props.issue.id}
+            issueId={props.issue.id}
+            agents={props.agents}
           />
         )}
       </DialogContent>
