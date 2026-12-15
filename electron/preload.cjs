@@ -16,4 +16,6 @@ contextBridge.exposeInMainWorld("botdeckDesktop", {
   },
   // { message, stack?, kind? } → ~/Library/Logs/Ghost/ghost.log (main validates)
   logError: (payload) => ipcRenderer.send("log:error", payload),
+  // "/api/media/<uploads|generated>/<file>" → shown in Finder (main validates)
+  revealMedia: (mediaPath) => ipcRenderer.invoke("media:reveal", mediaPath),
 })
