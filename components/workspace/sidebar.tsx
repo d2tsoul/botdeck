@@ -183,6 +183,7 @@ const BotRow = React.memo(function BotRow({
       onMouseEnter={prefetch}
       onFocus={prefetch}
       aria-current={active ? "page" : undefined}
+      data-testid="bot-item"
       className="gh-row transition-colors duration-150 motion-reduce:transition-none"
     >
       <BotAvatar name={agent.name} glyph={agent.glyph} avatarUrl={agent.avatarUrl} />
@@ -552,6 +553,7 @@ export const Sidebar = React.memo(function Sidebar({
         <UpdateButton update={update} installer={updateInstaller} rail />
         <Link
           href="/settings"
+          data-testid="settings-link"
           aria-label="Settings"
           title="Settings"
           className="gh-icon-btn size-8 shrink-0"
@@ -688,6 +690,7 @@ export const Sidebar = React.memo(function Sidebar({
             />
             <Link
               href="/settings"
+              data-testid="settings-link"
               aria-label="Settings"
               title="Settings"
               onClick={onNavigate}

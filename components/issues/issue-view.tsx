@@ -681,6 +681,7 @@ export const IssueView = React.memo(function IssueView({
         <div
           role="button"
           tabIndex={0}
+          data-testid="issue-row"
           aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
           onClick={() => setDialog({ issue })}
           onKeyDown={(e) => {

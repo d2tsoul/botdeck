@@ -35,6 +35,8 @@ pnpm-debug.log*
 
 # testing
 /coverage
+# npm run walkthrough screenshots and report.json
+/walkthrough/
 
 # local tooling
 /.claude/

@@ -56,6 +56,12 @@ A deeper tour is in [docs/architecture.md](docs/architecture.md).
    npm run build
    ```
 
+### Walkthrough: click through the real app
+
+`npm run walkthrough` opens the real Ghost desktop app from this checkout, clicks through each main feature and saves one screenshot per step plus a `report.json` to `walkthrough/<timestamp>/` (gitignored). It builds nothing, so run `npm run build` first. Each run uses a throwaway data folder, its own Electron profile and a free port, so it never touches `data/`, an installed Ghost or one that is already running. The test bot talks to a local stub model (`scripts/walkthrough-stub-model.mjs`), so a run is free and needs no network. It exits 1 if a step fails or the run takes over 180 s. It runs on macOS only, so CI doesn't run it.
+
+**A new user-facing feature adds its own walkthrough step in the same pull request**: a step in `scripts/walkthrough.mjs` that drives the feature through `data-testid`s (not text or CSS selectors) and checks that it worked. Attach the new screenshot to the PR.
+
 ### Database changes
 
 Edit `db/schema.ts`, then generate a migration and commit it:
@@ -95,6 +101,7 @@ docs: explain auto-delete workstations
 
 - Fill in the template — what, why, and how you tested it.
 - Include a screenshot or short clip for UI changes.
+- A new user-facing feature adds its own `npm run walkthrough` step in the same PR (see [Walkthrough](#walkthrough-click-through-the-real-app)).
 - CI must be green.
 - A maintainer reviews within a few days. Small, well-described PRs merge fastest.
 

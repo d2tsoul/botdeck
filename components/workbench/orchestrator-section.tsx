@@ -218,6 +218,8 @@ function SessionRow({
       type="button"
       onClick={() => onSelect(worker.id)}
       aria-current={active ? "true" : undefined}
+      data-testid="worker-row"
+      data-worker-id={worker.id}
       className={cn(ROW, active && "bg-[#222226]")}
     >
       <WorkerStatusIcon worker={worker} />
