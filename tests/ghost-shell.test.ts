@@ -198,7 +198,6 @@ describe("New / Edit bot", () => {
       model: "agy",
       voice: "Female · Russian",
       avatarUrl: "/api/media/uploads/abc.png",
-      keepOnDesktop: true,
       permissionMode: "auto",
     })
     expect(input).toMatchObject({
@@ -207,8 +206,8 @@ describe("New / Edit bot", () => {
       model: "harness:agy/gemini-4-neon-medium",
       voice: "Female · Russian",
       avatarUrl: "/api/media/uploads/abc.png",
-      keepOnDesktop: true,
     })
+    expect(input).not.toHaveProperty("keepOnDesktop")
     expect(input.glyph).toMatch(/^\S{10}$/)
   })
 
@@ -220,7 +219,6 @@ describe("New / Edit bot", () => {
         model: "claude",
         voice: "Male · Russian",
         avatarUrl: null,
-        keepOnDesktop: false,
         permissionMode: "auto",
       },
       existing
@@ -241,7 +239,6 @@ describe("New / Edit bot", () => {
         model: "agy",
         voice: "Female · English",
         avatarUrl: null,
-        keepOnDesktop: false,
         permissionMode: "auto",
       },
       agent()
@@ -254,7 +251,7 @@ describe("New / Edit bot", () => {
     expect(dialog).toContain('placeholder="Name your bot"')
     expect(dialog).toContain("PNG or JPG")
     expect(dialog).toContain('"/api/uploads"')
-    expect(dialog).toContain("Keep on your desktop")
+    expect(dialog).not.toContain("Keep on your desktop")
     expect(dialog).not.toMatch(/agentTemplates|Start from|reroll|Shuffle|effort/i)
   })
 
@@ -297,7 +294,6 @@ describe("New / Edit bot", () => {
         model: "agy",
         voice: "Female · English",
         avatarUrl: null,
-        keepOnDesktop: false,
         permissionMode: "acceptEdits",
       },
       agent({ permissionMode: "default" })

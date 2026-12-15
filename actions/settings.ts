@@ -17,7 +17,6 @@ function reason(error: unknown) {
 
 const GHOST_TOGGLE_KEYS = new Set([
   "ghost.open_at_login",
-  "ghost.keep_bot_on_desktop",
   "ghost.return_sends",
   "ghost.show_todo_list",
   "ghost.auto_compact",
@@ -25,7 +24,6 @@ const GHOST_TOGGLE_KEYS = new Set([
 ])
 
 const GHOST_ENUM_VALUES: Record<string, readonly string[]> = {
-  "ghost.desktop_bot": ["Verdia", "GPT-chan"],
   "ghost.language": ["English", "Russian"],
   "ghost.default_voice": [
     "Female · English",
@@ -74,7 +72,6 @@ export type SecretFieldView = {
   masked: string | null
 }
 
-export type DesktopBotOption = "Verdia" | "GPT-chan"
 export type GhostLanguageOption = "English" | "Russian"
 export type GhostVoiceOption =
   "Female · English" | "Female · Russian" | "Male · English" | "Male · Russian"
@@ -83,8 +80,6 @@ export type CallLanguageOption = "Auto" | "English" | "Russian"
 export type GhostSettings = {
   general: {
     openAtLogin: boolean
-    keepBotOnDesktop: boolean
-    desktopBot: DesktopBotOption
     language: GhostLanguageOption
     returnSends: boolean
     showTodoList: boolean
@@ -126,12 +121,6 @@ export async function getGhostSettings(): Promise<GhostSettings> {
   return {
     general: {
       openAtLogin: readToggle("ghost.open_at_login", true),
-      keepBotOnDesktop: readToggle("ghost.keep_bot_on_desktop", true),
-      desktopBot: readEnum(
-        "ghost.desktop_bot",
-        ["Verdia", "GPT-chan"] as const,
-        "GPT-chan"
-      ),
       language: readEnum("ghost.language", ["English", "Russian"] as const, "English"),
       returnSends: readToggle("ghost.return_sends", true),
       showTodoList: readToggle("ghost.show_todo_list", true),

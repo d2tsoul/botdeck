@@ -21,7 +21,6 @@ import {
 import {
   saveSettings,
   type CallLanguageOption,
-  type DesktopBotOption,
   type GhostLanguageOption,
   type GhostSettings,
   type GhostVoiceOption,
@@ -50,7 +49,6 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"]
 
-export const DESKTOP_BOT_OPTIONS: readonly DesktopBotOption[] = ["Verdia", "GPT-chan"]
 export const GHOST_LANGUAGES: readonly GhostLanguageOption[] = ["English", "Russian"]
 export const VOICE_OPTIONS: readonly GhostVoiceOption[] = [
   "Female · English",
@@ -329,26 +327,6 @@ function GeneralSection({
             checked={ghost.general.openAtLogin}
             disabled={savingKey === "ghost.open_at_login"}
             onChange={(next) => handleToggle("ghost.open_at_login", next)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Keep a bot on your desktop"
-          subtitle="It stays above your other windows."
-        >
-          <SettingsToggle
-            label="Keep a bot on your desktop"
-            checked={ghost.general.keepBotOnDesktop}
-            disabled={savingKey === "ghost.keep_bot_on_desktop"}
-            onChange={(next) => handleToggle("ghost.keep_bot_on_desktop", next)}
-          />
-        </SettingsRow>
-        <SettingsRow title="Desktop bot">
-          <SettingsDropdown
-            label="Desktop bot"
-            value={ghost.general.desktopBot}
-            options={DESKTOP_BOT_OPTIONS}
-            disabled={savingKey === "ghost.desktop_bot"}
-            onChange={(next) => void onUpdate({ "ghost.desktop_bot": next })}
           />
         </SettingsRow>
         <SettingsRow title="Language">
@@ -1255,10 +1233,6 @@ export function SettingsForm({
       const next = structuredClone(current)
       for (const [key, value] of Object.entries(patch)) {
         if (key === "ghost.open_at_login") next.general.openAtLogin = value === "on"
-        else if (key === "ghost.keep_bot_on_desktop")
-          next.general.keepBotOnDesktop = value === "on"
-        else if (key === "ghost.desktop_bot" && value)
-          next.general.desktopBot = value as DesktopBotOption
         else if (key === "ghost.language" && value)
           next.general.language = value as GhostLanguageOption
         else if (key === "ghost.return_sends") next.general.returnSends = value === "on"
