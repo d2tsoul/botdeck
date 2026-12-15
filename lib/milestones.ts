@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { db as defaultDb, type DB } from "@/db"
 import { milestones, type Milestone } from "@/db/schema"
+import { recordIssueEvent } from "@/lib/issue-events"
 
 export type { Milestone }
 
@@ -34,5 +35,13 @@ export function createMilestone(
   db: DB = defaultDb
 ): Milestone {
   const values = createMilestoneSchema.parse(input)
-  return db.insert(milestones).values(values).returning().get()
+  return db.transaction((tx) => {
+    const milestone = tx.insert(milestones).values(values).returning().get()
+    recordIssueEvent(tx, {
+      type: "milestone.created",
+      milestoneId: milestone.id,
+      data: { name: milestone.name },
+    })
+    return milestone
+  })
 }

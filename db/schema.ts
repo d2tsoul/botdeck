@@ -380,6 +380,21 @@ export const issueComments = sqliteTable(
   (t) => [index("issue_comments_issue_idx").on(t.issueId)]
 )
 
+// Append-only change feed the orchestrator polls (lib/issue-events.ts). No
+// foreign keys, so events outlive the issues and milestones they describe.
+export const issueEvents = sqliteTable(
+  "issue_events",
+  {
+    seq: integer().primaryKey({ autoIncrement: true }),
+    type: text().notNull(),
+    issueId: text(),
+    milestoneId: text(),
+    data: text({ mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp(),
+  },
+  (t) => [index("issue_events_created_idx").on(t.createdAt)]
+)
+
 /* ──────────────────────────── workers ───────────────────────────── */
 
 export const HARNESS_IDS = ["claude", "agy"] as const
@@ -564,6 +579,7 @@ export type Issue = typeof issues.$inferSelect
 export type Milestone = typeof milestones.$inferSelect
 export type IssueRelation = typeof issueRelations.$inferSelect
 export type IssueComment = typeof issueComments.$inferSelect
+export type IssueEventRow = typeof issueEvents.$inferSelect
 export type CommentAuthorType = (typeof COMMENT_AUTHOR_TYPES)[number]
 export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
