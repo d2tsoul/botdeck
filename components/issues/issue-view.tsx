@@ -553,11 +553,11 @@ export const IssueView = React.memo(function IssueView({
   }
 
   const headerBar = (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-4">
-      <div className="flex items-baseline gap-3">
-        <h1 className="m-0 flex items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
+    <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex shrink-0 items-baseline gap-3">
+        <h1 className="m-0 flex shrink-0 items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#F2F2F3]">
           Issues
-          <span className="text-[13px] font-normal tracking-normal text-[#9A9AA0] tabular-nums">
+          <span className="shrink-0 text-[13px] font-normal tracking-normal whitespace-nowrap text-[#9A9AA0] tabular-nums">
             {openCount} open
           </span>
         </h1>
@@ -566,7 +566,7 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-pressed={scope === "all"}
             onClick={() => setScope((current) => (current === "bot" ? "all" : "bot"))}
-            className="text-[12px] text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+            className="shrink-0 text-[12px] whitespace-nowrap text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
           >
             {scope === "bot" ? "This bot" : "All bots"}
           </button>
@@ -574,7 +574,7 @@ export const IssueView = React.memo(function IssueView({
       </div>
       {/* Search stays a quiet, unfilled icon so the header reads as
           Issues · N open on the left, [List | Board] + New issue on the right */}
-      <div className="flex items-center gap-3">
+      <div className="ml-auto flex min-w-0 items-center gap-3">
         {searchOpen ? (
           <input
             type="search"
@@ -592,14 +592,14 @@ export const IssueView = React.memo(function IssueView({
             onBlur={() => {
               if (!search.trim()) setSearchOpen(false)
             }}
-            className="h-8 w-40 rounded-[8px] bg-[#1A1A1D] px-2.5 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+            className="h-8 w-40 min-w-0 shrink rounded-[8px] bg-[#1A1A1D] px-2.5 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
           />
         ) : (
           <button
             type="button"
             aria-label="Filter issues"
             onClick={() => setSearchOpen(true)}
-            className="flex size-8 items-center justify-center rounded-full bg-transparent text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3] active:bg-[#272729]"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-transparent text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3] active:bg-[#272729]"
           >
             <svg
               aria-hidden="true"
@@ -620,7 +620,7 @@ export const IssueView = React.memo(function IssueView({
           aria-label="Milestone filter"
           value={milestoneFilter}
           onChange={(e) => setMilestoneFilter(e.target.value)}
-          className="h-8 max-w-36 rounded-[8px] bg-[#1A1A1D] px-2 text-[12px] text-[#F2F2F3] outline-none focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+          className="h-8 max-w-36 min-w-0 shrink rounded-[8px] bg-[#1A1A1D] px-2 text-[12px] text-[#F2F2F3] outline-none focus:shadow-[0_0_0_1.5px_#9A9AA0]"
         >
           <option value="">All milestones</option>
           <option value={NO_MILESTONE_KEY}>No milestone</option>
@@ -630,7 +630,11 @@ export const IssueView = React.memo(function IssueView({
             </option>
           ))}
         </select>
-        <div className="gh-switch" role="group" aria-label="Group">
+        <div
+          className="gh-switch shrink-0 whitespace-nowrap"
+          role="group"
+          aria-label="Group"
+        >
           <button
             type="button"
             aria-current={grouping === "status" ? "true" : undefined}
@@ -646,7 +650,11 @@ export const IssueView = React.memo(function IssueView({
             Milestone
           </button>
         </div>
-        <div className="gh-switch" role="group" aria-label="Layout">
+        <div
+          className="gh-switch shrink-0 whitespace-nowrap"
+          role="group"
+          aria-label="Layout"
+        >
           <button
             type="button"
             aria-current={layout === "list" ? "true" : undefined}
@@ -666,7 +674,7 @@ export const IssueView = React.memo(function IssueView({
           type="button"
           data-testid="issue-new"
           onClick={() => setDialog({ issue: null })}
-          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[#222226] pr-3 pl-2 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[#222226] pr-3 pl-2 text-[12px] whitespace-nowrap text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
         >
           <svg
             aria-hidden="true"

@@ -141,9 +141,10 @@ export function useOrchestratorWorkers() {
 
 /* ─────────────────────────── components ─────────────────────────── */
 
-const SECTION_HEAD = "flex h-9 items-center px-2.5 text-[12px] text-[var(--ink-muted)]"
+const SECTION_HEAD =
+  "h-9 min-w-0 truncate px-2.5 leading-9 text-[12px] text-[var(--ink-muted)]"
 const ROW =
-  "flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
 
 // Same icons as the Activity panel's WorkerRow
 export function WorkerStatusIcon({
@@ -263,13 +264,16 @@ export const OrchestratorSection = React.memo(function OrchestratorSection({
   if (workers.length === 0) return null
 
   return (
-    <section aria-label="Orchestrator" className="shrink-0 px-2 pb-2">
-      <h2 className="flex h-9 items-center px-2.5 text-[13px] font-medium text-[var(--ink)]">
+    <section
+      aria-label="Orchestrator"
+      className="min-w-0 shrink-0 overflow-hidden px-2 pb-2"
+    >
+      <h2 className="h-9 truncate px-2.5 text-[13px] leading-9 font-medium text-[var(--ink)]">
         Orchestrator
       </h2>
       <div className={SECTION_HEAD}>Running</div>
       {running.length === 0 ? (
-        <p className="px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]">
+        <p className="truncate px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]">
           Nothing running
         </p>
       ) : (

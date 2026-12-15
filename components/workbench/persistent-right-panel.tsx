@@ -84,12 +84,16 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
       aria-label="Right panel"
       data-slot="persistent-right-panel"
       style={{ width: RIGHT_PANEL_WIDTH }}
-      className="hidden h-full min-h-0 shrink-0 flex-col border-l border-[var(--line)] md:flex"
+      className="hidden h-full min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--line)] md:flex"
     >
       {/* One <aside> for every route, so the Orchestrator section never remounts */}
       {route && (
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-3">
-          <div role="group" aria-label="Panel" className="gh-switch">
+          <div
+            role="group"
+            aria-label="Panel"
+            className="gh-switch shrink-0 whitespace-nowrap"
+          >
             {RIGHT_PANEL_TABS.map((option) => (
               <button
                 key={option.id}
@@ -107,7 +111,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
             aria-label="Close panel"
             title="Close panel"
             onClick={close}
-            className="gh-icon-btn gh-icon-btn-round"
+            className="gh-icon-btn gh-icon-btn-round shrink-0"
           >
             <XIcon className="size-4" />
           </button>
@@ -116,7 +120,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
       {orchestrator && (
         <div
           className={cn(
-            "min-h-0 shrink-0 overflow-y-auto",
+            "min-h-0 min-w-0 shrink-0 overflow-x-hidden overflow-y-auto",
             route ? "max-h-[45%]" : "flex-1 pt-3"
           )}
         >
@@ -126,7 +130,12 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
       {/* Both tabs stay mounted so open files and worker polling survive switches */}
       {route && (
         <>
-          <div className={cn("min-h-0 flex-1", rightPanelTab !== "activity" && "hidden")}>
+          <div
+            className={cn(
+              "min-h-0 min-w-0 flex-1",
+              rightPanelTab !== "activity" && "hidden"
+            )}
+          >
             <ActivityPanel
               agentId={agentId}
               activeThreadId={threadId}
@@ -135,7 +144,12 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
               onSelectWorker={selectWorker}
             />
           </div>
-          <div className={cn("min-h-0 flex-1", rightPanelTab !== "files" && "hidden")}>
+          <div
+            className={cn(
+              "min-h-0 min-w-0 flex-1 overflow-hidden",
+              rightPanelTab !== "files" && "hidden"
+            )}
+          >
             <FileViewer threadFiles={activeThreadFiles} />
           </div>
         </>

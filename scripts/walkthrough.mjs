@@ -380,6 +380,16 @@ function buildSteps(ctx) {
           what: `the reply "${STUB_FINAL_TEXT}"`,
         })
         await testId(page, "message-copy").last().waitFor()
+        // The whole composer stays above the bottom edge of the window
+        const box = await testId(page, "composer").boundingBox()
+        const innerHeight = await page.evaluate(() => window.innerHeight)
+        // 1.1 zoom lays out in fractional px while innerHeight is rounded
+        // (800 / 1.1 = 727.27 -> 727), so compare whole pixels
+        const bottom = box ? Math.floor(box.y + box.height) : Infinity
+        assert(
+          bottom <= innerHeight,
+          `the composer ends at ${bottom}px, below the window's innerHeight of ${innerHeight}px`
+        )
       },
     },
     {
@@ -626,9 +636,18 @@ const withTimeout = (promise, ms, what) =>
 
 // Runs every step, even after one fails, with a screenshot after each.
 // onStart(name, step) fires before a step, onStep(entry) after it.
+// capture(file) takes the picture; page.screenshot by default.
 export async function runSteps(
   steps,
-  { page, outDir, onStart, onStep, timeoutMs = STEP_TIMEOUT_MS, settleMs = 300 }
+  {
+    page,
+    outDir,
+    onStart,
+    onStep,
+    capture = (file) => page.screenshot({ path: file }),
+    timeoutMs = STEP_TIMEOUT_MS,
+    settleMs = 300,
+  }
 ) {
   const entries = []
   for (const [index, step] of steps.entries()) {
@@ -645,7 +664,7 @@ export async function runSteps(
       error = caught
     }
     try {
-      await page.screenshot({ path: screenshot })
+      await capture(screenshot)
     } catch (caught) {
       error ??= caught
     }
@@ -702,6 +721,10 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
     })
     ctx.electronApp = electronApp
     const page = await electronApp.firstWindow({ timeout: 150_000 })
+    // Smallest supported window; the app keeps its 1.1 zoom
+    await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(1280, 800)
+    )
     ctx.page = page
     page.on("pageerror", (error) => {
       const entry = { step: ctx.currentStep, message: String(error?.message ?? error) }
@@ -734,6 +757,16 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
     const { steps } = await runSteps(buildSteps(ctx), {
       page: ctx.page,
       outDir,
+      // page.screenshot crops a zoomed window to its CSS size; take the
+      // whole window from Electron instead
+      capture: async (file) => {
+        const png = await electronApp.evaluate(async ({ BrowserWindow }) =>
+          (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
+            .toPNG()
+            .toString("base64")
+        )
+        fs.writeFileSync(file, Buffer.from(png, "base64"))
+      },
       onStart: (name, step) => {
         ctx.currentStep = name
         ctx.currentStepExpectsErrors = step.expectsErrors === true

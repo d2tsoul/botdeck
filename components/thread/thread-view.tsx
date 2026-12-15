@@ -828,7 +828,7 @@ function ChatSession({
 
   return (
     <TakeoverContext value={takeoverControl}>
-      <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
         <Transcript
           onLoadOlder={hasOlder ? loadOlder : undefined}
           messages={messages}
@@ -1161,7 +1161,7 @@ export function ThreadView(props: ThreadViewProps) {
   const middlePane = (
     <div
       key={workerParam ? `worker:${workerParam}` : mode}
-      className="h-full min-h-0 animate-panel-enter"
+      className="h-full min-h-0 animate-panel-enter overflow-hidden"
     >
       {mode === "chat" || workerParam ? (
         chatPane
@@ -1176,7 +1176,7 @@ export function ThreadView(props: ThreadViewProps) {
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ThreadHeader
         props={props}
         activeWorker={activeWorker}
@@ -1193,7 +1193,7 @@ export function ThreadView(props: ThreadViewProps) {
         workbenchOpen={rightPanelOpen}
         onToggleWorkbench={kind === "agent" ? toggleWorkbench : undefined}
       />
-      <div className="min-h-0 min-w-0 flex-1">{middlePane}</div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{middlePane}</div>
     </div>
   )
 }

@@ -20,7 +20,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   return (
     <WorkspaceProvider nav={nav} status={status}>
       <NotificationsProvider>
-        <div className="gh relative flex h-svh bg-[var(--ground)]">
+        <div className="gh relative flex h-svh overflow-hidden bg-[var(--ground)]">
           {/* Electron hiddenInset: a quiet drag strip over the top chrome. The
               macOS traffic lights sit inside the sidebar's #141416 header. */}
           <div
@@ -31,7 +31,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
           <div className="hidden shrink-0 md:flex">
             <Sidebar />
           </div>
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <MobileNav />
             {children}
           </main>
