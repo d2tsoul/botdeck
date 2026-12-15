@@ -3,6 +3,11 @@
 // report.json under walkthrough/<timestamp>/. Builds nothing: run
 // `npm run build` first.
 //
+// Needs the dev packages electron (with its downloaded binary) and
+// @playwright/test. If either is missing, run
+//   npm install --include=dev
+//   node node_modules/electron/install.js
+//
 // Each run gets a throwaway data folder, its own Electron profile and a free
 // port, so it never touches data/, ~/Library/Application Support/Ghost or a
 // Ghost that is already running. The test bot talks to a local stub model
@@ -23,15 +28,33 @@ export const MAIN_ENTRY = path.join(ROOT, "electron", "main.mjs")
 export const MAX_DURATION_MS = 180_000
 const STEP_TIMEOUT_MS = 45_000
 const BOT_NAME = "Walkthrough Bot"
+const SECOND_BOT_NAME = "Walkthrough Second Bot"
 export const ISSUE_TITLES = ["Walkthrough issue one", "Walkthrough issue two"]
 const WORKER_TITLE = "Walkthrough worker"
 const GHOST_WORKER_TITLE = "Walkthrough Ghost worker"
 const NEW_ISSUE_TITLE = "Walkthrough new issue"
 const FAILING_ISSUE_TITLE = "Walkthrough issue the server refuses"
-const STEER_TEXT = "Walkthrough steer: please mention the steer."
+// Sent while the bot is still answering; it joins the conversation as is
+const MID_ANSWER_TEXT = "Walkthrough, also mention the second issue."
 // A 1×1 transparent PNG
 const PIXEL_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+export const DEV_DEPS_FIX = [
+  "npm install --include=dev",
+  "node node_modules/electron/install.js",
+]
+
+// The dev packages the walkthrough needs that are missing under root:
+// electron (its package or its downloaded binary) and @playwright/test
+export function missingDevDeps(root = ROOT) {
+  const has = (...parts) => fs.existsSync(path.join(root, "node_modules", ...parts))
+  const missing = []
+  if (!has("electron", "package.json") || !has("electron", "path.txt"))
+    missing.push("electron")
+  if (!has("@playwright", "test", "package.json")) missing.push("@playwright/test")
+  return missing
+}
 
 // Two new folders under the OS temp dir: the Ghost data dir and the
 // Electron profile. Never data/ in the repo.
@@ -206,7 +229,19 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-// Seeds the bot straight into the database, then issues and a worker
+// POSTs JSON to the local API with the data dir's api.token
+async function apiPost({ baseUrl, token }, pathname, body) {
+  const res = await fetch(`${baseUrl}${pathname}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(`POST ${pathname} → ${res.status} ${JSON.stringify(data)}`)
+  return data
+}
+
+// Seeds two bots straight into the database, then issues and a worker
 // through the local API with the data dir's api.token
 async function seed({ dataDir, baseUrl }) {
   const dbPath = path.join(dataDir, "xiryn.db")
@@ -216,37 +251,27 @@ async function seed({ dataDir, baseUrl }) {
   })
   const { default: Database } = await import("better-sqlite3")
   const db = new Database(dbPath)
-  const agentId = `walkthrough-${randomUUID().slice(0, 8)}`
+  const newId = () => `walkthrough-${randomUUID().slice(0, 8)}`
+  const agentId = newId()
+  const secondAgentId = newId()
   try {
     db.pragma("busy_timeout = 5000")
     const now = Date.now()
-    db.prepare(
+    const insert = db.prepare(
       "INSERT INTO agents (id, name, role, model, glyph, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).run(
-      agentId,
-      BOT_NAME,
-      "Walkthrough",
-      `custom/${STUB_MODEL}`,
-      "walkthrough",
-      now,
-      now
     )
+    for (const [id, name] of [
+      [agentId, BOT_NAME],
+      [secondAgentId, SECOND_BOT_NAME],
+    ]) {
+      insert.run(id, name, "Walkthrough", `custom/${STUB_MODEL}`, "walkthrough", now, now)
+    }
   } finally {
     db.close()
   }
 
   const token = fs.readFileSync(tokenPath, "utf8").trim()
-  const post = async (pathname, body) => {
-    const res = await fetch(`${baseUrl}${pathname}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok)
-      throw new Error(`POST ${pathname} → ${res.status} ${JSON.stringify(data)}`)
-    return data
-  }
+  const post = (pathname, body) => apiPost({ baseUrl, token }, pathname, body)
   const issues = []
   for (const title of ISSUE_TITLES) {
     const data = await post("/api/issues", { title, agentId })
@@ -259,18 +284,7 @@ async function seed({ dataDir, baseUrl }) {
   })
   const worker = data.worker ?? data
   assert(typeof worker?.id === "string", "POST /api/workers returned no worker id")
-  // A Ghost worker (not the orchestrator's) offers "Mark finished"
-  const ghost = await post("/api/workers", {
-    agentId,
-    source: "ghost",
-    title: GHOST_WORKER_TITLE,
-  })
-  const ghostWorker = ghost.worker ?? ghost
-  assert(
-    typeof ghostWorker?.id === "string",
-    "POST /api/workers returned no Ghost worker"
-  )
-  return { agentId, issues, workerId: worker.id, ghostWorkerId: ghostWorker.id }
+  return { agentId, secondAgentId, issues, workerId: worker.id, token }
 }
 
 // Last resort when the app could not stop its server: free the port
@@ -299,7 +313,6 @@ function buildSteps(ctx) {
     const dialog = page.getByRole("dialog").first()
     await dialog.getByPlaceholder("What needs to be done").fill(title)
   }
-  const steer = () => testId(page, "steer-part").filter({ hasText: STEER_TEXT })
   const clipboardText = () =>
     electronApp.evaluate(({ clipboard }) => clipboard.readText())
   const send = async (text, { viaEnter = false } = {}) => {
@@ -329,10 +342,19 @@ function buildSteps(ctx) {
     {
       name: "open-chat",
       run: async () => {
-        await measure("switchBot", { css: '[data-testid="bot-item"]', text: BOT_NAME }, [
-          { url: true },
-          { appears: '[data-testid="bot-item"][aria-current="page"]' },
-        ])
+        // The app opens on the only chat, so start on the second bot's
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await page
+          .locator(
+            `[data-testid="bot-item"][href="/a/${ctx.secondAgentId}"][aria-current="page"]`
+          )
+          .first()
+          .waitFor()
+        await measure(
+          "switchBot",
+          { css: `[data-testid="bot-item"][href="/a/${ctx.agentId}"]` },
+          { url: true }
+        )
         await page.waitForURL(`**/a/${ctx.agentId}**`)
         await testId(page, "composer-input").waitFor()
       },
@@ -365,19 +387,25 @@ function buildSteps(ctx) {
       run: async () => {
         const replies = await page.getByText(STUB_FINAL_TEXT).count()
         await send("Walkthrough, list the issues again.")
-        // Step one streams for ~4 s; steer while it is still going
+        // Step one streams for ~4 s; send again while it is still going
+        await testId(page, "composer-stop").first().waitFor()
         await sleep(1_500)
-        await send(STEER_TEXT, { viaEnter: true })
-        await steer().first().waitFor({ timeout: 30_000 })
+        await send(MID_ANSWER_TEXT, { viaEnter: true })
+        // It shows as a plain user message while the answer still runs
+        await testId(page, "user-message")
+          .filter({ hasText: MID_ANSWER_TEXT })
+          .first()
+          .waitFor({ timeout: 5_000 })
+        assert(
+          await testId(page, "composer-stop").first().isVisible(),
+          "the answer stopped before the mid-answer message showed"
+        )
         await waitFor(
           async () => (await page.getByText(STUB_FINAL_TEXT).count()) > replies,
-          {
-            timeoutMs: 30_000,
-            what: "the steered reply to finish",
-          }
+          { timeoutMs: 30_000, what: "the reply to finish" }
         )
-        const note = (await steer().first().textContent()) ?? ""
-        assert(note.includes("You steered"), `steer was not read: "${note}"`)
+        const body = (await page.locator("body").textContent()) ?? ""
+        assert(!/steer/i.test(body), 'the page still says "steer"')
       },
     },
     {
@@ -516,7 +544,20 @@ function buildSteps(ctx) {
       name: "worker-finish",
       run: async () => {
         await page.keyboard.press("Escape")
-        await page.goto(`${baseUrl}/a/${ctx.agentId}?worker=${ctx.ghostWorkerId}`)
+        // Made now, not in seed(): GET /api/workers marks a Ghost worker idle
+        // for over 30 s failed (reconcileStaleWorkers), and a failed worker
+        // has no "Mark finished"
+        const data = await apiPost(ctx, "/api/workers", {
+          agentId: ctx.agentId,
+          source: "ghost",
+          title: GHOST_WORKER_TITLE,
+        })
+        const ghostWorker = data.worker ?? data
+        assert(
+          typeof ghostWorker?.id === "string",
+          "POST /api/workers returned no Ghost worker"
+        )
+        await page.goto(`${baseUrl}/a/${ctx.agentId}?worker=${ghostWorker.id}`)
         await testId(page, "worker-finish").first().waitFor()
         await measure(
           "workerFinish",
@@ -583,6 +624,43 @@ const withTimeout = (promise, ms, what) =>
     ),
   ])
 
+// Runs every step, even after one fails, with a screenshot after each.
+// onStart(name, step) fires before a step, onStep(entry) after it.
+export async function runSteps(
+  steps,
+  { page, outDir, onStart, onStep, timeoutMs = STEP_TIMEOUT_MS, settleMs = 300 }
+) {
+  const entries = []
+  for (const [index, step] of steps.entries()) {
+    const name = `${String(index + 1).padStart(2, "0")}-${step.name}`
+    const screenshot = path.join(outDir, `${name}.png`)
+    onStart?.(name, step)
+    let error = null
+    try {
+      await withTimeout(step.run(), timeoutMs, name)
+      // Let animations and fetches settle before the picture
+      await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {})
+      await sleep(settleMs)
+    } catch (caught) {
+      error = caught
+    }
+    try {
+      await page.screenshot({ path: screenshot })
+    } catch (caught) {
+      error ??= caught
+    }
+    const entry = {
+      name,
+      ok: !error,
+      ...(error && { error: String(error?.message ?? error) }),
+      screenshot: path.relative(outDir, screenshot),
+    }
+    entries.push(entry)
+    onStep?.(entry)
+  }
+  return { steps: entries, failed: entries.some((entry) => !entry.ok) }
+}
+
 export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") } = {}) {
   const startedAt = new Date()
   const outDir = path.join(outRoot, startedAt.toISOString().replace(/:/g, "-"))
@@ -601,6 +679,16 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
   let launchError = null
 
   try {
+    const missing = missingDevDeps(ROOT)
+    if (missing.length > 0) {
+      const fix = DEV_DEPS_FIX.map((command) => `  ${command}`).join("\n")
+      console.error(
+        `Missing dev packages: ${missing.join(", ")}. Install them with:\n${fix}`
+      )
+      throw new Error(
+        `missing dev packages: ${missing.join(", ")}; run ${DEV_DEPS_FIX.join(" && ")}`
+      )
+    }
     dirs = await makeTempDirs()
     stub = await startStubModel()
     port = await freePort()
@@ -643,37 +731,20 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
   }
 
   if (!launchError) {
-    const steps = buildSteps(ctx)
-    for (const [index, step] of steps.entries()) {
-      const name = `${String(index + 1).padStart(2, "0")}-${step.name}`
-      const screenshot = path.join(outDir, `${name}.png`)
-      ctx.currentStep = name
-      ctx.currentStepExpectsErrors = step.expectsErrors === true
-      let error = null
-      try {
-        await withTimeout(step.run(), STEP_TIMEOUT_MS, name)
-        // Let animations and fetches settle before the picture
-        await ctx.page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {})
-        await sleep(300)
-      } catch (caught) {
-        error = caught
-      }
-      try {
-        await ctx.page.screenshot({ path: screenshot })
-      } catch (caught) {
-        error ??= caught
-      }
-      report.steps.push({
-        name,
-        ok: !error,
-        ...(error && { error: String(error?.message ?? error) }),
-        screenshot: path.relative(outDir, screenshot),
-      })
-      console.log(
-        `${error ? "✗" : "✓"} ${name}${error ? `: ${error.message ?? error}` : ""}`
-      )
-      if (error) break
-    }
+    const { steps } = await runSteps(buildSteps(ctx), {
+      page: ctx.page,
+      outDir,
+      onStart: (name, step) => {
+        ctx.currentStep = name
+        ctx.currentStepExpectsErrors = step.expectsErrors === true
+      },
+      onStep: (entry) => {
+        console.log(
+          `${entry.ok ? "✓" : "✗"} ${entry.name}${entry.ok ? "" : `: ${entry.error.split("\n")[0]}`}`
+        )
+      },
+    })
+    report.steps.push(...steps)
     ctx.currentStep = null
   }
 

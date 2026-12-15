@@ -11,8 +11,10 @@ import {
   makeTempDirs,
   MAIN_ENTRY,
   measureLatency,
+  missingDevDeps,
   newReport,
   removeTempDirs,
+  runSteps,
   walkthroughEnv,
   // @ts-expect-error -- plain ESM script, no type declarations
 } from "../scripts/walkthrough.mjs"
@@ -320,5 +322,131 @@ describe("walkthrough latencies", () => {
     expect(script).toContain("performance.now()")
     expect(script).toContain("target.click()")
     expect(script).toMatch(/page\.route\("\*\*\/api\/issues"/)
+  })
+})
+
+describe("walkthrough runSteps", () => {
+  let outDir = ""
+  afterEach(() => {
+    if (outDir) fs.rmSync(outDir, { recursive: true, force: true })
+  })
+
+  it("runs and screenshots every step after one throws, and fails the run", async () => {
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), "walkthrough-steps-"))
+    const page = {
+      waitForLoadState: vi.fn(async () => {}),
+      screenshot: vi.fn(async ({ path: file }: { path: string }) =>
+        fs.writeFileSync(file, "png")
+      ),
+    }
+    const ran: string[] = []
+    const step = (name: string, fail = false) => ({
+      name,
+      run: async () => {
+        ran.push(name)
+        if (fail) throw new Error(`${name} broke on purpose`)
+      },
+    })
+    const seen: string[] = []
+    const result = await runSteps([step("one"), step("two", true), step("three")], {
+      page,
+      outDir,
+      settleMs: 0,
+      onStep: (entry: { name: string }) => seen.push(entry.name),
+    })
+    expect(ran).toEqual(["one", "two", "three"])
+    expect(seen).toEqual(["01-one", "02-two", "03-three"])
+    expect(result.failed).toBe(true)
+    expect(result.steps).toEqual([
+      { name: "01-one", ok: true, screenshot: "01-one.png" },
+      {
+        name: "02-two",
+        ok: false,
+        error: "two broke on purpose",
+        screenshot: "02-two.png",
+      },
+      { name: "03-three", ok: true, screenshot: "03-three.png" },
+    ])
+    expect(fs.readdirSync(outDir).sort()).toEqual([
+      "01-one.png",
+      "02-two.png",
+      "03-three.png",
+    ])
+  })
+
+  it("passes when every step passes", async () => {
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), "walkthrough-steps-"))
+    const page = { waitForLoadState: async () => {}, screenshot: async () => {} }
+    const result = await runSteps([{ name: "only", run: async () => {} }], {
+      page,
+      outDir,
+      settleMs: 0,
+    })
+    expect(result.failed).toBe(false)
+  })
+})
+
+describe("walkthrough missingDevDeps", () => {
+  let root = ""
+  afterEach(() => {
+    if (root) fs.rmSync(root, { recursive: true, force: true })
+  })
+  const FILES = [
+    "electron/package.json",
+    "electron/path.txt",
+    "@playwright/test/package.json",
+  ]
+  const makeRoot = (skip?: string) => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "walkthrough-deps-"))
+    for (const file of FILES) {
+      if (file === skip) continue
+      const full = path.join(root, "node_modules", file)
+      fs.mkdirSync(path.dirname(full), { recursive: true })
+      fs.writeFileSync(full, "{}")
+    }
+    return root
+  }
+
+  it("returns nothing when electron, its binary and @playwright/test are there", () => {
+    expect(missingDevDeps(makeRoot())).toEqual([])
+  })
+
+  it.each([
+    ["electron/package.json", "electron"],
+    ["electron/path.txt", "electron"],
+    ["@playwright/test/package.json", "@playwright/test"],
+  ])("names the package when %s is missing", (file, name) => {
+    expect(missingDevDeps(makeRoot(file))).toEqual([name])
+  })
+
+  it("tells the user how to install them, in the header and before launch", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const header = script.slice(0, script.indexOf("import "))
+    expect(header).toContain("npm install --include=dev")
+    expect(header).toContain("node node_modules/electron/install.js")
+    expect(script.indexOf("missingDevDeps(ROOT)")).toBeLessThan(
+      script.indexOf("_electron.launch(")
+    )
+  })
+})
+
+describe("walkthrough steps match the app", () => {
+  const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+
+  it('no longer waits for steer-part or a "You steered" note', () => {
+    expect(script).not.toContain("steer-part")
+    expect(script).not.toContain("You steered")
+    expect(script).not.toContain("STEER_TEXT")
+  })
+
+  it("seeds two bots and no Ghost worker", () => {
+    const seed = script.slice(
+      script.indexOf("async function seed("),
+      script.indexOf("function killPortListener")
+    )
+    expect(seed).toContain("secondAgentId")
+    expect(seed.match(/insert\.run\(/g)).toHaveLength(1)
+    expect(seed).toMatch(/\[agentId, BOT_NAME\],\s*\[secondAgentId, SECOND_BOT_NAME\]/)
+    expect(seed).not.toContain('source: "ghost"')
   })
 })
