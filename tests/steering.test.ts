@@ -147,8 +147,11 @@ const promptText = (message: { content: unknown }) =>
         .join("")
 
 let threadId: string
+// Claude Code bots run through the runtime close stdin this soon once idle
+const idleBefore = process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
 
 beforeEach(() => {
+  process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = "50"
   current.conn = openTestDb()
   const agent = current.conn.db
     .insert(schema.agents)
@@ -170,6 +173,8 @@ afterEach(async () => {
   }
   current.conn?.sqlite.close()
   current.conn = null
+  if (idleBefore === undefined) delete process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
+  else process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = idleBefore
 })
 
 describe("PATCH /api/threads/[threadId]/turn", () => {
@@ -519,7 +524,7 @@ describe.skipIf(process.platform === "win32")("steering a harness turn", () => {
     return { file, log }
   }
 
-  it("writes the prompt and a steer to claude's stdin, then closes it after result", async () => {
+  it("writes the prompt and a steer to claude's stdin, then closes it once idle", async () => {
     const { file, log } = fakeCli("claude")
     const queue = ["skip the tests"]
     const nextMessage = vi.fn(() => queue.shift() ?? null)
@@ -528,12 +533,14 @@ describe.skipIf(process.platform === "win32")("steering a harness turn", () => {
       prompt: "--build it",
       binaryPath: file,
       nextMessage,
+      inputIdleMs: 50,
     })
     expect(result.error).toBeNull()
     expect(result.exitCode).toBe(0)
     expect(result.text).toBe("reply 1\n\nreply 2")
-    // Asked after each result; the second time nothing waits, so stdin closes
-    expect(nextMessage).toHaveBeenCalledTimes(2)
+    // Asked after each result, then again when the idle time runs out with
+    // nothing waiting, so stdin closes
+    expect(nextMessage).toHaveBeenCalledTimes(3)
     const lines = fs.readFileSync(log, "utf8").trim().split("\n")
     expect(lines.at(-1)).toBe("closed")
     expect(lines.slice(0, -1).map((line) => JSON.parse(line).message.content)).toEqual([
@@ -542,15 +549,21 @@ describe.skipIf(process.platform === "win32")("steering a harness turn", () => {
     ])
   })
 
-  it("closes claude's stdin after the first result when nothing is waiting", async () => {
+  it("closes claude's stdin once idle after the first result when nothing is waiting", async () => {
     const { file } = fakeCli("claude")
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     const result = await runHarnessTurn({
       harness: "claude",
       prompt: "hi",
       binaryPath: file,
+      inputIdleMs: 50,
     })
     expect(result.text).toBe("reply 1")
     expect(result.exitCode).toBe(0)
+    expect(errors).toHaveBeenCalledWith(
+      "[xiryn] harness: stdin closed reason=idle idleMs=50"
+    )
+    errors.mockRestore()
   })
 
   it("never writes agy steering to stdin: it stays queued", async () => {
@@ -675,6 +688,7 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
       prompt: "build it",
       binaryPath: cli.file,
       nextMessage,
+      inputIdleMs: 50,
       onSteerReady: (ready) => (push = ready),
       onSteerRead,
       onText: (delta) => events.push(delta.trim()),
@@ -692,8 +706,9 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
     // The prompt's own echo is ignored; the steer's is read between replies
     expect(onSteerRead).toHaveBeenCalledTimes(1)
     expect(events).toEqual(["reply 1", "read s1", "reply 2"])
-    // The first result left stdin open for the echo; the next one closed it
-    expect(nextMessage).toHaveBeenCalledTimes(1)
+    // The first result left stdin open for the echo; after the next one it
+    // closed once idle
+    expect(nextMessage).toHaveBeenCalledTimes(2)
     expect(cli.lines()).toEqual([
       "build it",
       "[steer:s1]\ncheck the logs",
@@ -704,7 +719,7 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
     expect(push?.({ id: "s2", text: "too late" })).toBe(false)
   })
 
-  it("closes stdin on the result when no echo is waiting, then refuses pushes", async () => {
+  it("closes stdin once idle after the result when no echo is waiting, then refuses pushes", async () => {
     const cli = echoingClaude(dir)
     let push: ((steer: HarnessSteer) => boolean) | undefined
     const onSteerRead = vi.fn()
@@ -712,6 +727,7 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
       harness: "claude",
       prompt: "hi",
       binaryPath: cli.file,
+      inputIdleMs: 50,
       onSteerReady: (ready) => (push = ready),
       onSteerRead,
     })
@@ -723,6 +739,53 @@ describe.skipIf(process.platform === "win32")("pushing a steer into claude", () 
     expect(result.text).toBe("reply 1")
     expect(cli.lines()).toEqual(["hi", "result 1", "closed"])
     expect(onSteerRead).not.toHaveBeenCalled()
+  })
+
+  it("keeps stdin open for inputIdleMs after a result, and writes a push made meanwhile", async () => {
+    const cli = echoingClaude(dir)
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    let push: ((steer: HarnessSteer) => boolean) | undefined
+    let resultAt = 0
+    const onSteerRead = vi.fn()
+    const done = runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath: cli.file,
+      inputIdleMs: 400,
+      onSteerReady: (ready) => (push = ready),
+      onSteerRead,
+      onResult: () => (resultAt = Date.now()),
+    })
+    cli.release(1)
+    await waitFor(() => resultAt > 0, "the first result")
+    // Alive and silent (a background task, say): stdin is still open
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(cli.lines()).toEqual(["hi", "result 1"])
+    expect(push?.({ id: "s1", text: "one more" })).toBe(true)
+    await waitFor(() => onSteerRead.mock.calls.length === 1, "the steer's echo")
+    expect(onSteerRead).toHaveBeenCalledWith("s1")
+    cli.release(2)
+    await waitFor(() => cli.lines().includes("result 2"), "the second result")
+    const secondAt = Date.now()
+    // The second result starts the timer again; it closes stdin about
+    // inputIdleMs later
+    await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
+    expect(Date.now() - secondAt).toBeGreaterThanOrEqual(300)
+    expect(push?.({ id: "s2", text: "too late" })).toBe(false)
+    cli.release("exit")
+    const result = await done
+    expect(result.text).toBe("reply 1\n\nreply 2")
+    expect(cli.lines()).toEqual([
+      "hi",
+      "result 1",
+      "[steer:s1]\none more",
+      "result 2",
+      "closed",
+    ])
+    expect(errors).toHaveBeenCalledWith(
+      "[xiryn] harness: stdin closed reason=idle idleMs=400"
+    )
+    errors.mockRestore()
   })
 
   // claude that answers the first line, then, once a steer comes, echoes
@@ -757,6 +820,7 @@ rl.on("close", () => process.exit(0))
       harness: "claude",
       prompt: "build it",
       binaryPath: file,
+      inputIdleMs: 50,
       onSteerReady: (ready) => (push = ready),
       onSteerRead: (id) => events.push(`read ${id}`),
       onText: (delta) => events.push(delta.trim()),

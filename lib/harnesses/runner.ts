@@ -568,8 +568,8 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSessionId?: (sessionId: string) => void
   onImage?: (path: string) => void
   onImageStart?: (prompt?: string) => void
-  // claude only: asked each time claude finishes answering, for the next
-  // message in the same session; null (or no callback) ends the turn
+  // claude only: asked each time claude finishes answering, and again when
+  // its input goes idle, for the next message in the same session
   nextMessage?: () => string | { text: string; images?: HarnessImage[] } | null
   // Hands over a push that writes a steer (and its pictures) to claude's stdin
   // right away; it returns false (and writes nothing) once stdin is closed,
@@ -579,7 +579,13 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSteerRead?: (id: string) => void
   // Every result event (claude sends one each time it finishes answering)
   onResult?: (text: string) => void
+  // claude only: how long stdin stays open after a result with no stdout
+  // before it closes (default CLAUDE_INPUT_IDLE_MS). Background tasks keep
+  // claude working after a result, so a result alone doesn't close it
+  inputIdleMs?: number
 }
+
+export const CLAUDE_INPUT_IDLE_MS = 10_000
 
 export type HarnessSteer = { id: string; text: string; images?: HarnessImage[] }
 
@@ -657,7 +663,15 @@ function spawnHarnessTurn(
     child.stdin?.on("error", () => {})
     // Open while claude may get another message; closing it ends the turn
     let inputOpen = streamInput
+    // Started by a result; any stdout or pushed steer clears it
+    const inputIdleMs = input.inputIdleMs ?? CLAUDE_INPUT_IDLE_MS
+    let idleTimer: ReturnType<typeof setTimeout> | null = null
+    const clearIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer)
+      idleTimer = null
+    }
     const endInput = () => {
+      clearIdle()
       if (!inputOpen) return
       inputOpen = false
       child.stdin?.end()
@@ -676,8 +690,26 @@ function spawnHarnessTurn(
       const content = `${steerMarker(steer.id)}\n${steer.text}`
       child.stdin?.write(streamInputLine(content, steer.images))
       unread.push(steer)
+      clearIdle()
       return true
     })
+    // Writes the next message if there is one
+    const sendNext = () => {
+      const next = input.nextMessage?.()
+      if (typeof next === "string") writeMessage(next)
+      else if (next) writeMessage(next.text, next.images)
+      return Boolean(next)
+    }
+    const startIdle = () => {
+      clearIdle()
+      idleTimer = setTimeout(() => {
+        idleTimer = null
+        // Unread steers keep stdin open: their echoes are still coming
+        if (!inputOpen || unread.length > 0 || sendNext()) return
+        console.error(`[xiryn] harness: stdin closed reason=idle idleMs=${inputIdleMs}`)
+        endInput()
+      }, inputIdleMs)
+    }
 
     let text = ""
     let resultText = ""
@@ -740,12 +772,9 @@ function spawnHarnessTurn(
           input.onResult?.(event.text)
           setSession(event.sessionId)
           imagesFromReply()
-          if (inputOpen && unread.length === 0) {
-            const next = input.nextMessage?.()
-            if (typeof next === "string") writeMessage(next)
-            else if (next) writeMessage(next.text, next.images)
-            else endInput()
-          }
+          // Background tasks may still be running: stdin closes only once
+          // claude has been quiet for inputIdleMs
+          if (inputOpen && unread.length === 0 && !sendNext()) startIdle()
         } else {
           error = event.message
           endInput()
@@ -755,6 +784,8 @@ function spawnHarnessTurn(
 
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {
+      // claude is still working; only a later result starts the timer again
+      clearIdle()
       buffer += chunk
       let newline: number
       while ((newline = buffer.indexOf("\n")) !== -1) {
@@ -767,16 +798,22 @@ function spawnHarnessTurn(
       stderr = (stderr + chunk).slice(-4000)
     })
 
-    const abort = () => child.kill("SIGTERM")
+    const abort = () => {
+      clearIdle()
+      child.kill("SIGTERM")
+    }
     signal?.addEventListener("abort", abort, { once: true })
 
     child.on("error", (err) => {
+      clearIdle()
       signal?.removeEventListener("abort", abort)
       reject(err)
     })
     child.on("close", (code) => {
       signal?.removeEventListener("abort", abort)
       if (buffer) handle(buffer)
+      // A last result may have started it: nothing outlives the process
+      clearIdle()
       imagesFromReply()
       // Nothing streamed (or only the final result): show the result
       if (!text && resultText) {

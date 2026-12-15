@@ -78,5 +78,59 @@ describe.skipIf(!claude || Boolean(process.env.CI))(
       // Obeyed, not just quoted while refusing it as a tool-result injection
       expect(result.text.trim()).toMatch(/BANANA\W*$/)
     }, 180_000)
+
+    it("takes a steer pushed after the first result while a background task runs", async () => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "steer-real-claude-"))
+      const started = Date.now()
+      const events: string[] = []
+      const at = (label: string) => events.push(`${Date.now() - started}ms ${label}`)
+      let push: ((steer: HarnessSteer) => boolean) | undefined
+      let pushed: boolean | undefined
+      let pushedAt: number | undefined
+      let readAt: number | undefined
+      let kiwiAt: number | undefined
+
+      const result = await runHarnessTurn({
+        harness: "claude",
+        binaryPath: claude,
+        model: "haiku",
+        permissionMode: "auto",
+        cwd: dir,
+        prompt:
+          "Start the Bash command `sleep 40; echo done` in the background (run_in_background), then reply at once with one short sentence. Don't wait for it.",
+        onSteerReady: (ready) => (push = ready),
+        onSteerRead: (id) => {
+          readAt = Date.now()
+          at(`steer echoed (read) id=${id}`)
+        },
+        onResult: () => {
+          at("result")
+          if (pushedAt !== undefined) return
+          // Right after the first result, as an owner message would land
+          pushedAt = Date.now()
+          setTimeout(() => {
+            pushed = push?.({ id: "kiwi1", text: "say KIWI" })
+            at(`push -> ${pushed}`)
+          }, 0)
+        },
+        nextMessage: () => {
+          at("nextMessage")
+          return null
+        },
+        onText: (delta) => {
+          if (pushedAt !== undefined && kiwiAt === undefined && delta.includes("KIWI"))
+            kiwiAt = Date.now()
+          at(`text ${JSON.stringify(delta.trim().slice(0, 60))}`)
+        },
+      })
+      at(`done: ${JSON.stringify(result.text.slice(-120))}`)
+      console.log(events.join("\n"))
+
+      expect(result.error).toBeNull()
+      expect(pushed).toBe(true)
+      expect(readAt).toBeDefined()
+      expect(kiwiAt).toBeDefined()
+      expect(kiwiAt! - pushedAt!).toBeLessThan(40_000)
+    }, 180_000)
   }
 )

@@ -248,6 +248,14 @@ function logSteer(run: Run, event: string, ids: string, detail = "") {
   )
 }
 
+// How long Claude Code's stdin stays open after an answer with nothing
+// streaming; XIRYN_CLAUDE_INPUT_IDLE_MS overrides it (tests set it low)
+function claudeInputIdleMs() {
+  const raw = process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
+  const ms = Number(raw)
+  return raw && Number.isFinite(ms) && ms >= 0 ? ms : undefined
+}
+
 // Why a steer can't be written to the bot right now, or null when it can
 // (an API bot reads its queue before each step, so it never waits)
 type HeldReason = "no-push-yet" | "stdin-closed" | "closing" | "aborted" | "not-claude"
@@ -1683,8 +1691,9 @@ function startHarnessRun({
       }
     }
     // Claude Code gets steering written to its stdin right away and reads it
-    // at its next step; steering it couldn't take goes in once it finishes
-    // answering. agy can't take any, so its steering starts the next turn
+    // at its next step, for as long as it may still be working (background
+    // tasks included). Steering left when it goes quiet after an answer goes
+    // in then. agy can't take any, so its steering starts the next turn
     const claude = harness.harness === "claude"
     const nextMessage = claude
       ? () => {
@@ -1753,6 +1762,7 @@ function startHarnessRun({
         cwd: worker?.cwd,
         signal: run.controller.signal,
         nextMessage,
+        inputIdleMs: claudeInputIdleMs(),
         onSteerReady,
         onSteerRead,
         onText,
