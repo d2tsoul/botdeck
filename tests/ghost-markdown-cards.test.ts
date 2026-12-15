@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
 import * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import * as schema from "@/db/schema"
 
@@ -32,7 +32,11 @@ vi.mock("@/db", () => ({
   DB_PATH: ":memory:",
 }))
 
+const toastAdd = vi.hoisted(() => vi.fn())
+vi.mock("@/components/ui/toast", () => ({ toast: { add: toastAdd } }))
+
 const {
+  writeClipboard,
   GhostCodeCard,
   GhostTableCard,
   isNumericTableCell,
@@ -133,6 +137,35 @@ describe("GhostTableCard", () => {
       )
     )
     expect(out).toContain(">Table<")
+  })
+})
+
+describe("writeClipboard", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    toastAdd.mockReset()
+  })
+  const errorToast = { type: "error", title: "Couldn't copy to the clipboard" }
+
+  it("returns true without a toast when the write resolves", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    await expect(writeClipboard("hello")).resolves.toBe(true)
+    expect(writeText).toHaveBeenCalledWith("hello")
+    expect(toastAdd).not.toHaveBeenCalled()
+  })
+
+  it("returns false and shows the error toast when the write rejects", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("NotAllowedError"))
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    await expect(writeClipboard("hello")).resolves.toBe(false)
+    expect(toastAdd).toHaveBeenCalledWith(errorToast)
+  })
+
+  it("returns false and shows the error toast when navigator.clipboard is missing", async () => {
+    vi.stubGlobal("navigator", {})
+    await expect(writeClipboard("hello")).resolves.toBe(false)
+    expect(toastAdd).toHaveBeenCalledWith(errorToast)
   })
 })
 

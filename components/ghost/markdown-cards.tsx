@@ -11,6 +11,7 @@ import {
   type Components,
 } from "streamdown"
 
+import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
 /* Ghost "A · Quiet" cards for Markdown tables and fenced code blocks.
@@ -117,6 +118,18 @@ function downloadText(content: string, filename: string, type: string) {
   URL.revokeObjectURL(url)
 }
 
+/** Writes to the clipboard; on failure shows an error toast and returns false. */
+export async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard) throw new Error("Clipboard unavailable")
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    toast.add({ type: "error", title: "Couldn't copy to the clipboard" })
+    return false
+  }
+}
+
 function useCopied() {
   const [copied, setCopied] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -128,14 +141,10 @@ function useCopied() {
   )
   const copy = React.useCallback(async (text: string) => {
     if (!text) return
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS)
-    } catch {
-      // Clipboard can be blocked (insecure context); nothing else to do
-    }
+    if (!(await writeClipboard(text))) return
+    setCopied(true)
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS)
   }, [])
   return [copied, copy] as const
 }
