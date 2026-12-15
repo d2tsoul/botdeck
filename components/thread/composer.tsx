@@ -638,7 +638,11 @@ export function ComposerSendControls({
   return (
     <span data-testid="composer-send" className="inline-flex shrink-0 items-center gap-1">
       <SlingshotSend onSend={onSend} disabled={disabled} />
-      {busy && <SlingshotSend busy onStop={onStop} onSend={onSend} />}
+      {busy && (
+        <span data-testid="composer-stop" className="inline-flex">
+          <SlingshotSend busy onStop={onStop} onSend={onSend} />
+        </span>
+      )}
     </span>
   )
 }

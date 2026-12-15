@@ -3,7 +3,13 @@ import path from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { parseLabels, type IssueRecord } from "@/components/issues/issue-dialog"
+import {
+  isOptimisticIssue,
+  optimisticIssue,
+  parseLabels,
+  type IssueDraft,
+  type IssueRecord,
+} from "@/components/issues/issue-dialog"
 import {
   countOpenIssues,
   formatIssueTime,
@@ -13,6 +19,7 @@ import {
   groupIssuesByStatus,
   isIssueBlocked,
   nextStatusForGroup,
+  replaceIssue,
   resolveInitialIssueScope,
   resolveWorkerAgentId,
 } from "@/components/issues/issue-view"
@@ -289,5 +296,74 @@ describe("milestones and blockers", () => {
     const source = read("components/issues/issue-view.tsx")
     expect(source).toContain('aria-label="Blocked"')
     expect(source.match(/\{blocked && <BlockedMark \/>\}/g)).toHaveLength(2)
+  })
+})
+
+describe("optimistic issue rows", () => {
+  const draft: IssueDraft = {
+    title: "New thing",
+    description: null,
+    status: "backlog",
+    priority: "medium",
+    labels: [],
+    agentId: null,
+    milestoneId: null,
+    blockedBy: [],
+  }
+
+  it("shows a temporary row first, then replaces it with the server's issue", () => {
+    const existing = [makeIssue({ id: "1" }), makeIssue({ id: "2" })]
+    const temp = optimisticIssue(draft)
+    expect(isOptimisticIssue(temp)).toBe(true)
+
+    const shown = replaceIssue(existing, temp.id, temp)
+    expect(shown.map((issue) => issue.id)).toEqual([temp.id, "1", "2"])
+
+    const saved = makeIssue({ id: "9", title: "New thing" })
+    const confirmed = replaceIssue(shown, temp.id, saved)
+    expect(confirmed.map((issue) => issue.id)).toEqual(["9", "1", "2"])
+    expect(confirmed.some(isOptimisticIssue)).toBe(false)
+  })
+
+  it("keeps one copy when a refresh already brought the saved issue in", () => {
+    const temp = optimisticIssue(draft)
+    const saved = makeIssue({ id: "9" })
+    const list = [saved, temp, makeIssue({ id: "1" })]
+    expect(replaceIssue(list, temp.id, saved).map((issue) => issue.id)).toEqual([
+      "9",
+      "1",
+    ])
+    // The temporary row was already gone: the saved issue is not added twice
+    expect(replaceIssue([saved], temp.id, saved).map((issue) => issue.id)).toEqual(["9"])
+  })
+
+  it("removes the temporary row when the create fails", () => {
+    const temp = optimisticIssue(draft)
+    const list = replaceIssue([makeIssue({ id: "1" })], temp.id, temp)
+    expect(replaceIssue(list, temp.id, null).map((issue) => issue.id)).toEqual(["1"])
+  })
+
+  it("restores the previous record when an edit fails", () => {
+    const previous = makeIssue({ id: "1", title: "Before" })
+    const edited = optimisticIssue({ ...draft, title: "After" }, previous)
+    expect(edited.id).toBe("1")
+    expect(isOptimisticIssue(edited)).toBe(false)
+    const shown = replaceIssue([previous], edited.id, edited)
+    expect(shown[0].title).toBe("After")
+    expect(replaceIssue(shown, edited.id, previous)[0].title).toBe("Before")
+  })
+
+  it("marks temporary rows with data-optimistic and saves through runOptimistic", () => {
+    const view = fs.readFileSync(
+      path.join(root, "components/issues/issue-view.tsx"),
+      "utf8"
+    )
+    expect(view).toContain("data-optimistic={isOptimisticIssue(issue) || undefined}")
+    const dialog = fs.readFileSync(
+      path.join(root, "components/issues/issue-dialog.tsx"),
+      "utf8"
+    )
+    expect(dialog).toContain("runOptimistic(")
+    expect(view).toContain('data-testid="issue-new"')
   })
 })

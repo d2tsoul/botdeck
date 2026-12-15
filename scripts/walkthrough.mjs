@@ -25,6 +25,9 @@ const STEP_TIMEOUT_MS = 45_000
 const BOT_NAME = "Walkthrough Bot"
 export const ISSUE_TITLES = ["Walkthrough issue one", "Walkthrough issue two"]
 const WORKER_TITLE = "Walkthrough worker"
+const GHOST_WORKER_TITLE = "Walkthrough Ghost worker"
+const NEW_ISSUE_TITLE = "Walkthrough new issue"
+const FAILING_ISSUE_TITLE = "Walkthrough issue the server refuses"
 const STEER_TEXT = "Walkthrough steer: please mention the steer."
 // A 1×1 transparent PNG
 const PIXEL_PNG =
@@ -77,6 +80,114 @@ export function freePort() {
       server.close(() => resolve(port))
     })
   })
+}
+
+// Click-to-visible budget for each optimistic action, measured inside the page
+export const LATENCY_LIMIT_MS = 100
+export const LATENCY_ACTIONS = [
+  "send",
+  "stop",
+  "switchBot",
+  "createIssue",
+  "moveIssue",
+  "workerFinish",
+]
+
+export function newReport(startedAt = new Date()) {
+  return {
+    startedAt: startedAt.toISOString(),
+    durationMs: 0,
+    steps: [],
+    latencies: Object.fromEntries(LATENCY_ACTIONS.map((action) => [action, null])),
+    pageErrors: [],
+    consoleErrors: [],
+  }
+}
+
+// Why a latency fails its step, or null when it is within budget
+export function latencyError(action, ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms))
+    return `${action}: no latency measured`
+  if (ms >= LATENCY_LIMIT_MS)
+    return `${action}: ${ms} ms from click to screen (limit ${LATENCY_LIMIT_MS} ms)`
+  return null
+}
+
+// Runs in the page: stamps performance.now(), fires a DOM click() or Enter on
+// `trigger`, and resolves once any `expect` condition holds (a MutationObserver
+// watches the DOM). Resolves to null when nothing changes within timeoutMs.
+function measureInPage({ trigger, expect, timeoutMs }) {
+  const find = ({ css, text }) =>
+    [...document.querySelectorAll(css)].find(
+      (el) => (!text || el.textContent?.includes(text)) && el.getClientRects().length > 0
+    ) ?? null
+  const count = (css) => document.querySelectorAll(css).length
+  const target = find(trigger)
+  if (!target) return Promise.resolve(null)
+  const checks = expect.map((condition) => {
+    if (condition.appears) {
+      const before = count(condition.appears)
+      return () => count(condition.appears) > before
+    }
+    if (condition.gone) return () => count(condition.gone) === 0
+    if (condition.attr) {
+      const read = () => find(condition)?.getAttribute(condition.attr) ?? null
+      const before = read()
+      return () => read() !== before
+    }
+    const before = location.href
+    return () => location.href !== before
+  })
+  const done = () => checks.some((check) => check())
+  return new Promise((resolve) => {
+    let start = 0
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const observer = new MutationObserver(() => {
+      if (done()) finish(performance.now() - start)
+    })
+    observer.observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    })
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    start = performance.now()
+    if (trigger.key) {
+      target.focus()
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: trigger.key,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    } else {
+      target.click()
+    }
+    if (done()) finish(performance.now() - start)
+  })
+}
+
+// Records latencies[action] and throws when it is missing or over budget
+export async function measureLatency(page, latencies, action, trigger, expect) {
+  const raw = await page.evaluate(measureInPage, {
+    trigger,
+    expect: Array.isArray(expect) ? expect : [expect],
+    timeoutMs: 5_000,
+  })
+  const ms = typeof raw === "number" ? Math.round(raw * 10) / 10 : null
+  latencies[action] = ms
+  const error = latencyError(action, ms)
+  if (error) throw new Error(error)
+  return ms
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -148,7 +259,18 @@ async function seed({ dataDir, baseUrl }) {
   })
   const worker = data.worker ?? data
   assert(typeof worker?.id === "string", "POST /api/workers returned no worker id")
-  return { agentId, issues, workerId: worker.id }
+  // A Ghost worker (not the orchestrator's) offers "Mark finished"
+  const ghost = await post("/api/workers", {
+    agentId,
+    source: "ghost",
+    title: GHOST_WORKER_TITLE,
+  })
+  const ghostWorker = ghost.worker ?? ghost
+  assert(
+    typeof ghostWorker?.id === "string",
+    "POST /api/workers returned no Ghost worker"
+  )
+  return { agentId, issues, workerId: worker.id, ghostWorkerId: ghostWorker.id }
 }
 
 // Last resort when the app could not stop its server: free the port
@@ -168,7 +290,15 @@ const testId = (page, id) => page.getByTestId(id)
 const visibleTestId = (page, id) => page.getByTestId(id).locator("visible=true").first()
 
 function buildSteps(ctx) {
-  const { page, electronApp, baseUrl } = ctx
+  const { page, electronApp, baseUrl, latencies } = ctx
+  const measure = (action, trigger, expect) =>
+    measureLatency(page, latencies, action, trigger, expect)
+  const optimisticRow = '[data-testid="issue-row"][data-optimistic]'
+  const submitIssue = async (title) => {
+    await visibleTestId(page, "issue-new").click()
+    const dialog = page.getByRole("dialog").first()
+    await dialog.getByPlaceholder("What needs to be done").fill(title)
+  }
   const steer = () => testId(page, "steer-part").filter({ hasText: STEER_TEXT })
   const clipboardText = () =>
     electronApp.evaluate(({ clipboard }) => clipboard.readText())
@@ -199,7 +329,10 @@ function buildSteps(ctx) {
     {
       name: "open-chat",
       run: async () => {
-        await testId(page, "bot-item").filter({ hasText: BOT_NAME }).first().click()
+        await measure("switchBot", { css: '[data-testid="bot-item"]', text: BOT_NAME }, [
+          { url: true },
+          { appears: '[data-testid="bot-item"][aria-current="page"]' },
+        ])
         await page.waitForURL(`**/a/${ctx.agentId}**`)
         await testId(page, "composer-input").waitFor()
       },
@@ -207,7 +340,19 @@ function buildSteps(ctx) {
     {
       name: "send-reply",
       run: async () => {
-        await send("Hello from the walkthrough.")
+        await testId(page, "composer-input").fill("Hello from the walkthrough.")
+        await measure(
+          "send",
+          { css: '[data-testid="composer-input"]', key: "Enter" },
+          { appears: '[data-testid="user-message"]' }
+        )
+        // Proof: the user bubble and the thinking dot, before any reply
+        await visibleTestId(page, "bot-thinking")
+          .waitFor({ timeout: 5_000 })
+          .then(() =>
+            page.screenshot({ path: path.join(ctx.outDir, "send-optimistic.png") })
+          )
+          .catch(() => {})
         await waitFor(async () => (await page.getByText(STUB_FINAL_TEXT).count()) >= 1, {
           timeoutMs: 30_000,
           what: `the reply "${STUB_FINAL_TEXT}"`,
@@ -270,6 +415,22 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "stop",
+      run: async () => {
+        // Drop the picture the paste step left, so this turn is text only
+        const remove = page.getByRole("button", { name: "Remove picture" })
+        while ((await remove.count()) > 0) await remove.first().click()
+        await send("Walkthrough, list the issues and then stop.")
+        await testId(page, "composer-stop").first().waitFor()
+        await measure(
+          "stop",
+          { css: '[data-testid="composer-stop"] button' },
+          { gone: '[data-testid="composer-stop"]' }
+        )
+        await testId(page, "composer-send").first().waitFor()
+      },
+    },
+    {
       name: "issues",
       run: async () => {
         await visibleTestId(page, "issues-tab").click()
@@ -281,6 +442,87 @@ function buildSteps(ctx) {
           .first()
           .click()
         await page.getByRole("dialog").first().waitFor()
+      },
+    },
+    {
+      name: "move-issue",
+      run: async () => {
+        await page.keyboard.press("Escape")
+        await page.getByRole("dialog").first().waitFor({ state: "hidden" })
+        const title = ISSUE_TITLES[1]
+        await measure(
+          "moveIssue",
+          {
+            css: `[data-testid="issue-row"][aria-label*="${title}"] button[aria-label^="Change status"]`,
+          },
+          { css: '[data-testid="issue-row"]', text: title, attr: "aria-label" }
+        )
+      },
+    },
+    {
+      name: "create-issue",
+      run: async () => {
+        await submitIssue(NEW_ISSUE_TITLE)
+        await measure(
+          "createIssue",
+          { css: '[role="dialog"] button[type="submit"]' },
+          { appears: optimisticRow }
+        )
+        // The server's issue replaces the temporary row
+        await testId(page, "issue-row")
+          .filter({ hasText: NEW_ISSUE_TITLE })
+          .and(page.locator(":not([data-optimistic])"))
+          .first()
+          .waitFor()
+        await waitFor(async () => (await page.locator(optimisticRow).count()) === 0, {
+          timeoutMs: 10_000,
+          what: "the temporary issue row to be replaced",
+        })
+      },
+    },
+    {
+      name: "create-issue-fails",
+      run: async () => {
+        await page.route("**/api/issues", (route) =>
+          route.request().method() === "POST"
+            ? route.fulfill({ status: 500 })
+            : route.continue()
+        )
+        try {
+          await submitIssue(FAILING_ISSUE_TITLE)
+          await page.locator('[role="dialog"] button[type="submit"]').first().click()
+          await page.getByRole("button", { name: "Copy error" }).first().waitFor()
+          await waitFor(
+            async () =>
+              (await page.locator(optimisticRow).count()) === 0 &&
+              (await testId(page, "issue-row")
+                .filter({ hasText: FAILING_ISSUE_TITLE })
+                .count()) === 0,
+            { timeoutMs: 10_000, what: "the temporary issue row to be removed" }
+          )
+          // The dialog reopens with what was typed
+          const typed = await page
+            .getByRole("dialog")
+            .first()
+            .getByPlaceholder("What needs to be done")
+            .inputValue()
+          assert(typed === FAILING_ISSUE_TITLE, `the dialog reopened with "${typed}"`)
+        } finally {
+          await page.unroute("**/api/issues")
+        }
+      },
+    },
+    {
+      name: "worker-finish",
+      run: async () => {
+        await page.keyboard.press("Escape")
+        await page.goto(`${baseUrl}/a/${ctx.agentId}?worker=${ctx.ghostWorkerId}`)
+        await testId(page, "worker-finish").first().waitFor()
+        await measure(
+          "workerFinish",
+          { css: '[data-testid="worker-finish"]' },
+          { appears: '[data-testid="worker-status"][data-status="finished"]' }
+        )
       },
     },
     {
@@ -345,14 +587,13 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
   const startedAt = new Date()
   const outDir = path.join(outRoot, startedAt.toISOString().replace(/:/g, "-"))
   fs.mkdirSync(outDir, { recursive: true })
-  const report = {
-    startedAt: startedAt.toISOString(),
-    durationMs: 0,
-    steps: [],
+  const report = newReport(startedAt)
+  const ctx = {
     pageErrors: [],
-    consoleErrors: [],
+    currentStep: null,
+    latencies: report.latencies,
+    outDir,
   }
-  const ctx = { pageErrors: [], currentStep: null }
   let dirs = null
   let stub = null
   let electronApp = null
