@@ -440,6 +440,7 @@ function GeneralSection({
           </button>
         </SettingsRow>
         <SpotifyConnectionRow initialConnected={ghost.music.spotifyConnected} />
+        <LocalApiTokenRow initial={apiToken} />
       </SettingsGroup>
 
       <SettingsGroup title="Data">
