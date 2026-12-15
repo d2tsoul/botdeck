@@ -21,10 +21,10 @@ import {
   slingshotShouldFire,
 } from "@/components/ghost/slingshot-send"
 import { TodoList, todoSummary, type TodoStep } from "@/components/ghost/todo-list"
+import type { XirynMessage } from "@/lib/agent/tools"
 import {
   COMPOSER_HINT,
   ComposerSendControls,
-  steerReady,
   startVoiceCall,
   VOICE_CALL_EVENT,
   type VoiceCallDetail,
@@ -42,7 +42,9 @@ import {
   TimeDivider,
   timeDividers,
   todoStepsFromTools,
+  splitAtSteers,
   stripLocalImageMarkdown,
+  Transcript,
   USER_BUBBLE_CLASS,
   UserMessage,
   VoiceChatMarker,
@@ -363,73 +365,61 @@ describe("Composer", () => {
     expect(src).toContain("rounded-[24px] bg-[#1A1A1D]")
   })
 
-  const sendControls = (props: {
-    busy: boolean
-    canSteer: boolean
-    disabled?: boolean
-  }) =>
+  const sendControls = (props: { busy: boolean; disabled?: boolean }) =>
     html(
       React.createElement(ComposerSendControls, {
         ...props,
-        onSteer: () => {},
         onSend: () => {},
         onStop: () => {},
       })
     )
 
-  it("shows Steer just left of Stop while busy with text to steer", () => {
-    const out = sendControls({ busy: true, canSteer: true })
-    const steer = out.indexOf('aria-label="Steer the current answer"')
+  it("shows Send with Stop next to it while busy, and nothing named steer", () => {
+    const out = sendControls({ busy: true })
+    const send = out.indexOf('aria-label="Send"')
     const stop = out.indexOf('aria-label="Stop the agent"')
-    expect(steer).toBeGreaterThanOrEqual(0)
-    expect(stop).toBeGreaterThan(steer)
-    expect(out).toContain('title="Steer"')
-    expect(out).not.toContain('aria-label="Send"')
-  })
-
-  it("shows only Stop while busy when there is nothing to steer", () => {
-    const out = sendControls({ busy: true, canSteer: false })
-    expect(out).toContain('aria-label="Stop the agent"')
-    expect(out).not.toContain("Steer the current answer")
+    expect(send).toBeGreaterThanOrEqual(0)
+    expect(stop).toBeGreaterThan(send)
+    expect(out).not.toMatch(/(aria-label|title)="[^"]*steer/i)
   })
 
   it("shows only Send when the bot is idle", () => {
-    const out = sendControls({ busy: false, canSteer: true })
+    const out = sendControls({ busy: false })
     expect(out).toContain('aria-label="Send"')
-    expect(out).not.toContain("Steer the current answer")
     expect(out).not.toContain("Stop the agent")
   })
 
-  it("disables Steer when the composer is disabled", () => {
-    const out = sendControls({ busy: true, canSteer: true, disabled: true })
-    const steerButton = out.slice(0, out.indexOf('aria-label="Stop the agent"'))
-    expect(steerButton).toMatch(
-      /<button[^>]*aria-label="Steer the current answer"[^>]*disabled=""/
+  it("disables Send but never Stop when the composer is disabled", () => {
+    const out = sendControls({ busy: true, disabled: true })
+    expect(out).toMatch(/<button[^>]*aria-label="Send"[^>]*disabled=""/)
+    expect(out).not.toMatch(/<button[^>]*aria-label="Stop the agent"[^>]*disabled=""/)
+  })
+
+  it("keeps the normal placeholder and hint while busy, sending mid-answer to onSteer", () => {
+    const src = read("components/thread/composer.tsx")
+    expect(src).toContain("placeholder={placeholder}")
+    expect(src).not.toMatch(/STEER_HINT|STEER_PLACEHOLDER|steerReady/)
+    // Text or pictures, busy or not; the box clears before the message goes
+    expect(src).toContain("const canSend = !!text.trim() || pictures.length > 0")
+    const busyBranch = src.slice(src.indexOf("    if (busy) {"))
+    expect(busyBranch.indexOf('setText("")')).toBeLessThan(
+      busyBranch.indexOf("onSteer?.(")
+    )
+    expect(busyBranch.indexOf("setPictures([])")).toBeLessThan(
+      busyBranch.indexOf("onSteer?.(")
     )
   })
 
-  it("shows Steer while busy with a picture and no text", () => {
-    expect(steerReady(true, "", 1)).toBe(true)
-    expect(steerReady(true, "  ", 0)).toBe(false)
-    expect(steerReady(false, "", 1)).toBe(false)
-    const out = sendControls({ busy: true, canSteer: steerReady(true, "", 1) })
-    expect(out).toContain('aria-label="Steer the current answer"')
-  })
-
-  it("wires canSteer to text or pictures in the composer source", () => {
-    const src = read("components/thread/composer.tsx")
-    expect(src).toContain("canSteer={canSteer}")
-    expect(src).toContain("steerReady(steering, text, pictures.length)")
-    expect(src).toContain("steering && (!!text.trim() || pictureCount > 0)")
-  })
-
-  it("wires Steer to submit only while steering with text, in the quiet look", () => {
-    const src = read("components/thread/composer.tsx")
-    expect(src).toContain("onSteer={submit}")
-    expect(src).toContain("canSteer={canSteer}")
-    const out = sendControls({ busy: true, canSteer: true })
-    const steerButton = out.slice(0, out.indexOf('aria-label="Stop the agent"'))
-    expect(steerButton).not.toMatch(/blue|accent/)
+  it("has no user-visible steer wording in the chat components", () => {
+    for (const file of [
+      "components/thread/composer.tsx",
+      "components/thread/transcript.tsx",
+      "components/thread/thread-view.tsx",
+    ]) {
+      const src = read(file)
+      expect(src).not.toMatch(/(aria-label|title|placeholder|alt)=["{`][^"}`]*steer/i)
+      expect(src).not.toMatch(/SteerNote|You steered|Couldn't steer|not read yet/)
+    }
   })
 
   it("names the bot in the placeholder", () => {
@@ -647,5 +637,85 @@ describe("Time dividers", () => {
     expect(read("lib/agent/runtime.ts")).toContain(
       "createdAt: row.createdAt.toISOString()"
     )
+  })
+})
+
+describe("messages sent while the bot answers", () => {
+  const steerPart = (
+    id: string,
+    text: string,
+    images?: { url: string; mediaType: string }[]
+  ) =>
+    ({
+      type: "data-steer",
+      id,
+      data: { id, text, ...(images ? { images } : {}) },
+    }) as never
+  const reply = (parts: unknown[]) =>
+    ({ id: "a1", role: "assistant", parts, metadata: {} }) as unknown as XirynMessage
+  const transcript = (messages: XirynMessage[], status: "streaming" | "ready") =>
+    html(
+      React.createElement(Transcript, {
+        messages,
+        members: [],
+        status,
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+  it("shows a user bubble between the two text stretches of a streaming reply", () => {
+    const out = transcript(
+      [
+        reply([
+          { type: "text", text: "Counting one two" },
+          steerPart("s1", "also say BANANA at the very end"),
+          { type: "text", text: "three BANANA" },
+        ]),
+      ],
+      "streaming"
+    )
+    const before = out.indexOf("Counting one two")
+    const bubble = out.indexOf("also say BANANA at the very end")
+    const after = out.indexOf("three BANANA")
+    expect(before).toBeGreaterThanOrEqual(0)
+    expect(bubble).toBeGreaterThan(before)
+    expect(after).toBeGreaterThan(bubble)
+    expect(out.slice(before, after)).toContain(USER_BUBBLE_CLASS.split(" ")[0])
+    // Shown once, and never as a note
+    expect(out.split("also say BANANA at the very end")).toHaveLength(2)
+    expect(out).not.toMatch(/steer/i)
+  })
+
+  it("renders a legacy saved data-steer part as a user bubble", () => {
+    const pieces = splitAtSteers([
+      reply([
+        { type: "text", text: "Before" },
+        steerPart("s1", "old message", [
+          { url: "/api/media/uploads/a.png", mediaType: "image/png" },
+        ]),
+        { type: "text", text: "After" },
+      ]),
+    ])
+    expect(pieces.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(pieces[0].id).toBe("a1")
+    expect(pieces[1].id).toBe("s1")
+    expect(pieces[1].parts).toEqual([
+      { type: "text", text: "old message" },
+      { type: "file", url: "/api/media/uploads/a.png", mediaType: "image/png" },
+    ])
+    const out = html(React.createElement(UserMessage, { message: pieces[1] }))
+    expect(out).toContain("old message")
+    expect(out).toContain("/api/media/uploads/a.png")
+    expect(transcript([pieces[0], pieces[1], pieces[2]], "ready")).not.toMatch(/steer/i)
+  })
+
+  it("leaves replies without data-steer parts as they are", () => {
+    const plain = reply([{ type: "text", text: "Hi" }])
+    expect(splitAtSteers([plain])).toEqual([plain])
   })
 })

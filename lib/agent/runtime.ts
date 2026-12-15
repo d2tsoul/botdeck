@@ -477,6 +477,54 @@ function saveMessage(threadId: string, message: XirynMessage, createdAt = new Da
     .run()
 }
 
+// A finished reply, as the conversation keeps it: what the person sent while
+// the bot answered becomes their own message where the bot read it, between
+// the reply's earlier and later text. Each message is 1 ms after the one
+// before, so loadMessages returns them in send order.
+export function replyMessages(reply: XirynMessage): XirynMessage[] {
+  // Earlier stretches name who wrote them; the totals stay on the last one
+  const brief = { agentId: reply.metadata?.agentId, model: reply.metadata?.model }
+  const out: XirynMessage[] = []
+  let parts: ReplyPart[] = []
+  const flush = () => {
+    if (parts.length === 0) return
+    out.push({
+      ...reply,
+      id: out.length === 0 ? reply.id : `${reply.id}:${out.length}`,
+      parts,
+      metadata: brief,
+    } as XirynMessage)
+    parts = []
+  }
+  for (const part of reply.parts) {
+    const steer = steerOf(part)
+    if (steer === null) {
+      parts.push(part)
+      continue
+    }
+    flush()
+    out.push({
+      id: (part as { id?: string }).id ?? nanoid(),
+      role: "user",
+      parts: [
+        ...(steer.text ? [{ type: "text" as const, text: steer.text }] : []),
+        ...steer.images,
+      ],
+    })
+  }
+  flush()
+  const last = [...out].reverse().find((message) => message.role === "assistant")
+  if (last) last.metadata = reply.metadata
+  return out
+}
+
+function saveReply(threadId: string, reply: XirynMessage) {
+  const at = Date.now()
+  replyMessages(reply).forEach((message, index) =>
+    saveMessage(threadId, message, new Date(at + index))
+  )
+}
+
 function textOf(message: XirynMessage) {
   return message.parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -1368,7 +1416,7 @@ export async function startTurn({
           },
         } as XirynMessage
 
-        if (reply.parts.length > 0) saveMessage(threadId, trimActionScreens(reply))
+        if (reply.parts.length > 0) saveReply(threadId, trimActionScreens(reply))
 
         const preview = previewText(textOf(reply), 140)
         db.update(threads)
@@ -1778,7 +1826,7 @@ function startHarnessRun({
           .join("\n\n")
       }
       if (parts.length || imageParts.length) {
-        saveMessage(threadId, {
+        saveReply(threadId, {
           id: messageId,
           role: "assistant",
           parts: [...parts, ...imageParts],

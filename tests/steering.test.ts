@@ -64,6 +64,14 @@ const { PATCH: steerRoute, POST: sendRoute } =
 
 type Part = XirynMessage["parts"][number]
 
+// Rows come back in the order they were written, each at least 1 ms later
+const expectSendOrder = (saved: XirynMessage[]) => {
+  const times = saved.map((message) =>
+    Date.parse((message.metadata as { createdAt: string }).createdAt)
+  )
+  times.slice(1).forEach((time, index) => expect(time).toBeGreaterThan(times[index]))
+}
+
 const text = (value: string) => ({ type: "text", text: value }) as Part
 const stepStart = { type: "step-start" } as Part
 const userMessage = (id: string, value: string): XirynMessage => ({
@@ -292,16 +300,24 @@ describe("steering an API bot", () => {
       false
     )
 
-    // The saved reply keeps it in order: tool call, steer, then the answer
-    const saved = loadMessages(threadId).at(-1)!
-    expect(saved.role).toBe("assistant")
-    const kinds = saved.parts
-      .map((part) => part.type)
-      .filter((type) => type !== "step-start")
-    expect(kinds).toEqual(["tool-routine_list", "data-steer", "text"])
-    expect(saved.parts.find((part) => part.type === "data-steer")).toMatchObject({
-      data: { id: "s1", text: "check the logs" },
+    // Saved as the conversation reads: the tool call, the person's message
+    // where the bot read it, then the answer, in createdAt order
+    const saved = loadMessages(threadId).slice(1)
+    expect(saved.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expectSendOrder(saved)
+    const kinds = (message: XirynMessage) =>
+      message.parts.map((part) => part.type).filter((type) => type !== "step-start")
+    expect(kinds(saved[0])).toEqual(["tool-routine_list"])
+    expect(saved[1]).toMatchObject({
+      id: "s1",
+      parts: [{ type: "text", text: "check the logs" }],
     })
+    expect(kinds(saved[2])).toEqual(["text"])
+    expect(saved.some((message) => kinds(message).includes("data-steer"))).toBe(false)
 
     // The next turn's model history has the steer as a user message between
     // the reply's earlier and later content
@@ -867,13 +883,20 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
     expect(types[steerAt - 1]).toBe("text-end")
     expect(run.sent).toEqual([])
 
-    const saved = loadMessages(threadId).at(-1)!
-    expect(saved.role).toBe("assistant")
-    expect(saved.parts).toEqual([
-      { type: "text", text: "reply 1" },
-      { type: "data-steer", id: "s1", data: { id: "s1", text: "check the logs" } },
-      { type: "text", text: "reply 2" },
+    // Saved as assistant, user, assistant in createdAt order, no data-steer
+    const saved = loadMessages(threadId).slice(1)
+    expect(saved.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
     ])
+    expectSendOrder(saved)
+    expect(saved.map((message) => message.parts)).toEqual([
+      [{ type: "text", text: "reply 1" }],
+      [{ type: "text", text: "check the logs" }],
+      [{ type: "text", text: "reply 2" }],
+    ])
+    expect(saved[1].id).toBe("s1")
     // Read in the run, so no follow-up turn starts
     expect(getActiveRun(threadId)).toBeUndefined()
   })
@@ -1057,10 +1080,32 @@ describe("steering with pictures", () => {
     ) as { mediaType: string; data: unknown } | undefined
     expect(filePart?.mediaType).toBe("image/png")
     expect(filePart?.data).toEqual({ type: "data", data: png.toString("base64") })
-    const saved = loadMessages(threadId).at(-1)!
-    expect(saved.parts.find((part) => part.type === "data-steer")).toMatchObject({
-      data: { id: "s1", text: "like this", images: [image] },
-    })
+    const saved = loadMessages(threadId).find((message) => message.id === "s1")!
+    expect(saved.role).toBe("user")
+    expect(saved.parts).toEqual([{ type: "text", text: "like this" }, image])
+  })
+
+  it("saves a picture-only message as a user message with its file part", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: toolCall, gate: hold.opened },
+      { parts: reply("nice picture") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+    await model.calls[0]
+    const image = upload()
+    steerRun(threadId, "", "s1", [image])
+    hold.open()
+    await run.ended
+    const saved = loadMessages(threadId).slice(1)
+    expect(saved.map((message) => message.role)).toEqual([
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(saved[1].id).toBe("s1")
+    expect(saved[1].parts).toEqual([image])
+    expect(image.url).toMatch(/^\/api\/media\/uploads\//)
   })
 
   it("replays a saved steer's picture as a file part on the user message", () => {
@@ -1153,20 +1198,14 @@ describe.skipIf(process.platform === "win32")(
       cli.release("all")
       await run.ended
       expect(run.sent).toEqual([])
-      const saved = loadMessages(threadId).at(-1)!
-      expect(saved.parts).toEqual([
-        { type: "text", text: "reply 1" },
-        {
-          type: "data-steer",
-          id: "s1",
-          data: { id: "s1", text: "like this", images: [image] },
-        },
-        { type: "text", text: "reply 2" },
+      const saved = loadMessages(threadId).slice(1)
+      expect(saved.map((message) => message.parts)).toEqual([
+        [{ type: "text", text: "reply 1" }],
+        [{ type: "text", text: "like this" }, image],
+        [{ type: "text", text: "reply 2" }],
       ])
-      // Later turns see the picture where the steer was read
-      const replayed = splitSteers([saved])[1]
-      expect(replayed.role).toBe("user")
-      expect(replayed.parts).toContainEqual(image)
+      // Later turns see the picture where the bot read it
+      expect(saved[1]).toMatchObject({ id: "s1", role: "user" })
     })
 
     it("starts agy's next turn from leftover steering with Attached image: in its args", async () => {
