@@ -55,12 +55,12 @@ function NotificationsToggle() {
       onClick={toggle}
       title={
         !enabled
-          ? "Alerts off — click for a sound and a desktop notification when an agent finishes or needs you"
+          ? "Alerts off — click for a desktop notification when an agent finishes or needs you"
           : unasked
-            ? "Sound is on. Click to allow desktop notifications too."
+            ? "Click to allow desktop notifications."
             : blocked
-              ? "Sound on. Desktop notifications are blocked for this site in your browser settings."
-              : "Alerts on — sound and desktop notifications. Click to mute."
+              ? "Desktop notifications are blocked for this site in your browser settings."
+              : "Alerts on — desktop notifications. Click to mute."
       }
       className="flex h-full items-center gap-1.5 px-2.5 whitespace-nowrap transition-colors hover:bg-accent/60 hover:text-foreground"
     >
