@@ -11,6 +11,7 @@ import { POST as eventsRoute } from "@/app/api/workers/[id]/events/route"
 import { GET as listRoute, POST as createRoute } from "@/app/api/workers/route"
 import * as schema from "@/db/schema"
 import { startTurn, TurnError } from "@/lib/agent/runtime"
+import { subscribe, type XirynEvent } from "@/lib/events"
 import { createIssue, getIssueById } from "@/lib/issues"
 import {
   createWorker,
@@ -373,5 +374,87 @@ describe("Ghost never runs orchestrator workers", () => {
       status: 409,
       message: "This worker runs outside Ghost.",
     })
+  })
+})
+
+/* ──────────────────────── source filter + live events ───────────── */
+
+describe("GET /api/workers?source", () => {
+  async function list(query: string) {
+    const response = await listRoute(new Request(`http://localhost/api/workers${query}`))
+    return { response, json: await response.json() }
+  }
+
+  it("filters by source and keeps the unfiltered list unchanged", async () => {
+    const orchestrator = orchestratorWorker()
+    const ghost = createWorker({ title: "Mine", agentId })
+
+    const onlyOrchestrator = await list("?source=orchestrator")
+    expect(onlyOrchestrator.response.status).toBe(200)
+    expect(onlyOrchestrator.json.workers.map((w: Worker) => w.id)).toEqual([
+      orchestrator.id,
+    ])
+
+    const onlyGhost = await list("?source=ghost")
+    expect(onlyGhost.json.workers.map((w: Worker) => w.id)).toEqual([ghost.id])
+
+    const all = await list("")
+    expect(all.json.workers.map((w: Worker) => w.id).sort()).toEqual(
+      [orchestrator.id, ghost.id].sort()
+    )
+  })
+
+  it.each(["bogus", "ORCHESTRATOR", ""])("returns 400 for source=%j", async (source) => {
+    const { response, json } = await list(`?source=${source}`)
+    expect(response.status).toBe(400)
+    expect(typeof json.error).toBe("string")
+  })
+})
+
+describe("worker-updated events", () => {
+  let events: XirynEvent[]
+  let unsubscribe: () => void
+
+  beforeEach(() => {
+    events = []
+    unsubscribe = subscribe((event) => events.push(event))
+  })
+  afterEach(() => unsubscribe())
+
+  const workerUpdates = () => events.filter((event) => event.type === "worker-updated")
+
+  it("emits one worker-updated per accepted events POST", async () => {
+    const worker = orchestratorWorker()
+    await postEvents(worker.id, { lines: [claudeLines[1]] })
+    expect(workerUpdates()).toEqual([
+      {
+        type: "worker-updated",
+        workerId: worker.id,
+        threadId: worker.threadId,
+        status: "working",
+      },
+    ])
+
+    await postEvents(worker.id, { status: "finished", summary: "Done." })
+    expect(workerUpdates()).toHaveLength(2)
+    expect(workerUpdates()[1]).toMatchObject({ workerId: worker.id, status: "finished" })
+  })
+
+  it("emits nothing on 404, 409 or 400", async () => {
+    const worker = orchestratorWorker()
+    const ghost = createWorker({ title: "Mine", agentId })
+
+    expect((await postEvents("nope", { lines: [] })).response.status).toBe(404)
+    expect((await postEvents(ghost.id, { lines: claudeLines })).response.status).toBe(409)
+    expect((await postEvents(worker.id, { status: "working" })).response.status).toBe(400)
+    expect((await postEvents(worker.id, "{")).response.status).toBe(400)
+    expect(workerUpdates()).toHaveLength(0)
+
+    await postEvents(worker.id, { status: "failed" })
+    events = []
+    expect((await postEvents(worker.id, { lines: claudeLines })).response.status).toBe(
+      409
+    )
+    expect(workerUpdates()).toHaveLength(0)
   })
 })

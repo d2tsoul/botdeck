@@ -10,6 +10,7 @@ import {
   formatZodError,
   listWorkers,
   reconcileStaleWorkers,
+  WORKER_SOURCES,
   WORKER_STATUSES,
   WorkerInputError,
 } from "@/lib/workers"
@@ -31,6 +32,7 @@ const querySchema = z.object({
   agentId: z.string().min(1).optional(),
   issueId: z.string().min(1).optional(),
   status: z.enum(WORKER_STATUSES).optional(),
+  source: z.enum(WORKER_SOURCES).optional(),
 })
 
 export async function GET(request: Request) {
@@ -39,6 +41,7 @@ export async function GET(request: Request) {
     agentId: searchParams.get("agentId") || undefined,
     issueId: searchParams.get("issueId") || undefined,
     status: searchParams.get("status") || undefined,
+    source: searchParams.get("source") ?? undefined,
   })
   if (!parsed.success) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })

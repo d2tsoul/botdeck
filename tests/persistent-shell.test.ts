@@ -120,6 +120,7 @@ describe("parseRightPanelRoute", () => {
       "/a",
       "/a/bot-a/thread-1/extra",
       "/a/%E0%A4%A",
+      "/o/worker-1",
       null,
     ]) {
       expect(parseRightPanelRoute(pathname)).toBeNull()
@@ -141,6 +142,21 @@ describe("parseRightPanelRoute", () => {
     // Both tabs stay mounted; hidden via CSS rather than conditional rendering
     expect(panel).toContain('rightPanelTab !== "activity" && "hidden"')
     expect(panel).toContain('rightPanelTab !== "files" && "hidden"')
+  })
+
+  it("shows the Orchestrator section on every route without remounting the panel", () => {
+    const panel = code("components/workbench/persistent-right-panel.tsx")
+    expect(panel).toContain("useOrchestratorWorkers()")
+    // Tabs and Activity / Files stay bot-page only; the section renders on any route
+    expect(panel).toMatch(/\{route && \(\s*<div className="flex h-14/)
+    expect(panel.indexOf("{orchestrator && (")).toBeLessThan(
+      panel.indexOf('rightPanelTab !== "activity" && "hidden"')
+    )
+    expect(
+      fs.existsSync(
+        path.resolve(import.meta.dirname, "..", "app/(workspace)/o/[workerId]/page.tsx")
+      )
+    ).toBe(true)
   })
 })
 

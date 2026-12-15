@@ -1,3 +1,4 @@
+import { emit } from "@/lib/events"
 import { appendWorkerEvents, formatZodError, workerEventsSchema } from "@/lib/workers"
 
 export const runtime = "nodejs"
@@ -23,5 +24,12 @@ export async function POST(request: Request, ctx: Ctx) {
 
   const result = appendWorkerEvents(id, parsed.data)
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
+  // Open orchestrator views refetch this worker's transcript and status
+  emit({
+    type: "worker-updated",
+    workerId: result.worker.id,
+    threadId: result.worker.threadId,
+    status: result.worker.status,
+  })
   return Response.json({ worker: result.worker, saved: result.saved })
 }
