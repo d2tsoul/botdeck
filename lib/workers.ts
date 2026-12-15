@@ -1,4 +1,5 @@
 import { and, desc, eq, notInArray, sql, type SQL } from "drizzle-orm"
+import { nanoid } from "nanoid"
 import { z } from "zod"
 
 import { db as defaultDb, type DB } from "@/db"
@@ -6,25 +7,44 @@ import {
   agents,
   HARNESS_IDS,
   issues,
+  messages,
   threads,
+  WORKER_SOURCES,
   WORKER_STATUSES,
   workerSessions,
   type HarnessId,
   type IssueStatus,
   type Thread,
   type WorkerSession,
+  type WorkerSource,
   type WorkerStatus,
 } from "@/db/schema"
+import { parseHarnessStreamLine } from "@/lib/harnesses/runner"
 import { createIssue, getIssueById, updateIssue } from "@/lib/issues"
 
-export { HARNESS_IDS, WORKER_STATUSES }
-export type { HarnessId, WorkerSession, WorkerStatus }
+export { HARNESS_IDS, WORKER_SOURCES, WORKER_STATUSES }
+export type { HarnessId, WorkerSession, WorkerSource, WorkerStatus }
+
+// An orchestrator worker that sends nothing for this long shows as lost
+export const ORCHESTRATOR_LOST_MS = 600_000
 
 // A worker with the issue it is bound to
 export type Worker = WorkerSession & {
   issueIdentifier: string | null
   issueTitle: string | null
   issueStatus: IssueStatus | null
+  lost: boolean
+}
+
+export function isWorkerLost(
+  worker: Pick<WorkerSession, "source" | "status" | "updatedAt">,
+  now = Date.now()
+): boolean {
+  return (
+    worker.source === "orchestrator" &&
+    worker.status === "working" &&
+    now - worker.updatedAt.getTime() > ORCHESTRATOR_LOST_MS
+  )
 }
 
 export type WorkerFilter = { agentId?: string; issueId?: string; status?: WorkerStatus }
@@ -35,7 +55,11 @@ export class WorkerInputError extends Error {}
 const sessionId = z.string().trim().min(1).max(200)
 
 export const createWorkerSchema = z.object({
-  agentId: z.string().min(1),
+  // Optional only for orchestrator workers, which fall back to the issue's agent
+  agentId: z.string().min(1).optional(),
+  source: z.enum(WORKER_SOURCES).optional(),
+  // An issue identifier such as GHO-227, instead of issueId
+  issueKey: z.string().trim().min(1).max(50).optional(),
   title: z.string().trim().min(1, "Give the worker a title.").max(200),
   role: z.string().trim().min(1).max(60).optional(),
   harness: z.enum(HARNESS_IDS).optional(),
@@ -91,6 +115,7 @@ function selectWorkers(db: DB, where?: SQL) {
       issueIdentifier: row.issueIdentifier,
       issueTitle: row.issueTitle,
       issueStatus: row.issueStatus,
+      lost: isWorkerLost(row.worker),
     }))
 }
 
@@ -117,36 +142,56 @@ export function getWorkerByThreadId(
 // progress) or to a new in-progress issue named after it
 export function createWorker(input: CreateWorkerInput, db: DB = defaultDb): Worker {
   const values = createWorkerSchema.parse(input)
+  const source = values.source ?? "ghost"
+
+  let issue: { id: string; agentId: string | null } | undefined
+  if (values.issueKey) {
+    issue = db
+      .select({ id: issues.id, agentId: issues.agentId })
+      .from(issues)
+      .where(eq(issues.identifier, values.issueKey.toUpperCase()))
+      .get()
+    if (!issue) throw new WorkerInputError(`Issue ${values.issueKey} does not exist.`)
+  } else if (values.issueId) {
+    issue = getIssueById(values.issueId, db)
+    if (!issue) throw new WorkerInputError("Issue does not exist.")
+  }
+
+  const agentId =
+    values.agentId ?? (source === "orchestrator" ? issue?.agentId : undefined)
+  if (!agentId) {
+    throw new WorkerInputError(
+      source === "orchestrator"
+        ? "agentId is required when the issue has no agent."
+        : "agentId is required."
+    )
+  }
   const agent = db
     .select({ id: agents.id })
     .from(agents)
-    .where(eq(agents.id, values.agentId))
+    .where(eq(agents.id, agentId))
     .get()
   if (!agent) throw new WorkerInputError("Agent does not exist.")
 
   let issueId: string
-  if (values.issueId) {
-    if (!getIssueById(values.issueId, db))
-      throw new WorkerInputError("Issue does not exist.")
-    issueId = values.issueId
+  if (issue) {
+    issueId = issue.id
     updateIssue(issueId, { status: "in_progress" }, db)
   } else {
-    issueId = createIssue(
-      { title: values.title, status: "in_progress", agentId: values.agentId },
-      db
-    ).id
+    issueId = createIssue({ title: values.title, status: "in_progress", agentId }, db).id
   }
 
   const externalSessionId = values.externalSessionId ?? null
   const thread = db
     .insert(threads)
-    .values({ agentId: values.agentId, title: values.title, externalSessionId })
+    .values({ agentId, title: values.title, externalSessionId })
     .returning()
     .get()
   const worker = db
     .insert(workerSessions)
     .values({
-      agentId: values.agentId,
+      agentId,
+      source,
       threadId: thread.id,
       issueId,
       title: values.title,
@@ -190,7 +235,8 @@ export function finishWorker(
 }
 
 // Fails "working" rows with no live run that were last touched before the
-// cutoff (orphaned by a restart, or idle too long), so none stay stuck
+// cutoff (orphaned by a restart, or idle too long), so none stay stuck.
+// Orchestrator rows never have a run in Ghost; they show as lost instead.
 export function reconcileStaleWorkers(
   options: { activeThreadIds: ReadonlySet<string>; cutoffMs: number },
   db: DB = defaultDb
@@ -202,6 +248,7 @@ export function reconcileStaleWorkers(
     .all()
     .filter(
       (row) =>
+        row.source !== "orchestrator" &&
         !options.activeThreadIds.has(row.threadId) &&
         row.updatedAt.getTime() < options.cutoffMs
     )
@@ -254,6 +301,69 @@ export function updateWorker(
     }
   }
   return getWorker(id, db)
+}
+
+export const workerEventsSchema = z
+  .object({
+    lines: z.array(z.string().max(1_000_000, "Each line must be 1MB or less.")).max(500),
+    status: z.enum(["finished", "failed"]),
+    summary: z.string().trim().max(10_000),
+  })
+  .partial()
+
+export type WorkerEventsInput = z.infer<typeof workerEventsSchema>
+
+export type WorkerEventsResult =
+  | { ok: true; worker: Worker; saved: number }
+  | { ok: false; status: 404 | 409; error: string }
+
+// Takes one batch of an orchestrator worker's stream-json output: its text
+// becomes one assistant message on the worker's thread, a session id is kept
+// for resuming, and a status ends the worker. Malformed lines are skipped.
+export function appendWorkerEvents(
+  id: string,
+  input: WorkerEventsInput,
+  db: DB = defaultDb
+): WorkerEventsResult {
+  const worker = getWorker(id, db)
+  if (!worker) return { ok: false, status: 404, error: "Worker not found." }
+  if (worker.source !== "orchestrator")
+    return { ok: false, status: 409, error: "Only orchestrator workers take events." }
+  if (worker.status !== "working")
+    return { ok: false, status: 409, error: "This worker has already ended." }
+
+  let text = ""
+  let sessionId: string | null = null
+  for (const line of input.lines ?? []) {
+    for (const event of parseHarnessStreamLine(worker.harness, line)) {
+      if (event.type === "text") text += event.delta
+      else if (event.type === "session") sessionId = event.sessionId
+    }
+  }
+
+  const now = new Date()
+  let saved = 0
+  if (text) {
+    db.insert(messages)
+      .values({
+        id: nanoid(),
+        threadId: worker.threadId,
+        role: "assistant",
+        parts: [{ type: "text", text }],
+        createdAt: now,
+      })
+      .run()
+    db.update(threads).set({ activeAt: now }).where(eq(threads.id, worker.threadId)).run()
+    saved = 1
+  }
+  if (sessionId && sessionId !== worker.externalSessionId)
+    updateWorker(id, { externalSessionId: sessionId }, db)
+  db.update(workerSessions).set({ updatedAt: now }).where(eq(workerSessions.id, id)).run()
+
+  const result = input.status
+    ? finishWorker(id, { status: input.status, summary: input.summary }, db)
+    : getWorker(id, db)
+  return { ok: true, worker: result!, saved }
 }
 
 // Removes the worker and its backing thread; its issue stays

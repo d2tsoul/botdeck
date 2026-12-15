@@ -785,6 +785,9 @@ export async function startTurn({
   model?: string | null
   effort?: EffortLevel | null
 }) {
+  if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
+    throw new TurnError("This worker runs outside Ghost.", 409)
+  }
   // Asked first: from the check below until the run is registered nothing
   // may wait, or two messages at once could both start a turn
   const sight = await sightOf(loadMembers(loadThread(threadId)))

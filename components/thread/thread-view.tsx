@@ -277,21 +277,22 @@ function ThreadHeader({
               </span>
             )}
           </div>
-          {activeWorker.status === "working" && (
-            <button
-              type="button"
-              disabled={finishingWorker}
-              onClick={onMarkFinished}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
-            >
-              {finishingWorker ? (
-                <Spinner className="size-3" />
-              ) : (
-                <CheckIcon className="size-3" />
-              )}
-              Mark finished
-            </button>
-          )}
+          {activeWorker.status === "working" &&
+            activeWorker.source !== "orchestrator" && (
+              <button
+                type="button"
+                disabled={finishingWorker}
+                onClick={onMarkFinished}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                {finishingWorker ? (
+                  <Spinner className="size-3" />
+                ) : (
+                  <CheckIcon className="size-3" />
+                )}
+                Mark finished
+              </button>
+            )}
         </div>
       ) : (
         <span aria-hidden="true" />
@@ -368,9 +369,11 @@ function EmptyThread({
           </p>
         </div>
         <p className="max-w-md text-[13px] text-muted-foreground">
-          {activeWorker.status === "working"
-            ? "Send instructions to guide this worker live."
-            : "This worker is finished. Send a message to continue it via --resume."}
+          {activeWorker.source === "orchestrator"
+            ? "Run by the orchestrator. Its output shows here as it arrives."
+            : activeWorker.status === "working"
+              ? "Send instructions to guide this worker live."
+              : "This worker is finished. Send a message to continue it via --resume."}
         </p>
       </div>
     )
@@ -813,12 +816,15 @@ function ChatSession({
         />
         <Composer
           draftKey={threadId}
+          disabled={activeWorker?.source === "orchestrator"}
           placeholder={
-            activeWorker
-              ? `Message worker "${activeWorker.title}"…`
-              : kind === "squad"
-                ? `Message ${addressee?.name ?? "the squad"}…`
-                : `Message ${props.owner.name}`
+            activeWorker?.source === "orchestrator"
+              ? "Run by the orchestrator"
+              : activeWorker
+                ? `Message worker "${activeWorker.title}"…`
+                : kind === "squad"
+                  ? `Message ${addressee?.name ?? "the squad"}…`
+                  : `Message ${props.owner.name}`
           }
           agentId={targetAgentId ?? null}
           threadId={threadId}

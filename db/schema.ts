@@ -366,6 +366,8 @@ export const issueRelations = sqliteTable(
 
 export const HARNESS_IDS = ["claude", "agy"] as const
 export const WORKER_STATUSES = ["working", "finished", "failed"] as const
+// Who runs the worker: Ghost itself, or the orchestrator outside Ghost
+export const WORKER_SOURCES = ["ghost", "orchestrator"] as const
 
 // A worker session an agent spawned on a native CLI harness to do one piece
 // of work. Each has its own backing thread and is bound to an issue.
@@ -385,6 +387,7 @@ export const workerSessions = sqliteTable(
     harness: text({ enum: HARNESS_IDS }).notNull().default("claude"),
     externalSessionId: text(),
     status: text({ enum: WORKER_STATUSES }).notNull().default("working"),
+    source: text({ enum: WORKER_SOURCES }).notNull().default("ghost"),
     summary: text(),
     cwd: text(),
     startedAt: timestamp(),
@@ -547,3 +550,4 @@ export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
 export type WorkerSession = typeof workerSessions.$inferSelect
 export type HarnessId = (typeof HARNESS_IDS)[number]
 export type WorkerStatus = (typeof WORKER_STATUSES)[number]
+export type WorkerSource = (typeof WORKER_SOURCES)[number]

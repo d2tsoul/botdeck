@@ -15,7 +15,7 @@ const DATA_DIR = path.resolve(
 export const LOCAL_API_TOKEN_FILE = path.join(DATA_DIR, "api.token")
 
 // The only paths the token opens. Each covers the prefix and what's under it.
-export const LOCAL_API_PREFIXES = ["/api/issues"]
+export const LOCAL_API_PREFIXES = ["/api/issues", "/api/workers"]
 
 function valid(token: string) {
   return /^[A-Za-z0-9_-]{40,}$/.test(token)

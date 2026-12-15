@@ -92,7 +92,7 @@ describe("local API token file", () => {
   })
 
   it("only allowlists the issues API", () => {
-    expect(tokens.LOCAL_API_PREFIXES).toEqual(["/api/issues"])
+    expect(tokens.LOCAL_API_PREFIXES).toEqual(["/api/issues", "/api/workers"])
     expect(tokens.isLocalApiPath("/api/issues")).toBe(true)
     expect(tokens.isLocalApiPath("/api/issues/abc")).toBe(true)
     expect(tokens.isLocalApiPath("/api/issuesx")).toBe(false)
@@ -114,6 +114,27 @@ describe("proxy with the local API token", () => {
       ).toBe(true)
     }
   })
+
+  it("lets a valid Bearer token reach /api/workers with every method", () => {
+    const token = tokens.localApiToken()
+    for (const pathname of ["/api/workers", "/api/workers/x/events"]) {
+      for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+        expect(
+          passedThrough(proxy(request(pathname, { method, headers: bearer(token) })))
+        ).toBe(true)
+      }
+    }
+  })
+
+  it.each(["/api/workers", "/api/workers/x/events"])(
+    "refuses %s with no token and no cookie",
+    (pathname) => {
+      tokens.localApiToken()
+      const response = proxy(request(pathname, { method: "POST" }))
+      expect(response.status).toBe(401)
+      expect(passedThrough(response)).toBe(false)
+    }
+  )
 
   it("refuses a request with no token", () => {
     tokens.localApiToken()

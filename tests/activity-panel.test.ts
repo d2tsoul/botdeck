@@ -66,6 +66,8 @@ function makeWorker(overrides: Partial<WorkerView> & { id: string }): WorkerView
     role: "worker",
     harness: "claude",
     status: "working",
+    source: "ghost",
+    lost: false,
     cwd: null,
     externalSessionId: null,
     summary: null,
@@ -95,6 +97,18 @@ describe("partitionWorkers", () => {
     const result = partitionWorkers(workers)
     expect(result.working.map((w) => w.id)).toEqual(["w4", "w1"])
     expect(result.finished.map((w) => w.id)).toEqual(["w3", "w2"])
+  })
+
+  it("puts lost orchestrator workers in the finished group", () => {
+    const workers = [
+      makeWorker({ id: "w3", source: "orchestrator", lost: true }),
+      makeWorker({ id: "w2", source: "orchestrator" }),
+      makeWorker({ id: "w1", status: "finished" }),
+    ]
+
+    const result = partitionWorkers(workers)
+    expect(result.working.map((w) => w.id)).toEqual(["w2"])
+    expect(result.finished.map((w) => w.id)).toEqual(["w3", "w1"])
   })
 
   it("does not mutate the input array", () => {
