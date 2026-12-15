@@ -5,8 +5,13 @@ import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
+  LATENCY_ACTIONS,
+  LATENCY_LIMIT_MS,
+  latencyError,
   makeTempDirs,
   MAIN_ENTRY,
+  measureLatency,
+  newReport,
   removeTempDirs,
   walkthroughEnv,
   // @ts-expect-error -- plain ESM script, no type declarations
@@ -245,5 +250,75 @@ describe("scripts/walkthrough.mjs", () => {
     const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
     expect(script).not.toMatch(/["'`]\.?\/?data\/?["'`]/)
     expect(script).toContain("fs.promises.mkdtemp(")
+  })
+})
+
+describe("walkthrough latencies", () => {
+  const fakePage = (ms: number | null) => ({ evaluate: vi.fn(async () => ms) })
+
+  it("gives report.json a latencies key with every action, null until measured", () => {
+    const report = newReport(new Date(0))
+    expect(report).toHaveProperty("latencies")
+    expect(Object.keys(report.latencies)).toEqual(LATENCY_ACTIONS)
+    expect(Object.values(report.latencies).every((ms) => ms === null)).toBe(true)
+    expect(JSON.parse(JSON.stringify(report)).latencies.send).toBeNull()
+  })
+
+  it("measures send, stop, switchBot, createIssue, moveIssue and workerFinish", () => {
+    expect(LATENCY_ACTIONS).toEqual([
+      "send",
+      "stop",
+      "switchBot",
+      "createIssue",
+      "moveIssue",
+      "workerFinish",
+    ])
+    expect(LATENCY_LIMIT_MS).toBe(100)
+  })
+
+  it("fails a step at 100 ms or more, and when no latency was measured", () => {
+    expect(latencyError("send", 12.3)).toBeNull()
+    expect(latencyError("send", 99.9)).toBeNull()
+    expect(latencyError("send", 100)).toMatch(/send: 100 ms/)
+    expect(latencyError("stop", 250)).toMatch(/limit 100 ms/)
+    expect(latencyError("moveIssue", null)).toMatch(/no latency measured/)
+  })
+
+  it("records the latency and passes the step when it is under budget", async () => {
+    const latencies = newReport().latencies
+    await expect(
+      measureLatency(fakePage(8.04), latencies, "send", { css: "x" }, { appears: "y" })
+    ).resolves.toBe(8)
+    expect(latencies.send).toBe(8)
+  })
+
+  it("records the latency and fails the step when it is 100 ms or more", async () => {
+    const latencies = newReport().latencies
+    await expect(
+      measureLatency(
+        fakePage(140),
+        latencies,
+        "createIssue",
+        { css: "x" },
+        { appears: "y" }
+      )
+    ).rejects.toThrow(/createIssue: 140 ms/)
+    expect(latencies.createIssue).toBe(140)
+  })
+
+  it("reports a missing latency as null and fails the step", async () => {
+    const latencies = newReport().latencies
+    await expect(
+      measureLatency(fakePage(null), latencies, "stop", { css: "x" }, { gone: "y" })
+    ).rejects.toThrow(/no latency measured/)
+    expect(latencies.stop).toBeNull()
+  })
+
+  it("times each action inside the page with a MutationObserver and performance.now()", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    expect(script).toContain("new MutationObserver")
+    expect(script).toContain("performance.now()")
+    expect(script).toContain("target.click()")
+    expect(script).toMatch(/page\.route\("\*\*\/api\/issues"/)
   })
 })

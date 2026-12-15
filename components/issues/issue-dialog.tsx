@@ -6,9 +6,9 @@ import { ChevronDownIcon, XIcon } from "lucide-react"
 import { Confirm } from "@/components/confirm"
 import { IssueComments } from "@/components/issues/issue-comments"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import type { Issue, IssuePriority, IssueStatus } from "@/lib/issues"
+import { runOptimistic } from "@/lib/optimistic"
 import { cn } from "@/lib/utils"
 
 // Issues as they arrive over JSON (with blockedBy ids): dates are serialized
@@ -64,62 +64,104 @@ export async function readIssueResponse<T>(res: Response): Promise<T> {
   return data
 }
 
+// What the form submits: the editable fields of an issue
+export type IssueDraft = Pick<
+  IssueRecord,
+  | "title"
+  | "description"
+  | "status"
+  | "priority"
+  | "labels"
+  | "agentId"
+  | "milestoneId"
+  | "blockedBy"
+>
+
+const OPTIMISTIC_ID_PREFIX = "optimistic-"
+
+// The row shown before the server answers: an edited copy of `previous`, or a
+// temporary issue whose id marks it as not saved yet
+export function optimisticIssue(
+  draft: IssueDraft,
+  previous?: IssueRecord | null
+): IssueRecord {
+  const now = Date.now()
+  if (previous) return { ...previous, ...draft, updatedAt: now }
+  return {
+    id: `${OPTIMISTIC_ID_PREFIX}${now}-${Math.random().toString(36).slice(2, 8)}`,
+    identifier: "New",
+    createdAt: now,
+    updatedAt: now,
+    ...draft,
+  }
+}
+
+export function isOptimisticIssue(issue: Pick<IssueRecord, "id">): boolean {
+  return issue.id.startsWith(OPTIMISTIC_ID_PREFIX)
+}
+
 const PILL =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
 
 interface IssueFormProps {
   issue?: IssueRecord | null
+  // Values to start from instead of `issue`'s, e.g. after a failed save
+  draft?: IssueDraft | null
   agents: IssueAgent[]
   milestones?: MilestoneOption[]
   // Issues that can be picked as blockers
   issues?: Pick<IssueRecord, "id" | "identifier" | "title">[]
   defaultAgentId?: string | null
   defaultStatus?: IssueStatus
-  onSaved: (issue: IssueRecord) => void
+  // First with the optimistic row, then with the server's (taking over
+  // `replacing`), or with the previous record when an edit fails
+  onSaved: (issue: IssueRecord, replacing?: string) => void
+  // The save failed: reopen the dialog with what was typed
+  onSaveFailed: (draft: IssueDraft, issue: IssueRecord | null) => void
   onDeleted: (id: string) => void
   onClose: () => void
 }
 
 function IssueForm({
   issue,
+  draft,
   agents,
   milestones = [],
   issues = [],
   defaultAgentId,
   defaultStatus,
   onSaved,
+  onSaveFailed,
   onDeleted,
   onClose,
 }: IssueFormProps) {
-  const [title, setTitle] = React.useState(issue?.title ?? "")
-  const [description, setDescription] = React.useState(issue?.description ?? "")
+  const start = draft ?? issue
+  const [title, setTitle] = React.useState(start?.title ?? "")
+  const [description, setDescription] = React.useState(start?.description ?? "")
   const [status, setStatus] = React.useState<IssueStatus>(
-    issue?.status ?? defaultStatus ?? "backlog"
+    start?.status ?? defaultStatus ?? "backlog"
   )
   const [priority, setPriority] = React.useState<IssuePriority>(
-    issue?.priority ?? "medium"
+    start?.priority ?? "medium"
   )
-  const [labels, setLabels] = React.useState(issue?.labels.join(", ") ?? "")
+  const [labels, setLabels] = React.useState(start?.labels.join(", ") ?? "")
   const [agentId, setAgentId] = React.useState(
-    issue ? (issue.agentId ?? "") : (defaultAgentId ?? "")
+    start ? (start.agentId ?? "") : (defaultAgentId ?? "")
   )
-  const [milestoneId, setMilestoneId] = React.useState(issue?.milestoneId ?? "")
-  const [blockedBy, setBlockedBy] = React.useState<string[]>(issue?.blockedBy ?? [])
+  const [milestoneId, setMilestoneId] = React.useState(start?.milestoneId ?? "")
+  const [blockedBy, setBlockedBy] = React.useState<string[]>(start?.blockedBy ?? [])
   const blockerOptions = issues.filter((option) => option.id !== issue?.id)
-  const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
   const valid = title.trim().length > 0
 
-  const onSubmit = async (event: React.FormEvent) => {
+  const onSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (!valid) {
       setError("Give the issue a title.")
       return
     }
-    setSaving(true)
-    setError(null)
-    const body = {
+    const body: IssueDraft = {
       title: title.trim(),
       description: description.trim() || null,
       status,
@@ -129,28 +171,39 @@ function IssueForm({
       milestoneId: milestoneId || null,
       blockedBy,
     }
-    try {
-      const res = await fetch(issue ? `/api/issues/${issue.id}` : "/api/issues", {
-        method: issue ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-      const data = await readIssueResponse<{ issue: IssueRecord }>(res)
+    // Close at once; the list shows the change while the server confirms it
+    const previous = issue ?? null
+    const shown = optimisticIssue(body, previous)
+    onClose()
+    void runOptimistic({
+      apply: () => onSaved(shown),
+      request: () =>
+        fetch(previous ? `/api/issues/${previous.id}` : "/api/issues", {
+          method: previous ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      revert: () => {
+        if (previous) onSaved(previous)
+        else onDeleted(shown.id)
+        onSaveFailed(body, previous)
+      },
+      onError: (err) =>
+        toast.add({
+          type: "error",
+          title: "Couldn't save the issue",
+          description: err.message,
+        }),
+    }).then(async (res) => {
+      if (!res) return
+      const data = await readIssueResponse<{ issue: IssueRecord }>(res).catch(() => null)
+      if (!data?.issue) return
+      onSaved(data.issue, shown.id)
       toast.add({
         type: "success",
-        title: issue
-          ? `${data.issue.identifier} updated`
-          : `${data.issue.identifier} created`,
+        title: `${data.issue.identifier} ${previous ? "updated" : "created"}`,
       })
-      onSaved(data.issue)
-      onClose()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Couldn't save the issue."
-      setError(message)
-      toast.add({ type: "error", title: "Couldn't save the issue", description: message })
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   return (
@@ -379,14 +432,13 @@ function IssueForm({
           </DialogClose>
           <button
             type="submit"
-            disabled={!valid || saving}
-            aria-disabled={!valid || saving}
+            disabled={!valid}
+            aria-disabled={!valid}
             className={cn(
               PILL,
               "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
             )}
           >
-            {saving && <Spinner className="size-3.5" />}
             {issue ? "Save" : "Create issue"}
           </button>
         </div>

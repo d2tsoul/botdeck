@@ -15,6 +15,7 @@ import { decidePayment, paymentRequest, provideSecret } from "@/actions/vault"
 import { useTakeover } from "@/components/thread/takeover"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
 import { VAULT_FORMS, VaultForm } from "@/components/vault/vault-form"
 import type { VaultKind } from "@/lib/vault"
 import { cn } from "@/lib/utils"
@@ -100,20 +101,38 @@ export function PaymentApprovalCard({
   if (payment === null) return null
 
   const decide = async (choice: "approve" | "takeover" | "decline") => {
+    const previous = payment
     setBusy(choice)
     setError(null)
+    // Approve and Decline show their outcome before the server confirms it
+    if (choice !== "takeover") {
+      setPayment({
+        ...previous,
+        status: choice === "approve" ? "approved" : "declined",
+        item:
+          choice === "approve"
+            ? (previous.methods.find((item) => item.id === method) ?? previous.item)
+            : previous.item,
+      })
+    }
     const result = await decidePayment(
-      payment.id,
+      previous.id,
       choice === "approve" ? { itemId: method! } : choice
     )
     setBusy(null)
     if (!result.ok) {
+      setPayment(previous)
       setError(result.error)
+      toast.add({
+        type: "error",
+        title: "Couldn't record your payment choice",
+        description: result.error,
+      })
       return
     }
-    await load()
     if (result.text) send(result.text, result.marker)
     if (choice === "takeover") start()
+    void load()
   }
 
   const decided = payment.status !== "pending"
@@ -225,6 +244,7 @@ export function PaymentApprovalCard({
             <div className="flex flex-wrap items-center gap-2 border-t border-dashed pt-3">
               <Button
                 size="sm"
+                data-testid="payment-approve"
                 disabled={!method || !!busy}
                 onClick={() => decide("approve")}
               >
@@ -249,6 +269,7 @@ export function PaymentApprovalCard({
               <Button
                 size="sm"
                 variant="ghost"
+                data-testid="payment-decline"
                 disabled={!!busy}
                 onClick={() => decide("decline")}
               >

@@ -4,8 +4,10 @@ import * as React from "react"
 
 import {
   IssueDialog,
+  isOptimisticIssue,
   readIssueResponse,
   type IssueAgent,
+  type IssueDraft,
   type IssueRecord,
   type MilestoneOption,
 } from "@/components/issues/issue-dialog"
@@ -38,6 +40,21 @@ export function ghostGroupForStatus(status: IssueStatus): GhostIssueGroupKey {
   if (status === "done") return "done"
   if (status === "in_progress" || status === "in_review") return "in_progress"
   return "todo"
+}
+
+// Put `next` where the issue `id` sits (or first), dropping any copy of it the
+// server already sent; `null` removes the issue
+export function replaceIssue(
+  list: IssueRecord[],
+  id: string,
+  next: IssueRecord | null
+): IssueRecord[] {
+  if (!next) return list.filter((item) => item.id !== id)
+  const target = list.some((item) => item.id === id) ? id : next.id
+  if (!list.some((item) => item.id === target)) return [next, ...list]
+  return list
+    .filter((item) => item.id === target || item.id !== next.id)
+    .map((item) => (item.id === target ? next : item))
 }
 
 export function nextStatusForGroup(group: GhostIssueGroupKey): IssueStatus {
@@ -388,7 +405,12 @@ export const IssueView = React.memo(function IssueView({
   const [dialog, setDialog] = React.useState<{
     issue: IssueRecord | null
     status?: IssueStatus
+    draft?: IssueDraft
   } | null>(null)
+  // A row still waiting on the server has no record to edit yet
+  const openIssue = (issue: IssueRecord) => {
+    if (!isOptimisticIssue(issue)) setDialog({ issue })
+  }
 
   const initialScope = resolveInitialIssueScope(activeAgentId, defaultScope)
   const [prevScopeKey, setPrevScopeKey] = React.useState(
@@ -446,12 +468,9 @@ export const IssueView = React.memo(function IssueView({
   )
 
   // Optimistic writes go straight to the shared cache entry
-  const upsert = (issue: IssueRecord) =>
-    setIssues((current = NO_ISSUES) =>
-      current.some((item) => item.id === issue.id)
-        ? current.map((item) => (item.id === issue.id ? issue : item))
-        : [issue, ...current]
-    )
+  // `replacing` is the temporary row a saved new issue takes over
+  const upsert = (issue: IssueRecord, replacing: string = issue.id) =>
+    setIssues((current = NO_ISSUES) => replaceIssue(current, replacing, issue))
 
   const handleCycleStatus = async (
     event: React.MouseEvent,
@@ -459,7 +478,7 @@ export const IssueView = React.memo(function IssueView({
     groupKey: GhostIssueGroupKey
   ) => {
     event.stopPropagation()
-    if (updatingId) return
+    if (updatingId || isOptimisticIssue(issue)) return
 
     const nextStatus = nextStatusForGroup(groupKey)
     const previous = issue
@@ -645,6 +664,7 @@ export const IssueView = React.memo(function IssueView({
         </div>
         <button
           type="button"
+          data-testid="issue-new"
           onClick={() => setDialog({ issue: null })}
           className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[#222226] pr-3 pl-2 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
         >
@@ -682,12 +702,13 @@ export const IssueView = React.memo(function IssueView({
           role="button"
           tabIndex={0}
           data-testid="issue-row"
+          data-optimistic={isOptimisticIssue(issue) || undefined}
           aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
-          onClick={() => setDialog({ issue })}
+          onClick={() => openIssue(issue)}
           onKeyDown={(e) => {
             if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault()
-              setDialog({ issue })
+              openIssue(issue)
             }
           }}
           className="group/row flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-[10px] px-[10px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
@@ -755,12 +776,13 @@ export const IssueView = React.memo(function IssueView({
         <div
           role="button"
           tabIndex={0}
+          data-optimistic={isOptimisticIssue(issue) || undefined}
           aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
-          onClick={() => setDialog({ issue })}
+          onClick={() => openIssue(issue)}
           onKeyDown={(e) => {
             if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault()
-              setDialog({ issue })
+              openIssue(issue)
             }
           }}
           className="group/card flex w-full cursor-pointer flex-col gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
@@ -872,12 +894,14 @@ export const IssueView = React.memo(function IssueView({
         open={!!dialog}
         onOpenChange={(open) => !open && setDialog(null)}
         issue={dialog?.issue}
+        draft={dialog?.draft}
         defaultStatus={dialog?.status}
         defaultAgentId={activeAgentId}
         agents={agents}
         milestones={milestones}
         issues={issues}
         onSaved={upsert}
+        onSaveFailed={(draft, issue) => setDialog({ issue, draft })}
         onDeleted={(id) =>
           setIssues((current = NO_ISSUES) => current.filter((item) => item.id !== id))
         }

@@ -62,6 +62,7 @@ import {
 } from "@/lib/harnesses/models"
 import { getCached, setCached, useStableValue } from "@/lib/client-cache"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
+import { runOptimistic } from "@/lib/optimistic"
 import { cn } from "@/lib/utils"
 import type { VaultMarker } from "@/lib/vault-requests"
 
@@ -261,7 +262,11 @@ function ThreadHeader({
             <span className="max-w-28 truncate">{owner.name}</span>
           </button>
           <span aria-hidden="true" className="h-3.5 w-px bg-border/80" />
-          <div className="flex min-w-0 items-center gap-1.5 px-1.5 text-[12.5px]">
+          <div
+            data-testid="worker-status"
+            data-status={activeWorker.status}
+            className="flex min-w-0 items-center gap-1.5 px-1.5 text-[12.5px]"
+          >
             <span
               aria-hidden="true"
               className={cn(
@@ -286,6 +291,7 @@ function ThreadHeader({
             activeWorker.source !== "orchestrator" && (
               <button
                 type="button"
+                data-testid="worker-finish"
                 disabled={finishingWorker}
                 onClick={onMarkFinished}
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
@@ -505,7 +511,8 @@ function ChatSession({
       // The server settles the run (ledger, preview) just after the last chunk
       setTimeout(() => {
         onTurnFinished()
-        router.refresh()
+        // A transition, so re-rendering the server data never blocks typing
+        React.startTransition(() => router.refresh())
         // Saved replies have ```ghost-task blocks swapped for real task cards
         if (busyRef.current) return
         void threadMessages(threadId)
@@ -722,14 +729,23 @@ function ChatSession({
     sendMessage(text ? { text, files, metadata } : { files, metadata }, {
       body: turnBody,
     })
-    setTimeout(() => router.refresh(), 400)
     return true
   }
 
   const halt = () => {
     // Unread steering isn't lost: the server starts the next turn with it
-    stop()
-    fetch(api, { method: "DELETE" }).finally(() => router.refresh())
+    void runOptimistic({
+      apply: stop,
+      request: () => fetch(api, { method: "DELETE" }),
+      // The stream is already stopped on screen; nothing to put back
+      revert: () => {},
+      onError: (error) =>
+        toast.add({
+          type: "error",
+          title: "Couldn't stop the bot",
+          description: error.message,
+        }),
+    })
   }
 
   const answer = (text: string, vault?: VaultMarker) => {
@@ -744,7 +760,6 @@ function ChatSession({
       },
       { body: turnBody }
     )
-    setTimeout(() => router.refresh(), 400)
   }
 
   // The floating voice call bar, opened by the composer's voice wave button
@@ -1044,27 +1059,29 @@ export function ThreadView(props: ThreadViewProps) {
 
   const markWorkerFinished = async () => {
     if (!activeWorker || finishingWorker) return
+    const previous = activeWorker
     setFinishingWorker(true)
-    try {
-      const res = await fetch(`/api/workers/${encodeURIComponent(activeWorker.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "finished" }),
-      })
-      if (!res.ok) throw new Error(`Request failed (${res.status})`)
-      const data = (await res.json()) as { worker?: WorkerView }
-      if (data.worker) setActiveWorker(data.worker)
-      bumpWorkersRefresh()
-      router.refresh()
-    } catch (error) {
-      toast.add({
-        type: "error",
-        title: "Couldn't mark worker finished",
-        description: error instanceof Error ? error.message : String(error),
-      })
-    } finally {
-      setFinishingWorker(false)
-    }
+    const res = await runOptimistic({
+      apply: () => setActiveWorker({ ...previous, status: "finished" }),
+      request: () =>
+        fetch(`/api/workers/${encodeURIComponent(previous.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "finished" }),
+        }),
+      revert: () => setActiveWorker(previous),
+      onError: (error) =>
+        toast.add({
+          type: "error",
+          title: "Couldn't mark worker finished",
+          description: error.message,
+        }),
+    })
+    setFinishingWorker(false)
+    if (!res) return
+    const data = (await res.json().catch(() => ({}))) as { worker?: WorkerView }
+    if (data.worker) setActiveWorker(data.worker)
+    bumpWorkersRefresh()
   }
 
   // Stable reference while streaming text-only chunks, so the shared context

@@ -877,7 +877,7 @@ export function UserMessage({
   }
 
   return (
-    <div className="flex justify-end">
+    <div data-testid="user-message" className="flex justify-end">
       <div className="flex w-full flex-col items-end gap-1">
         {(addressee ||
           message.metadata?.via === "telegram" ||
@@ -954,11 +954,13 @@ export function AgentMessage({
           )}
           <div className={cn("text-[17px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
             {working && i === 0 ? (
-              <BotThinkingSticker
-                botName={segment.author?.name}
-                glyph={segment.author?.glyph}
-                mode="thinking"
-              />
+              <div data-testid="bot-thinking">
+                <BotThinkingSticker
+                  botName={segment.author?.name}
+                  glyph={segment.author?.glyph}
+                  mode="thinking"
+                />
+              </div>
             ) : (
               <Parts
                 parts={segment.parts}
@@ -970,7 +972,7 @@ export function AgentMessage({
         </div>
       ))}
       {streaming && !working && (
-        <div className={cn("flex", showAuthor && "pl-[30px]")}>
+        <div data-testid="bot-thinking" className={cn("flex", showAuthor && "pl-[30px]")}>
           <BotThinkingSticker
             botName={activeAuthor?.name}
             glyph={activeAuthor?.glyph}
@@ -1099,7 +1101,7 @@ export function Transcript({
           )
         })}
         {status === "submitted" && last?.role === "user" && (
-          <div className="flex">
+          <div data-testid="bot-thinking" className="flex">
             <BotThinkingSticker
               botName={members[0]?.name}
               glyph={members[0]?.glyph}
