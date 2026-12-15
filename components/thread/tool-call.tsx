@@ -28,6 +28,7 @@ import {
   type LucideIcon,
   HandIcon,
   ListTodoIcon,
+  MessageSquareIcon,
   SquareCheckIcon,
 } from "lucide-react"
 
@@ -139,6 +140,7 @@ const META: Record<string, Meta> = {
     summary: (i) => `${str(i.amount)} to ${str(i.merchant)}`,
   },
   request_secret: { icon: KeyRoundIcon, label: "ask", summary: (i) => str(i.reason) },
+  message_bot: { icon: MessageSquareIcon, label: "message", summary: (i) => str(i.to) },
 }
 
 export function toolName(part: ToolPart) {
@@ -388,6 +390,24 @@ function Details({ part }: { part: ToolPart }) {
             </li>
           ))}
         </ul>
+      )
+    }
+    case "message_bot": {
+      const to = str(output?.name) || str(input.to)
+      return (
+        <div className="flex flex-col gap-1.5 text-[13px]">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {output ? `${str(output.fromName)} asked ${to}` : `asking ${to}`}
+          </span>
+          <p>{str(input.message)}</p>
+          {output ? (
+            <Pre>{str(output.reply)}</Pre>
+          ) : (
+            <span className="shimmer-text font-mono text-[11px] text-muted-foreground">
+              waiting for {to}…
+            </span>
+          )}
+        </div>
       )
     }
     default:

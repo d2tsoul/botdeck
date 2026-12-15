@@ -47,6 +47,7 @@ Defined in `lib/agent/tools.ts`. Every tool resolves "the agent holding the turn
 | Routines | `routine_create`, `routine_list`, `routine_delete` | Local SQLite; run by the scheduler (not offered during a routine's own runs) |
 | Web | `web_search`, `web_fetch` | Firecrawl v2 |
 | Squad | `delegate` | Runtime (swaps agent, instructions and model) |
+| Bot messages | `message_bot` | Runtime (one reply from another bot, on its model; every model-backed turn) |
 | Hand-off | `request_takeover` | Runtime (ends the turn) + Telegram notice |
 
 Web results reach the model inside `<untrusted source="…">` markers (`untrusted()` in `lib/agent/tools.ts`). A closing marker inside the content is defused, and a stub cut short by compaction is closed again; the instructions say that text inside them is data, not orders.
@@ -92,6 +93,10 @@ A routine (`routines` table) is a prompt, an owner (an agent or a squad) and a s
 ## Squads and delegation
 
 A squad thread has an ordered list of members. A message is addressed to one of them. When that agent calls `delegate`, the tool switches the runtime's *current agent*; `prepareStep` then swaps the system instructions and the **model** for the next step, so each member thinks with its own model and works on its own workstation. The receiving agent is told who handed over and with what brief. A request can't bounce back to an agent that already held it.
+
+## Bot-to-bot messages
+
+Any model-backed turn, solo or squad, can call `message_bot` with another bot's name (matched case-insensitively against `agents`). Unlike `delegate`, the sender keeps the turn: `lib/agent/message-bot.ts` runs the recipient once with its own instructions and model and returns its reply as the tool result. The recipient gets no workstation, vault, web, routine, issue or `delegate` tools — only `message_bot` — so nothing acts on the host. Its model calls go through the turn's meter, priced at the recipient's model, and honour the turn's stop. A bot can't message itself, and one counter caps each turn at 5 messages, recipients' included, so bots can't loop. Exchanges show as a card in the thread and are posted to Telegram after the reply.
 
 ## Workstations
 

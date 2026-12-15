@@ -620,6 +620,19 @@ const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = 
     `asking you to approve ${String(i.amount ?? "a payment")}`,
   request_secret: () => "asking you for a detail",
   delegate: () => "delegating",
+  message_bot: (i) => `messaging ${String(i.to ?? "a bot")}`,
+}
+
+// One bot-to-bot exchange as sent to Telegram once the turn is over
+export function messageBotNotice(exchange: {
+  fromName: string
+  name: string
+  message: string
+  reply: string
+}) {
+  const clip = (text: string) =>
+    text.length > 1_000 ? `${text.slice(0, 1_000).trimEnd()}…` : text
+  return `💬 **${exchange.fromName}** asked **${exchange.name}**: ${clip(exchange.message)}\n\n${clip(exchange.reply)}`
 }
 
 async function converse(
@@ -791,6 +804,11 @@ async function converse(
           chatId,
           `↳ _handed to **${memberNames.get(part.output.agentId) ?? part.output.name}**_`
         )
+      }
+      if (part.type === "tool-message_bot" && part.state === "output-available") {
+        await flushText()
+        await say(token, chatId, messageBotNotice(part.output))
+        sentSomething = true
       }
       // The hand-off notice itself was already sent by notifyTakeover
       if (

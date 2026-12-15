@@ -37,6 +37,7 @@ import {
   createDelegateTool,
   createIssueTools,
   createMemoryTools,
+  createMessageBotTool,
   createRoutineTools,
   createWebTools,
   createVaultTools,
@@ -46,13 +47,14 @@ import {
   type XirynMessage,
   type ToolEnv,
 } from "@/lib/agent/tools"
+import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
 import type { EffortLevel } from "@/lib/harnesses/models"
 import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
 import { parseModelSpec } from "@/lib/providers/catalog"
-import { callCost, findPrice, toMicros } from "@/lib/providers/pricing"
+import { toMicros } from "@/lib/providers/pricing"
 import {
   findHarnessBinary,
   harnessSpecString,
@@ -965,6 +967,23 @@ export async function startTurn({
     sight: sight.get(agent.id) ?? true,
   })
 
+  const run = createRun(threadId, next)
+
+  // Accumulated across steps so stopped and failed turns are still metered.
+  // Priced call by call, at the rate of whichever model made the call: a
+  // squad can hand the turn to an agent on another model, and a bot can
+  // message one on another model.
+  const usage = createUsageMeter(getCustomPrices())
+  let activeSpec = firstSpec
+  const addUsage = (step: LanguageModelUsage, spec = activeSpec) => usage.add(step, spec)
+  // One counter for the whole turn, messages sent by recipients included
+  const messenger = createMessenger({
+    channel,
+    addUsage,
+    abortSignal: run.controller.signal,
+    describeError,
+  })
+
   const tools: ToolSet = {
     ...(capabilities.workstation
       ? { ...createWorkstationTools(env), ...createVaultTools(env) }
@@ -991,12 +1010,12 @@ export async function startTurn({
           return { agentId: target.id, name: target.name }
         })
       : {}),
+    ...createMessageBotTool((to, text) => messenger.send(current, to, text)),
   }
   const blindTools = Object.keys(tools).filter((name) => !SIGHT_TOOLS.includes(name))
   const toolsFor = (agent: Agent) =>
     sight.get(agent.id) === false ? blindTools : Object.keys(tools)
 
-  const run = createRun(threadId, next)
   emit({
     type: "turn-started",
     threadId,
@@ -1006,27 +1025,6 @@ export async function startTurn({
     via: channel,
   })
 
-  // Accumulated across steps so stopped and failed turns are still metered
-  const usage = { input: 0, output: 0, reasoning: 0, cached: 0, steps: 0, toolCalls: 0 }
-  // Priced call by call, at the rate of whichever model made the call: a
-  // squad can hand the turn to an agent on another model. Null once any
-  // call ran on a model without a known price.
-  const customPrices = getCustomPrices()
-  let activeSpec = firstSpec
-  let cost: number | null = 0
-  const addUsage = (step: LanguageModelUsage) => {
-    const call = {
-      input: step.inputTokens ?? 0,
-      output: step.outputTokens ?? 0,
-      cached: step.inputTokenDetails?.cacheReadTokens ?? 0,
-    }
-    usage.input += call.input
-    usage.output += call.output
-    usage.reasoning += step.outputTokenDetails?.reasoningTokens ?? 0
-    usage.cached += call.cached
-    const callUsd = callCost(findPrice(activeSpec, { custom: customPrices }), call)
-    cost = cost === null || callUsd === null ? null : cost + callUsd
-  }
   let failure: string | null = null
   let appliedAgentId = first.id
   const maxSteps = getMaxSteps()
@@ -1156,7 +1154,7 @@ export async function startTurn({
             agentId: first.id,
             model: firstSpec,
             usage: { input: usage.input, output: usage.output, cached: usage.cached },
-            cost,
+            cost: usage.cost,
             durationMs: Date.now() - run.startedAt,
           }
         }
@@ -1179,7 +1177,7 @@ export async function startTurn({
             agentId: first.id,
             model: firstSpec,
             usage: { input: usage.input, output: usage.output, cached: usage.cached },
-            cost,
+            cost: usage.cost,
             durationMs,
           },
         } as XirynMessage
@@ -1209,7 +1207,7 @@ export async function startTurn({
             steps: usage.steps,
             toolCalls: usage.toolCalls,
             durationMs,
-            costMicros: cost === null ? null : toMicros(cost),
+            costMicros: usage.cost === null ? null : toMicros(usage.cost),
             status: failure ? "failed" : isAborted ? "stopped" : "completed",
             error: failure,
           })

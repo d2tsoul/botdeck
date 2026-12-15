@@ -1,6 +1,6 @@
 import { format } from "date-fns"
 
-import type { XirynMessage } from "@/lib/agent/tools"
+import type { MessageBotResult, XirynMessage } from "@/lib/agent/tools"
 import { formatUsd, isFree } from "@/lib/providers/pricing"
 
 // A thread as a Markdown file: what was said, by whom, and the steps agents
@@ -94,6 +94,15 @@ export function threadToMarkdown({
             author = next
             heading(author)
           }
+          continue
+        }
+        if (name === "message_bot" && part.state === "output-available") {
+          const output = part.output as MessageBotResult
+          const quote = (text: string) => text.trim().replace(/\n+/g, " ")
+          steps.push(
+            `${output.fromName} asked ${output.name}: ${quote(output.message)}`,
+            `${output.name}: ${quote(output.reply)}`
+          )
           continue
         }
         const detail = stepDetail(part.input)
