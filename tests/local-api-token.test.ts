@@ -91,11 +91,19 @@ describe("local API token file", () => {
     expect(tokens.isLocalApiToken(next)).toBe(true)
   })
 
-  it("only allowlists the issues API", () => {
-    expect(tokens.LOCAL_API_PREFIXES).toEqual(["/api/issues", "/api/workers"])
+  it("only allowlists the issues, workers and milestones APIs", () => {
+    expect(tokens.LOCAL_API_PREFIXES).toEqual([
+      "/api/issues",
+      "/api/workers",
+      "/api/milestones",
+    ])
     expect(tokens.isLocalApiPath("/api/issues")).toBe(true)
     expect(tokens.isLocalApiPath("/api/issues/abc")).toBe(true)
     expect(tokens.isLocalApiPath("/api/issuesx")).toBe(false)
+    expect(tokens.isLocalApiPath("/api/milestones")).toBe(true)
+    expect(tokens.isLocalApiPath("/api/milestones/abc")).toBe(true)
+    expect(tokens.isLocalApiPath("/api/milestonesx")).toBe(false)
+    expect(tokens.isLocalApiPath("/api/milestone")).toBe(false)
     expect(tokens.isLocalApiPath("/settings")).toBe(false)
   })
 })
@@ -135,6 +143,59 @@ describe("proxy with the local API token", () => {
       expect(passedThrough(response)).toBe(false)
     }
   )
+
+  it("lets a valid Bearer token reach /api/milestones with every method", () => {
+    const token = tokens.localApiToken()
+    for (const pathname of ["/api/milestones", "/api/milestones/abc"]) {
+      for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+        expect(
+          passedThrough(proxy(request(pathname, { method, headers: bearer(token) })))
+        ).toBe(true)
+      }
+    }
+  })
+
+  it.each(["GET", "POST"])(
+    "refuses %s /api/milestones with no token and no cookie",
+    (method) => {
+      tokens.localApiToken()
+      const response = proxy(request("/api/milestones", { method }))
+      expect(response.status).toBe(401)
+      expect(passedThrough(response)).toBe(false)
+    }
+  )
+
+  it.each([
+    ["a wrong token", () => `Bearer ${"x".repeat(43)}`],
+    ["an empty token", () => "Bearer "],
+    ["a non-Bearer scheme", (token: string) => `Basic ${token}`],
+  ])("refuses %s on /api/milestones with a JSON 401", async (_, header) => {
+    const token = tokens.localApiToken()
+    const response = proxy(
+      request("/api/milestones", { headers: { authorization: header(token) } })
+    )
+    expect(response.status).toBe(401)
+    expect(passedThrough(response)).toBe(false)
+    expect(await response.json()).toEqual({
+      error: "Invalid or missing local API token.",
+    })
+  })
+
+  it("still refuses a bad Host or a cross-origin write on /api/milestones", () => {
+    const token = tokens.localApiToken()
+    expect(
+      proxy(request("/api/milestones", { host: "evil.com", headers: bearer(token) }))
+        .status
+    ).toBe(403)
+    expect(
+      proxy(
+        request("/api/milestones", {
+          method: "POST",
+          headers: { ...bearer(token), origin: "https://evil.com" },
+        })
+      ).status
+    ).toBe(403)
+  })
 
   it("lets a valid Bearer token reach the /api/issues/events change feed", () => {
     const token = tokens.localApiToken()
@@ -180,7 +241,7 @@ describe("proxy with the local API token", () => {
     expect(proxy(request("/api/issues", { headers: bearer(old) })).status).toBe(401)
   })
 
-  it.each(["/", "/settings", "/api/spotify/control"])(
+  it.each(["/", "/settings", "/api/spotify/control", "/api/milestonesx"])(
     "does not unlock %s with the token",
     (pathname) => {
       const token = tokens.localApiToken()
@@ -213,6 +274,7 @@ describe("proxy with the local API token", () => {
     const cookie = browser.browserCookie(browser.browserKey().key)
     const headers = { cookie: `${browser.BROWSER_COOKIE}=${cookie}` }
     expect(passedThrough(proxy(request("/api/issues", { headers })))).toBe(true)
+    expect(passedThrough(proxy(request("/api/milestones", { headers })))).toBe(true)
     expect(passedThrough(proxy(request("/settings", { headers })))).toBe(true)
   })
 
