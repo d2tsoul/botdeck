@@ -4,6 +4,7 @@ import * as React from "react"
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import { cn } from "@/lib/utils"
 
+import { CopyErrorButton } from "@/components/error-reporter"
 import { Button } from "@/components/ui/button"
 import {
   XIcon,
@@ -182,6 +183,15 @@ function ToastList() {
           <ToastTitle />
           <ToastDescription />
         </div>
+        {toastItem.type === "error" && (
+          <CopyErrorButton
+            getText={() =>
+              [toastItem.title, toastItem.description]
+                .filter((part) => typeof part === "string" && part)
+                .join("\n")
+            }
+          />
+        )}
         <ToastAction />
         <ToastClose />
       </ToastContent>

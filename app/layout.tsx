@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
 
 import "./globals.css"
+import { ErrorReporter } from "@/components/error-reporter"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       {/* Browser extensions add attributes to <body> before React loads */}
       <body suppressHydrationWarning>
+        <ErrorReporter />
         <ThemeProvider>
           <TooltipProvider delay={300}>{children}</TooltipProvider>
           <Toaster />

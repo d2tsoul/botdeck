@@ -13,6 +13,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const KEY_FILES = ["browser.key", "browser-key"]
 const UNLOCK_RE = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/unlock\?key=[A-Za-z0-9_-]+/
 const KEY_RE = /^[A-Za-z0-9_-]{40,}$/
+// Server stdout lines worth keeping in the log (stderr is always kept)
+export const LOG_LINE_RE = /error|⨯|unhandled|warn/i
 
 // Pull the unlock link out of server output. With no link in `text`, derive it
 // from `fallback.key` (the contents of data/browser.key) and `fallback.baseUrl`.
@@ -26,6 +28,38 @@ export function parseUnlockUrl(text, fallback = {}) {
 
 export function redactUnlockKey(text) {
   return String(text).replace(/(\/unlock\?key=)[A-Za-z0-9_-]+/g, "$1<redacted>")
+}
+
+const REDACTED = "<redacted>"
+// `Authorization: Bearer x`, `"authorization":"x"`, `authorization=x`
+const AUTH_RE =
+  /(authorization["']?\s*[:=]\s*["']?)(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;]+/gi
+// Provider API keys: sk-…, sk-ant-…, sk-proj-…
+const API_KEY_RE = /\bsk-[A-Za-z0-9_-]{8,}/g
+// Shorter literals would mask ordinary words
+const MIN_SECRET_LENGTH = 8
+
+// Mask everything secret-shaped before text leaves the process (stdout, the
+// log file): unlock keys, auth headers, API keys and each literal in `secrets`
+export function redactSecrets(text, secrets = []) {
+  let out = redactUnlockKey(text)
+    .replace(AUTH_RE, `$1${REDACTED}`)
+    .replace(API_KEY_RE, REDACTED)
+  for (const secret of secrets) {
+    if (typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH) {
+      out = out.split(secret).join(REDACTED)
+    }
+  }
+  return out
+}
+
+// The literals redactSecrets masks: the browser key and the local API token
+export function readSecrets(dataDir) {
+  let token = null
+  try {
+    token = readFileSync(path.join(dataDir, "api.token"), "utf8").trim() || null
+  } catch {}
+  return [readBrowserKey(dataDir), token].filter(Boolean)
 }
 
 export function readBrowserKey(dataDir) {
@@ -143,6 +177,8 @@ export async function ensureBotDeckServer({
   isPackaged = false,
   resourcesPath,
   timeoutMs = 120_000,
+  // onLog(level, text): redacted server errors and warnings, for the log file
+  onLog,
 } = {}) {
   const baseUrl = `http://${host}:${port}`
   mkdirSync(dataDir, { recursive: true })
@@ -181,13 +217,28 @@ export async function ensureBotDeckServer({
         { cwd: launch.cwd, env, stdio }
       )
     }
-    const forward = (stream) => (chunk) => {
+    // The key files appear during the first boot, so re-read until both exist
+    let secrets = []
+    const currentSecrets = () => {
+      if (secrets.length < 2) secrets = readSecrets(dataDir)
+      return secrets
+    }
+    const forward = (stream, isStderr) => (chunk) => {
       const text = chunk.toString()
       logs = (logs + text).slice(-20_000)
-      stream.write(redactUnlockKey(text))
+      const redacted = redactSecrets(text, currentSecrets())
+      stream.write(redacted)
+      if (typeof onLog !== "function") return
+      try {
+        if (isStderr) return void onLog("error", redacted)
+        const lines = redacted.split("\n").filter((line) => LOG_LINE_RE.test(line))
+        if (!lines.length) return
+        const kept = lines.join("\n")
+        onLog(/error|⨯|unhandled/i.test(kept) ? "error" : "warn", kept)
+      } catch {}
     }
-    ownedProcess.stdout.on("data", forward(process.stdout))
-    ownedProcess.stderr.on("data", forward(process.stderr))
+    ownedProcess.stdout.on("data", forward(process.stdout, false))
+    ownedProcess.stderr.on("data", forward(process.stderr, true))
     // e.g. `spawn node ENOENT` on a Mac without Node: surface it, don't crash
     let spawnError = null
     ownedProcess.once("error", (error) => {

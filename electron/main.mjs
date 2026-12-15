@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url"
 
 import electron from "electron"
 
+import { createLogger } from "./logger.mjs"
 import { isPermissionAllowed, permissionRequestDecision } from "./permissions.mjs"
-import { ensureBotDeckServer } from "./server.mjs"
+import { ensureBotDeckServer, readSecrets } from "./server.mjs"
 import { downloadAndInstallDmg, resolveAppBundlePath } from "./updater.mjs"
 
 const { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } = electron
@@ -27,6 +28,44 @@ const state = {
   quitting: false,
   // One update download/install at a time
   updating: false,
+}
+
+// Errors and warnings from main, the server and the window go to
+// ~/Library/Logs/Ghost/ghost.log (Help → Open logs folder)
+const DATA_DIR = app.isPackaged
+  ? path.join(app.getPath("userData"), "data")
+  : path.resolve(ROOT, process.env.XIRYN_DATA_DIR || "data")
+const log = createLogger({
+  dir: app.getPath("logs"),
+  secrets: () => readSecrets(DATA_DIR),
+})
+const stackOf = (error) => (error instanceof Error ? error.stack : undefined)
+const messageOf = (error) =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+process.on("uncaughtException", (error) => {
+  console.error(`[botdeck-desktop] uncaught: ${error?.stack ?? error}`)
+  log.error("main", `Uncaught exception: ${messageOf(error)}`, stackOf(error))
+})
+process.on("unhandledRejection", (reason) => {
+  console.error(`[botdeck-desktop] unhandled rejection: ${reason?.stack ?? reason}`)
+  log.error("main", `Unhandled rejection: ${messageOf(reason)}`, stackOf(reason))
+})
+
+// A window error report from preload's logError: { message, stack?, kind? }
+// Anything else is dropped; message and stack share a 20 KB cap
+const MAX_WINDOW_ERROR_CHARS = 20 * 1024
+function parseWindowError(payload) {
+  if (!payload || typeof payload !== "object") return null
+  const { message, stack, kind } = payload
+  if (typeof message !== "string") return null
+  if (stack !== undefined && typeof stack !== "string") return null
+  if (kind !== undefined && typeof kind !== "string") return null
+  const capped = message.slice(0, MAX_WINDOW_ERROR_CHARS)
+  return {
+    message: capped,
+    stack: stack?.slice(0, MAX_WINDOW_ERROR_CHARS - capped.length),
+    kind: kind?.slice(0, 64),
+  }
 }
 
 const alive = (win) => Boolean(win && !win.isDestroyed())
@@ -87,6 +126,31 @@ function registerIpc() {
   ipcMain.handle("updater:install", (e, dmgUrl, version) =>
     installUpdate(e.sender, dmgUrl, version)
   )
+  ipcMain.on("log:error", (_event, payload) => {
+    const report = parseWindowError(payload)
+    if (!report) return
+    const prefix = report.kind ? `${report.kind}: ` : ""
+    log.error("window", `${prefix}${report.message}`, report.stack)
+  })
+}
+
+// Standard app, edit, view and window menus plus Help → Open logs folder
+function appMenuTemplate() {
+  return [
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+    {
+      role: "help",
+      submenu: [
+        {
+          label: "Open logs folder",
+          click: () => void shell.openPath(app.getPath("logs")),
+        },
+      ],
+    },
+  ]
 }
 
 // Download the release .dmg, swap Ghost.app in place and relaunch; dev
@@ -186,20 +250,22 @@ async function boot() {
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
       // The .app bundle is read-only: keep the database etc. in userData
-      ...(app.isPackaged ? { dataDir: path.join(app.getPath("userData"), "data") } : {}),
+      dataDir: DATA_DIR,
+      onLog: (level, text) => (level === "warn" ? log.warn : log.error)("server", text),
     })
   } catch (error) {
-    console.error(
-      `[botdeck-desktop] failed to start the Ghost server (packaged=${app.isPackaged}, resources=${process.resourcesPath}): ${error?.stack ?? error}`
-    )
+    const message = `failed to start the Ghost server (packaged=${app.isPackaged}, resources=${process.resourcesPath}): ${messageOf(error)}`
+    console.error(`[botdeck-desktop] ${message}\n${error?.stack ?? ""}`)
+    log.error("main", message, stackOf(error))
     throw error
   }
   if (!state.server.unlockUrl) {
-    console.error(
-      `[botdeck-desktop] no unlock URL from ${state.server.baseUrl}; check the server output above and the browser key in the data dir`
-    )
+    const message = `no unlock URL from ${state.server.baseUrl}; check the server output above and the browser key in the data dir`
+    console.error(`[botdeck-desktop] ${message}`)
+    log.error("main", message)
   }
   registerIpc()
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate()))
   if (!SMOKE) createTray()
   await openMain("/")
 
@@ -226,6 +292,7 @@ if (!app.requestSingleInstanceLock()) {
     .then(boot)
     .catch(async (error) => {
       console.error(`[botdeck-desktop] ${error?.stack ?? error}`)
+      log.error("main", `Ghost failed to start: ${messageOf(error)}`, stackOf(error))
       if (SMOKE)
         console.log(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
       await shutdown(1)
