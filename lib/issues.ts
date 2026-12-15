@@ -16,15 +16,13 @@ import {
   type IssueStatus,
 } from "@/db/schema"
 import { emit } from "@/lib/events"
+import { recordIssueEvent, type Conn } from "@/lib/issue-events"
 
 export { ISSUE_PRIORITIES, ISSUE_STATUSES }
 export type { CommentAuthorType, IssueComment, IssuePriority, IssueStatus }
 
 // An issue row plus the ids of the issues blocking it
 export type Issue = IssueRow & { blockedBy: string[] }
-
-// The app's database or an open transaction on it
-type Conn = DB | Parameters<Parameters<DB["transaction"]>[0]>[0]
 
 // A milestone or blocker link the request can't use; routes answer 400 with the message
 export class IssueLinkError extends Error {}
@@ -134,9 +132,15 @@ function assertMilestoneExists(milestoneId: string | null | undefined, tx: Conn)
   if (!found) throw new IssueLinkError("Milestone does not exist.")
 }
 
-// Checks the blockers, then replaces the issue's blocker set. Runs inside
-// the caller's transaction so a refusal writes nothing.
-function replaceBlockers(issueId: string, blockedBy: string[] | undefined, tx: Conn) {
+// Checks the blockers, then replaces the issue's blocker set and records a
+// link.added / link.removed event per change. Runs inside the caller's
+// transaction so a refusal writes nothing.
+function replaceBlockers(
+  issueId: string,
+  milestoneId: string | null,
+  blockedBy: string[] | undefined,
+  tx: Conn
+) {
   if (blockedBy === undefined) return
   if (blockedBy.includes(issueId))
     throw new IssueLinkError("An issue can't block itself.")
@@ -153,12 +157,59 @@ function replaceBlockers(issueId: string, blockedBy: string[] | undefined, tx: C
       throw new IssueLinkError("That link would create a cycle.")
     }
   }
-  tx.delete(issueRelations).where(eq(issueRelations.issueId, issueId)).run()
-  if (blockedBy.length > 0) {
-    tx.insert(issueRelations)
-      .values(blockedBy.map((blockedById) => ({ issueId, blockedById })))
+  const before = tx
+    .select({ id: issueRelations.blockedById })
+    .from(issueRelations)
+    .where(eq(issueRelations.issueId, issueId))
+    .all()
+    .map(({ id }) => id)
+  const added = blockedBy.filter((id) => !before.includes(id))
+  const removed = before.filter((id) => !blockedBy.includes(id))
+  if (removed.length > 0) {
+    tx.delete(issueRelations)
+      .where(
+        and(
+          eq(issueRelations.issueId, issueId),
+          inArray(issueRelations.blockedById, removed)
+        )
+      )
       .run()
   }
+  if (added.length > 0) {
+    tx.insert(issueRelations)
+      .values(added.map((blockedById) => ({ issueId, blockedById })))
+      .run()
+  }
+  for (const [type, ids] of [
+    ["link.added", added],
+    ["link.removed", removed],
+  ] as const) {
+    for (const blockedById of ids) {
+      recordIssueEvent(tx, { type, issueId, milestoneId, data: { blockedById } })
+    }
+  }
+}
+
+// Fields an issue.updated event compares; updatedAt is left out on purpose
+const TRACKED_FIELDS = [
+  "identifier",
+  "title",
+  "description",
+  "status",
+  "priority",
+  "labels",
+  "agentId",
+  "milestoneId",
+] as const satisfies readonly (keyof IssueRow)[]
+
+function changedFields(before: IssueRow, after: IssueRow) {
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  for (const field of TRACKED_FIELDS) {
+    if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) {
+      changes[field] = { from: before[field], to: after[field] }
+    }
+  }
+  return changes
 }
 
 export function listIssues(filter: IssueFilter = {}, db: DB = defaultDb): Issue[] {
@@ -219,7 +270,20 @@ export function createIssue(input: CreateIssueInput, db: DB = defaultDb): Issue 
       .values({ ...values, identifier })
       .returning()
       .get()
-    replaceBlockers(created.id, blockedBy, tx)
+    recordIssueEvent(tx, {
+      type: "issue.created",
+      issueId: created.id,
+      milestoneId: created.milestoneId,
+      data: {
+        identifier: created.identifier,
+        title: created.title,
+        status: created.status,
+        priority: created.priority,
+        agentId: created.agentId,
+        milestoneId: created.milestoneId,
+      },
+    })
+    replaceBlockers(created.id, created.milestoneId, blockedBy, tx)
     return { ...created, blockedBy: blockedBy ?? [] }
   })
 }
@@ -232,6 +296,8 @@ export function updateIssue(
   const { blockedBy, ...values } = updateIssueSchema.parse(input)
   return db.transaction((tx) => {
     assertMilestoneExists(values.milestoneId, tx)
+    const before = tx.select().from(issues).where(eq(issues.id, id)).get()
+    if (!before) return undefined
     const row = tx
       .update(issues)
       .set({ ...values, updatedAt: new Date() })
@@ -239,13 +305,32 @@ export function updateIssue(
       .returning()
       .get()
     if (!row) return undefined
-    replaceBlockers(id, blockedBy, tx)
+    const changes = changedFields(before, row)
+    if (Object.keys(changes).length > 0) {
+      recordIssueEvent(tx, {
+        type: "issue.updated",
+        issueId: id,
+        milestoneId: row.milestoneId,
+        data: { changes },
+      })
+    }
+    replaceBlockers(id, row.milestoneId, blockedBy, tx)
     return withBlockers([row], tx)[0]
   })
 }
 
 export function deleteIssue(id: string, db: DB = defaultDb): boolean {
-  return db.delete(issues).where(eq(issues.id, id)).run().changes > 0
+  return db.transaction((tx) => {
+    const row = tx.delete(issues).where(eq(issues.id, id)).returning().get()
+    if (!row) return false
+    recordIssueEvent(tx, {
+      type: "issue.deleted",
+      issueId: id,
+      milestoneId: row.milestoneId,
+      data: { identifier: row.identifier },
+    })
+    return true
+  })
 }
 
 export const createCommentSchema = z.object({
@@ -281,12 +366,12 @@ export function addIssueComment(
   const { body, agentId } = createCommentSchema.parse(input)
   return db.transaction((tx) => {
     const issue = tx
-      .select({ id: issues.id })
+      .select({ id: issues.id, milestoneId: issues.milestoneId })
       .from(issues)
       .where(eq(issues.id, issueId))
       .get()
     if (!issue) return undefined
-    return tx
+    const comment = tx
       .insert(issueComments)
       .values({
         issueId,
@@ -296,6 +381,17 @@ export function addIssueComment(
       })
       .returning()
       .get()
+    recordIssueEvent(tx, {
+      type: "comment.created",
+      issueId,
+      milestoneId: issue.milestoneId,
+      data: {
+        commentId: comment.id,
+        authorType: comment.authorType,
+        agentId: comment.agentId,
+      },
+    })
+    return comment
   })
 }
 

@@ -124,6 +124,24 @@ Everything lives in `data/xiryn.db` (override with `XIRYN_DATA_DIR`). Schema: `d
 | `routine_runs` | Each time a routine came due or was run by hand: outcome, reason, timing and its turn |
 | `agent_machines` | An agent's own processors, memory and screen size, when it has them |
 | `settings` | Values saved from Settings (override `.env`) |
+| `issue_events` | Append-only change feed for issues, comments, milestones and blocker links (kept 30 days) |
+
+### Issue change feed
+
+The orchestrator polls Ghost for issue changes instead of relying on Linear webhooks. `lib/issues.ts` and `lib/milestones.ts` write an `issue_events` row in the same SQLite transaction as each change, so every writer (Issues tab, BYOK issue tools, ghost-task blocks, `lib/workers.ts`, the HTTP API) is covered and a refused change writes no event. A change that changes nothing writes no event.
+
+`GET /api/issues/events?after=<seq>&limit=<n>` (local API token or browser cookie) returns `{ events: [{ seq, type, issueId, milestoneId, data, createdAt }], lastSeq }`, oldest first, every `seq` greater than `after`. `after` defaults to `0`; `limit` defaults to 500, at most 1000. `lastSeq` is the highest `seq` returned, or `after` when nothing is. A non-integer or negative value gets a 400. Poll again with `after=lastSeq`.
+
+| `type` | `data` |
+| --- | --- |
+| `issue.created` | `identifier`, `title`, `status`, `priority`, `agentId`, `milestoneId` |
+| `issue.updated` | `changes: { field: { from, to } }`, only the fields that changed (never `updatedAt`) |
+| `issue.deleted` | `identifier` |
+| `comment.created` | `commentId`, `authorType`, `agentId` |
+| `milestone.created` | `name` |
+| `link.added`, `link.removed` | `blockedById`, one event per blocker |
+
+`issue_id` and `milestone_id` have no foreign keys, so an issue's events outlive it. `pruneIssueEvents()` deletes events older than 30 days at boot and hourly from `instrumentation.ts`; `seq` is `AUTOINCREMENT`, so a pruned number is never reused.
 
 ## Settings resolution
 
@@ -144,7 +162,7 @@ Loopback alone isn't enough, though: containers reach it through Docker. So `pro
 
 Scripts on this Mac (the orchestrator first) use the local API token instead (`lib/local-api-token.ts`):
 - A random token lives in `data/api.token` (or `$XIRYN_DATA_DIR/api.token`), mode `600`. `instrumentation.ts` makes it at boot; it is never logged.
-- A script sends it as `Authorization: Bearer <token>`. `proxy.ts` accepts it only for paths under `LOCAL_API_PREFIXES` (today just `/api/issues`). Anywhere else the header is ignored and the browser cookie is still required. A missing, wrong or non-Bearer token on those paths gets a 401 with `{ "error": "Invalid or missing local API token." }`. The Host and Origin checks still apply.
+- A script sends it as `Authorization: Bearer <token>`. `proxy.ts` accepts it only for paths under `LOCAL_API_PREFIXES` (`/api/issues`, including `/api/issues/events`, and `/api/workers`). Anywhere else the header is ignored and the browser cookie is still required. A missing, wrong or non-Bearer token on those paths gets a 401 with `{ "error": "Invalid or missing local API token." }`. The Host and Origin checks still apply.
 - Settings → General shows it masked, with **Copy** and **Regenerate**. Regenerate writes a new token and the old one stops working at once: the proxy reads the file on every check.
 - Like `browser.key`, it lives in the data directory, which is never mounted into an agent's workstation, passed to Docker as an env var, or reachable from an agent tool.
 

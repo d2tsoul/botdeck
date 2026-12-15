@@ -136,6 +136,22 @@ describe("proxy with the local API token", () => {
     }
   )
 
+  it("lets a valid Bearer token reach the /api/issues/events change feed", () => {
+    const token = tokens.localApiToken()
+    expect(
+      passedThrough(
+        proxy(request("/api/issues/events?after=0", { headers: bearer(token) }))
+      )
+    ).toBe(true)
+  })
+
+  it("refuses /api/issues/events with no token and no cookie", () => {
+    tokens.localApiToken()
+    const response = proxy(request("/api/issues/events?after=0"))
+    expect(response.status).toBe(401)
+    expect(passedThrough(response)).toBe(false)
+  })
+
   it("refuses a request with no token", () => {
     tokens.localApiToken()
     const response = proxy(request("/api/issues"))

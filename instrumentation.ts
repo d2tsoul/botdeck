@@ -26,6 +26,12 @@ export async function register() {
   sweepVault()
   setInterval(sweepVault, 60 * 60_000).unref()
 
+  // The issue change feed keeps 30 days of events (lib/issue-events.ts)
+  const { pruneIssueEvents } = await import("./lib/issue-events")
+  const prune = () => pruneIssueEvents()
+  prune()
+  setInterval(prune, 60 * 60_000).unref()
+
   // Resume the Telegram bridge if a bot token is configured
   const { syncTelegram } = await import("./lib/telegram/bridge")
   syncTelegram()
