@@ -46,6 +46,7 @@ export function ImageCard({
   progress = null,
   forming = false,
   className,
+  onOpen,
 }: {
   // Nano Banana / generate_image output, e.g. /api/media/generated/<file>.png
   src?: string | null
@@ -56,6 +57,8 @@ export function ImageCard({
   // finishes (100%, hold, unblur) when it turns false
   forming?: boolean
   className?: string
+  // Click to open the finished picture in the viewer; never while forming
+  onOpen?: (trigger: HTMLElement) => void
 }) {
   const reduce = Boolean(useReducedMotion())
   const explicit = clampProgress(progress)
@@ -87,7 +90,7 @@ export function ImageCard({
   const soft = ticking || finishing || imageCardState(explicit) === "forming"
   const label = soft ? `Generating the picture, ${value}% done` : alt
 
-  return (
+  const card = (
     <motion.div
       role="img"
       aria-label={label}
@@ -156,5 +159,16 @@ export function ImageCard({
         )}
       </AnimatePresence>
     </motion.div>
+  )
+  if (!onOpen || !src || soft) return card
+  return (
+    <button
+      type="button"
+      aria-label={`Open picture: ${alt}`}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className="block max-w-full shrink-0 cursor-zoom-in rounded-[20px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+    >
+      {card}
+    </button>
   )
 }

@@ -284,6 +284,27 @@ describe("scripts/walkthrough.mjs", () => {
     }
   })
 
+  it("opens the pasted picture in the viewer between paste-picture and copy-reply", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const paste = script.indexOf('name: "paste-picture"')
+    const open = script.indexOf('name: "open-picture"')
+    const copy = script.indexOf('name: "copy-reply"')
+    expect(paste).toBeGreaterThan(-1)
+    expect(open).toBeGreaterThan(paste)
+    expect(copy).toBeGreaterThan(open)
+    // Nothing else sits between paste-picture and open-picture
+    expect(script.slice(paste, open).match(/name: "/g)).toHaveLength(1)
+    const step = script.slice(open, copy)
+    expect(step).toContain('testId(page, "composer-thumbnail").first().click()')
+    expect(step).toContain('testId(page, "image-viewer")')
+    expect(step).toContain('page.keyboard.press("+")')
+    expect(step).toContain("Copy picture")
+    expect(step).toContain('clipboard.has("image/png")')
+    expect(step).toContain('"open-picture.png"')
+    expect(step).toContain('page.keyboard.press("Escape")')
+    expect(step).toContain('state: "detached"')
+  })
+
   it("launches electron/main.mjs", () => {
     expect(MAIN_ENTRY).toBe(path.join(ROOT, "electron", "main.mjs"))
   })

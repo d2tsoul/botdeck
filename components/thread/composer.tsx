@@ -5,6 +5,7 @@ import type { FileUIPart } from "ai"
 import { CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
+import { useImageViewer } from "@/components/ghost/image-viewer"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
 import { Glyph } from "@/components/glyph"
 import { useDictation } from "@/components/thread/dictation"
@@ -330,6 +331,13 @@ export function Composer({
 
   // Pictures pasted or dropped in, shown above the box until sent
   const [pictures, setPictures] = React.useState<Picture[]>([])
+  const { open: openPicture, viewer: pictureViewer } = useImageViewer(
+    pictures.map((picture) => ({
+      src: picture.preview,
+      name: picture.file.name,
+      alt: picture.file.name || "Pasted picture",
+    }))
+  )
   const [pictureNote, setPictureNote] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
   const addPictures = (files: File[]) => {
@@ -486,15 +494,22 @@ export function Composer({
         )}
         {pictures.length > 0 && (
           <div className="flex w-full flex-wrap gap-2 pt-1">
-            {pictures.map((picture) => (
+            {pictures.map((picture, index) => (
               <div key={picture.id} className="relative size-16 shrink-0">
-                {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-                <img
-                  data-testid="composer-thumbnail"
-                  src={picture.preview}
-                  alt={picture.file.name || "Pasted picture"}
-                  className="size-16 rounded-xl object-cover"
-                />
+                <button
+                  type="button"
+                  aria-label={`Open ${picture.file.name || "pasted picture"}`}
+                  onClick={(event) => openPicture(index, event.currentTarget)}
+                  className="block size-16 cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
+                  <img
+                    data-testid="composer-thumbnail"
+                    src={picture.preview}
+                    alt={picture.file.name || "Pasted picture"}
+                    className="size-16 rounded-xl object-cover"
+                  />
+                </button>
                 <button
                   type="button"
                   aria-label="Remove picture"
@@ -509,6 +524,7 @@ export function Composer({
             ))}
           </div>
         )}
+        {pictureViewer}
         {pictureNote && (
           <span role="status" className="text-[12px] text-[var(--ink-muted)]">
             {pictureNote}

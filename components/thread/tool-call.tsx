@@ -38,6 +38,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { CopyErrorButton } from "@/components/error-reporter"
+import { useImageViewer } from "@/components/ghost/image-viewer"
 import { openIssuesTab } from "@/components/ghost/task-card"
 import { useTakeover } from "@/components/thread/takeover"
 import { PaymentApprovalCard, SecretRequestCard } from "@/components/vault/request-cards"
@@ -170,13 +171,21 @@ function Screenshot({
   mediaType: string
   alt: string
 }) {
+  const src = `data:${mediaType};base64,${image}`
+  const { open, viewer } = useImageViewer([{ src, alt }])
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={`data:${mediaType};base64,${image}`}
-      alt={alt}
-      className="w-full max-w-xl rounded-md border bg-black"
-    />
+    <>
+      <button
+        type="button"
+        aria-label={`Open ${alt}`}
+        onClick={(event) => open(0, event.currentTarget)}
+        className="block w-full max-w-xl cursor-zoom-in rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={alt} className="w-full rounded-md border bg-black" />
+      </button>
+      {viewer}
+    </>
   )
 }
 

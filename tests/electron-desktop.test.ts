@@ -99,11 +99,25 @@ function loadPreloadBridge() {
 }
 
 describe("preload botdeckDesktop bridge", () => {
-  it("exposes only isElectron, the updater bridge and logError", () => {
+  it("exposes only isElectron, the updater bridge, logError and revealMedia", () => {
     const { bridge } = loadPreloadBridge()
     expect(Object.keys(bridge).sort()).toEqual(
-      ["installUpdate", "isElectron", "logError", "onUpdateProgress"].sort()
+      [
+        "installUpdate",
+        "isElectron",
+        "logError",
+        "onUpdateProgress",
+        "revealMedia",
+      ].sort()
     )
+  })
+
+  it("invokes media:reveal with the media path", () => {
+    const { bridge, calls } = loadPreloadBridge()
+    bridge.revealMedia("/api/media/generated/cat.png")
+    expect(calls).toEqual([
+      { kind: "invoke", channel: "media:reveal", args: ["/api/media/generated/cat.png"] },
+    ])
   })
 
   it("sends logError payloads on log:error", () => {
@@ -137,11 +151,11 @@ describe("preload botdeckDesktop bridge", () => {
 describe("electron main window wiring", () => {
   const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
 
-  it("registers only the updater and log IPC and creates only the main window", () => {
+  it("registers only the updater, media reveal and log IPC and creates only the main window", () => {
     const channels = [...main.matchAll(/ipcMain\.(?:handle|on)\("([^"]+)"/g)].map(
       (match) => match[1]
     )
-    expect(channels).toEqual(["updater:install", "log:error"])
+    expect(channels).toEqual(["updater:install", "media:reveal", "log:error"])
     const localImports = [...main.matchAll(/from "\.\/([^"]+)"/g)].map(
       (match) => match[1]
     )
@@ -193,6 +207,74 @@ describe("electron main window wiring", () => {
     expect(main).toContain('process.on("unhandledRejection"')
     expect(main).toContain('if (typeof message !== "string") return null')
     expect(main).toContain("20 * 1024")
+  })
+})
+
+describe("media:reveal in main", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../electron/main.mjs"), "utf8")
+  // Runs main's own resolveMediaFile against a temporary DATA_DIR
+  function loadResolver(dataDir: string) {
+    const source = main.slice(
+      main.indexOf("const MEDIA_ROOTS"),
+      main.indexOf("const alive = ")
+    )
+    const context = { fs, path, DATA_DIR: dataDir, resolve: null as unknown }
+    vm.runInNewContext(`${source}\nresolve = resolveMediaFile`, context)
+    return context.resolve as (input: unknown) => string | null
+  }
+
+  function setup() {
+    const dataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "reveal-")))
+    for (const root of ["uploads", "generated"]) fs.mkdirSync(path.join(dataDir, root))
+    fs.writeFileSync(path.join(dataDir, "generated", "cat.png"), "png")
+    fs.writeFileSync(path.join(dataDir, "uploads", "dog_1.JPG"), "jpg")
+    fs.writeFileSync(path.join(dataDir, "secret.png"), "nope")
+    fs.writeFileSync(path.join(dataDir, "generated", "notes.txt"), "txt")
+    fs.symlinkSync(
+      path.join(dataDir, "secret.png"),
+      path.join(dataDir, "generated", "link.png")
+    )
+    return { dataDir, resolve: loadResolver(dataDir) }
+  }
+
+  it("resolves uploads and generated pictures under DATA_DIR", () => {
+    const { dataDir, resolve } = setup()
+    expect(resolve("/api/media/generated/cat.png")).toBe(
+      path.join(dataDir, "generated", "cat.png")
+    )
+    expect(resolve("/api/media/uploads/dog_1.JPG")).toBe(
+      path.join(dataDir, "uploads", "dog_1.JPG")
+    )
+  })
+
+  it("rejects every other input", () => {
+    const { resolve } = setup()
+    for (const input of [
+      undefined,
+      42,
+      { path: "/api/media/generated/cat.png" },
+      "",
+      "/api/media/generated/missing.png",
+      "/api/media/other/cat.png",
+      "/api/media/generated/../secret.png",
+      "/api/media/generated/..%2Fsecret.png",
+      "/api/media/generated/link.png",
+      "/api/media/generated/notes.txt",
+      "/api/media/generated/cat.png/x",
+      "api/media/generated/cat.png",
+      "http://127.0.0.1:6796/api/media/generated/cat.png",
+      "/api/media/generated/cat.png?x=1",
+    ]) {
+      expect(resolve(input)).toBeNull()
+    }
+  })
+
+  it("only reveals a resolved file with shell.showItemInFolder", () => {
+    const start = main.indexOf('ipcMain.handle("media:reveal"')
+    const handler = main.slice(start, main.indexOf("})", start))
+    expect(handler).toContain("const file = resolveMediaFile(mediaPath)")
+    expect(handler).toContain("if (!file) return false")
+    expect(handler).toContain("shell.showItemInFolder(file)")
   })
 })
 

@@ -39,9 +39,6 @@ export const LONG_MILESTONE_NAME =
 const FAILING_ISSUE_TITLE = "Walkthrough issue the server refuses"
 // Sent while the bot is still answering; it joins the conversation as is
 const MID_ANSWER_TEXT = "Walkthrough, also mention the second issue."
-// A 1×1 transparent PNG
-const PIXEL_PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 export const DEV_DEPS_FIX = [
   "npm install --include=dev",
@@ -304,6 +301,17 @@ function killPortListener(port) {
   } catch {}
 }
 
+// page.screenshot crops a zoomed window to its CSS size; take the whole
+// window from Electron instead
+async function captureWindow(electronApp, file) {
+  const png = await electronApp.evaluate(async ({ BrowserWindow }) =>
+    (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
+      .toPNG()
+      .toString("base64")
+  )
+  fs.writeFileSync(file, Buffer.from(png, "base64"))
+}
+
 const testId = (page, id) => page.getByTestId(id)
 const visibleTestId = (page, id) => page.getByTestId(id).locator("visible=true").first()
 
@@ -425,10 +433,20 @@ function buildSteps(ctx) {
     {
       name: "paste-picture",
       run: async () => {
-        await testId(page, "composer-input").evaluate((input, base64) => {
-          const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+        // 1600×1000, so the viewer fits it below 100% and can zoom in
+        await testId(page, "composer-input").evaluate(async (input) => {
+          const canvas = document.createElement("canvas")
+          canvas.width = 1600
+          canvas.height = 1000
+          const ctx = canvas.getContext("2d")
+          const gradient = ctx.createLinearGradient(0, 0, 1600, 1000)
+          gradient.addColorStop(0, "#3B82F6")
+          gradient.addColorStop(1, "#F97316")
+          ctx.fillStyle = gradient
+          ctx.fillRect(0, 0, 1600, 1000)
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))
           const data = new DataTransfer()
-          data.items.add(new File([bytes], "pixel.png", { type: "image/png" }))
+          data.items.add(new File([blob], "walkthrough.png", { type: "image/png" }))
           input.focus()
           input.dispatchEvent(
             new ClipboardEvent("paste", {
@@ -437,8 +455,40 @@ function buildSteps(ctx) {
               cancelable: true,
             })
           )
-        }, PIXEL_PNG)
+        })
         await testId(page, "composer-thumbnail").first().waitFor()
+      },
+    },
+    {
+      name: "open-picture",
+      run: async () => {
+        await testId(page, "composer-thumbnail").first().click()
+        const viewer = testId(page, "image-viewer")
+        await viewer.waitFor()
+        const zoom = testId(page, "image-viewer-zoom")
+        const percent = async () => Number.parseInt((await zoom.textContent()) ?? "", 10)
+        const fit = await waitFor(async () => (await percent()) || null, {
+          timeoutMs: 5_000,
+          what: "the fit percent",
+        })
+        await page.keyboard.press("+")
+        const zoomed = await waitFor(
+          async () => ((await percent()) > fit ? percent() : null),
+          { timeoutMs: 5_000, what: "the zoom percent to go up" }
+        )
+        assert(zoomed > fit, `zoom stayed at ${zoomed}% (fit ${fit}%)`)
+        await electronApp.evaluate(({ clipboard }) => clipboard.clear())
+        await viewer.getByRole("button", { name: "Copy picture" }).click()
+        // Electron 45's main clipboard is async (no readImage): has() is the check
+        await waitFor(
+          async () =>
+            (await electronApp.evaluate(({ clipboard }) => clipboard.has("image/png"))) ||
+            null,
+          { timeoutMs: 5_000, what: "the picture on the clipboard" }
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "open-picture.png"))
+        await page.keyboard.press("Escape")
+        await viewer.waitFor({ state: "detached", timeout: 5_000 })
       },
     },
     {
@@ -851,16 +901,7 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
     const { steps } = await runSteps(buildSteps(ctx), {
       page: ctx.page,
       outDir,
-      // page.screenshot crops a zoomed window to its CSS size; take the
-      // whole window from Electron instead
-      capture: async (file) => {
-        const png = await electronApp.evaluate(async ({ BrowserWindow }) =>
-          (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
-            .toPNG()
-            .toString("base64")
-        )
-        fs.writeFileSync(file, Buffer.from(png, "base64"))
-      },
+      capture: (file) => captureWindow(electronApp, file),
       onStart: (name, step) => {
         ctx.currentStep = name
         ctx.currentStepExpectsErrors = step.expectsErrors === true
