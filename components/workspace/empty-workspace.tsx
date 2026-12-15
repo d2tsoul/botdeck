@@ -63,7 +63,6 @@ export function EmptyWorkspace() {
         glyph: nanoid(10),
         voice: "Female · English",
         avatarUrl: null,
-        keepOnDesktop: false,
       })
       router.push(`/a/${agent.id}/${threadId}`)
     } catch (error) {

@@ -63,7 +63,6 @@ export type BotDraft = {
   model: BotModelId
   voice: string
   avatarUrl: string | null
-  keepOnDesktop: boolean
   permissionMode: ClaudePermissionMode
 }
 
@@ -79,7 +78,6 @@ export function buildBotInput(draft: BotDraft, agent?: NavAgent) {
     glyph: agent?.glyph ?? nanoid(10),
     voice: draft.voice,
     avatarUrl: draft.avatarUrl,
-    keepOnDesktop: draft.keepOnDesktop,
     // Claude bots only; a Gemini bot keeps whatever it had
     ...(draft.model === "claude" && { permissionMode: draft.permissionMode }),
   }
@@ -195,7 +193,6 @@ function BotForm({ agent }: { agent?: NavAgent }) {
     model: botModelOf(agent?.model),
     voice: agent?.voice ?? BOT_VOICES[0],
     avatarUrl: agent?.avatarUrl ?? null,
-    keepOnDesktop: agent?.keepOnDesktop ?? false,
     permissionMode: agent?.permissionMode ?? DEFAULT_BOT_PERMISSION_MODE,
   }))
   const [saving, setSaving] = React.useState(false)
@@ -332,21 +329,6 @@ function BotForm({ agent }: { agent?: NavAgent }) {
           </span>
         </label>
       )}
-
-      <div className="gh-toggle-row">
-        <span className="flex flex-col">
-          <span className="font-medium">Keep on your desktop</span>
-          <span className="gh-label">It stays above your other windows.</span>
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-label="Keep on your desktop"
-          aria-checked={draft.keepOnDesktop}
-          onClick={() => set("keepOnDesktop", !draft.keepOnDesktop)}
-          className="gh-toggle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
-        />
-      </div>
 
       <div className="mt-2 flex items-center justify-between">
         {agent ? (

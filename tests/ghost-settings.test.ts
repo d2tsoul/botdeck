@@ -48,7 +48,6 @@ vi.mock("@/actions/threads", () => ({
 const { getGhostSettings, saveSettings } = await import("@/actions/settings")
 const {
   CALL_LANGUAGE_OPTIONS,
-  DESKTOP_BOT_OPTIONS,
   GHOST_LANGUAGES,
   GHOST_SHORTCUTS,
   SETTINGS_SECTIONS,
@@ -107,8 +106,7 @@ describe("Ghost Settings structure & design rules", () => {
 
   it("includes Spotify, Claude Code, Antigravity (Gemini), and Clear all threads in General", () => {
     expect(form).toContain("Open Ghost at login")
-    expect(form).toContain("Keep a bot on your desktop")
-    expect(form).toContain("Desktop bot")
+    expect(form).not.toMatch(/desktop bot|keep a bot|GPT-chan|Verdia/i)
     expect(form).toContain("Return sends the message")
     expect(form).toContain("Show the to-do list")
     expect(form).toContain("Compact the context automatically")
@@ -153,8 +151,14 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).not.toMatch(/sky-|blue-|indigo-|cyan-/)
   })
 
+  it("shows only Open Ghost at login and Language under App", () => {
+    const app = form.slice(form.indexOf('<SettingsGroup title="App">'))
+    const group = app.slice(0, app.indexOf("</SettingsGroup>"))
+    const rows = [...group.matchAll(/<SettingsRow\s+title="([^"]+)"/g)].map((m) => m[1])
+    expect(rows).toEqual(["Open Ghost at login", "Language"])
+  })
+
   it("provides the exact Ghost dropdown options and shortcuts", () => {
-    expect(DESKTOP_BOT_OPTIONS).toEqual(["Verdia", "GPT-chan"])
     expect(GHOST_LANGUAGES).toEqual(["English", "Russian"])
     expect(VOICE_OPTIONS).toEqual([
       "Female · English",
@@ -173,8 +177,6 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     expect(initial).toEqual({
       general: {
         openAtLogin: true,
-        keepBotOnDesktop: true,
-        desktopBot: "GPT-chan",
         language: "English",
         returnSends: true,
         showTodoList: true,
@@ -199,8 +201,6 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
   it("persists and reloads General preference toggles and dropdowns", async () => {
     await saveSettings({
       "ghost.open_at_login": "off",
-      "ghost.keep_bot_on_desktop": "off",
-      "ghost.desktop_bot": "Verdia",
       "ghost.language": "Russian",
       "ghost.return_sends": "off",
       "ghost.show_todo_list": "off",
@@ -210,8 +210,6 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     const loaded = await getGhostSettings()
     expect(loaded.general).toEqual({
       openAtLogin: false,
-      keepBotOnDesktop: false,
-      desktopBot: "Verdia",
       language: "Russian",
       returnSends: false,
       showTodoList: false,
@@ -273,11 +271,43 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     await expect(saveSettings({ "ghost.open_at_login": "maybe" })).rejects.toThrow(
       /either on or off/
     )
-    await expect(saveSettings({ "ghost.desktop_bot": "UnknownBot" })).rejects.toThrow(
+    await expect(saveSettings({ "ghost.language": "Klingon" })).rejects.toThrow(
       /Invalid value/
     )
     await expect(saveSettings({ "not.a.real.setting": "1" })).rejects.toThrow(
       /Unknown setting/
+    )
+  })
+
+  it("rejects the removed desktop pet keys as unknown settings", async () => {
+    await expect(saveSettings({ "ghost.desktop_bot": "Verdia" })).rejects.toThrow(
+      /Unknown setting/
+    )
+    await expect(saveSettings({ "ghost.keep_bot_on_desktop": "on" })).rejects.toThrow(
+      /Unknown setting/
+    )
+  })
+
+  it("loads a data folder that still stores the legacy desktop pet rows", async () => {
+    const { db } = current.conn!
+    const legacy = [
+      { key: "ghost.keep_bot_on_desktop", value: "off", updatedAt: new Date() },
+      { key: "ghost.desktop_bot", value: "Verdia", updatedAt: new Date() },
+    ]
+    db.insert(schema.settings).values(legacy).run()
+
+    const loaded = await getGhostSettings()
+    expect(Object.keys(loaded.general).sort()).toEqual(
+      ["autoCompact", "language", "openAtLogin", "returnSends", "showTodoList"].sort()
+    )
+    expect(JSON.stringify(loaded)).not.toMatch(/desktop|Verdia/i)
+
+    const rows = db.select().from(schema.settings).all()
+    expect(rows.map((row) => [row.key, row.value])).toEqual(
+      expect.arrayContaining([
+        ["ghost.keep_bot_on_desktop", "off"],
+        ["ghost.desktop_bot", "Verdia"],
+      ])
     )
   })
 })
