@@ -160,6 +160,7 @@ function PillSwitch<T extends string>({
           key={option.id}
           type="button"
           aria-current={value === option.id ? "true" : undefined}
+          data-testid={`${option.id}-tab`}
           onClick={() => onChange(option.id)}
           className="transition-colors duration-150"
         >

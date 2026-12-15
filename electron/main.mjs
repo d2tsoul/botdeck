@@ -18,6 +18,15 @@ const DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(DIR, "..")
 const PRELOAD = path.join(DIR, "preload.cjs")
 const SMOKE = process.env.BOTDECK_ELECTRON_SMOKE === "1"
+// XIRYN_PORT moves the local server off 6796 (the walkthrough uses a free port)
+const PORT = Number(process.env.XIRYN_PORT) || 6796
+// XIRYN_USER_DATA_DIR gives Electron its own profile and logs folder, so a
+// walkthrough run never clashes with an installed Ghost's single-instance lock
+const USER_DATA_DIR = process.env.XIRYN_USER_DATA_DIR
+if (USER_DATA_DIR) {
+  app.setPath("userData", path.resolve(USER_DATA_DIR))
+  app.setAppLogsPath(path.join(path.resolve(USER_DATA_DIR), "logs"))
+}
 // Main window zoom (110%) so text, icons and spacing grow together
 const MAIN_ZOOM = 1.1
 
@@ -244,7 +253,7 @@ async function boot() {
   configureMediaPermissions()
   try {
     state.server = await ensureBotDeckServer({
-      port: 6796,
+      port: PORT,
       host: "127.0.0.1",
       cwd: ROOT,
       isPackaged: app.isPackaged,

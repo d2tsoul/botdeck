@@ -490,6 +490,7 @@ export function Composer({
               <div key={picture.id} className="relative size-16 shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
                 <img
+                  data-testid="composer-thumbnail"
                   src={picture.preview}
                   alt={picture.file.name || "Pasted picture"}
                   className="size-16 rounded-xl object-cover"
@@ -517,6 +518,7 @@ export function Composer({
           {leadingControl}
           <textarea
             ref={ref}
+            data-testid="composer-input"
             value={text}
             aria-label={placeholder}
             onChange={(event) => {
@@ -658,7 +660,9 @@ export function ComposerSendControls({
           <ArrowUpIcon className="size-4" />
         </button>
       )}
-      <SlingshotSend busy={busy} onStop={onStop} onSend={onSend} disabled={disabled} />
+      <span data-testid="composer-send" className="inline-flex shrink-0">
+        <SlingshotSend busy={busy} onStop={onStop} onSend={onSend} disabled={disabled} />
+      </span>
     </>
   )
 }

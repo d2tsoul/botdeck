@@ -8,7 +8,9 @@ import {
   BrainIcon,
   ShieldCheckIcon,
   Undo2Icon,
+  CheckIcon,
   ChevronRightIcon,
+  CopyIcon,
   CornerDownRightIcon,
   FileTextIcon,
   SendIcon,
@@ -17,6 +19,7 @@ import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
 import { ImageCard } from "@/components/ghost/image-card"
+import { writeClipboard } from "@/components/ghost/markdown-cards"
 import {
   MetricCard,
   parseMetricCard,
@@ -719,7 +722,11 @@ function Parts({
         }
         const steer = steerOf(part)
         if (steer !== null)
-          return <SteerNote key={index} text={steer.text} images={steer.images} />
+          return (
+            <div key={index} data-testid="steer-part">
+              <SteerNote text={steer.text} images={steer.images} />
+            </div>
+          )
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null
@@ -921,6 +928,44 @@ export function AgentMessage({
           />
         </div>
       )}
+      {!streaming && <CopyReplyButton message={message} />}
+    </div>
+  )
+}
+
+// The reply's plain text, without tool calls or cards around it
+export function replyText(message: XirynMessage): string {
+  return message.parts
+    .flatMap((part) =>
+      part.type === "text" && part.text.trim() ? [part.text.trim()] : []
+    )
+    .join("\n\n")
+}
+
+function CopyReplyButton({ message }: { message: XirynMessage }) {
+  const [copied, setCopied] = React.useState(false)
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  React.useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
+  const text = replyText(message)
+  if (!text) return null
+  const copy = async () => {
+    if (!(await writeClipboard(text))) return
+    setCopied(true)
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setCopied(false), 1500)
+  }
+  return (
+    <div className="-mt-2 flex">
+      <button
+        type="button"
+        data-testid="message-copy"
+        aria-label={copied ? "Copied" : "Copy reply"}
+        title="Copy reply"
+        onClick={() => void copy()}
+        className="grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+      >
+        {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </button>
     </div>
   )
 }

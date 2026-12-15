@@ -1,0 +1,249 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import {
+  makeTempDirs,
+  MAIN_ENTRY,
+  removeTempDirs,
+  walkthroughEnv,
+  // @ts-expect-error -- plain ESM script, no type declarations
+} from "../scripts/walkthrough.mjs"
+import {
+  STUB_CHUNK_DELAY_MS,
+  STUB_FINAL_TEXT,
+  startStubModel,
+  turnHasToolResult,
+  // @ts-expect-error -- plain ESM script, no type declarations
+} from "../scripts/walkthrough-stub-model.mjs"
+
+const ROOT = path.resolve(import.meta.dirname, "..")
+
+type Chunk = {
+  choices: Array<{
+    delta: {
+      content?: string
+      tool_calls?: Array<{ function: { name: string; arguments: string } }>
+    }
+    finish_reason: string | null
+  }>
+}
+
+// POSTs to the stub and returns each SSE payload with the time it arrived
+async function stream(url: string, messages: unknown[]) {
+  const res = await fetch(`${url}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "walkthrough-stub", stream: true, messages }),
+  })
+  expect(res.status).toBe(200)
+  expect(res.headers.get("content-type")).toContain("text/event-stream")
+  const events: Array<{ at: number; data: string }> = []
+  const reader = res.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let end
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      if (frame.startsWith("data: "))
+        events.push({ at: Date.now(), data: frame.slice(6) })
+    }
+  }
+  expect(events.at(-1)?.data).toBe("[DONE]")
+  return events
+    .slice(0, -1)
+    .map((event) => ({ at: event.at, chunk: JSON.parse(event.data) as Chunk }))
+    .filter(({ chunk }) => chunk.choices.length > 0)
+}
+
+const texts = (chunks: Array<{ chunk: Chunk }>) =>
+  chunks.flatMap(({ chunk }) => chunk.choices[0].delta.content || [])
+
+describe("walkthrough stub model", () => {
+  let stub: { url: string; close: () => Promise<void> } | null = null
+  afterEach(async () => {
+    await stub?.close()
+    stub = null
+  })
+
+  it("streams step one as 5+ paced text chunks, then an issue_list call", async () => {
+    expect(STUB_CHUNK_DELAY_MS).toBe(600)
+    stub = await startStubModel({ chunkDelayMs: 40 })
+    expect(stub!.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/)
+    const chunks = await stream(stub!.url, [{ role: "user", content: "hi" }])
+    const textChunks = chunks.filter(({ chunk }) => chunk.choices[0].delta.content)
+    expect(textChunks.length).toBeGreaterThanOrEqual(5)
+    for (let i = 1; i < textChunks.length; i++) {
+      expect(textChunks[i].at - textChunks[i - 1].at).toBeGreaterThanOrEqual(30)
+    }
+    const callIndex = chunks.findIndex(({ chunk }) => chunk.choices[0].delta.tool_calls)
+    const lastText = chunks.indexOf(textChunks.at(-1)!)
+    expect(callIndex).toBeGreaterThan(lastText)
+    expect(chunks[callIndex].chunk.choices[0].delta.tool_calls![0].function).toEqual({
+      name: "issue_list",
+      arguments: "{}",
+    })
+    expect(chunks.at(-1)!.chunk.choices[0].finish_reason).toBe("tool_calls")
+    expect(texts(chunks).join("")).not.toContain(STUB_FINAL_TEXT)
+  })
+
+  it("streams the final text once the turn has a tool message", async () => {
+    stub = await startStubModel({ chunkDelayMs: 40 })
+    const chunks = await stream(stub!.url, [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function" }] },
+      { role: "tool", tool_call_id: "c1", content: "[]" },
+    ])
+    expect(texts(chunks).join("")).toBe(STUB_FINAL_TEXT)
+    expect(chunks.some(({ chunk }) => chunk.choices[0].delta.tool_calls)).toBe(false)
+    expect(chunks.at(-1)!.chunk.choices[0].finish_reason).toBe("stop")
+  })
+
+  it("starts each new turn at step one, ignoring earlier turns' tool results", () => {
+    const earlier = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "", tool_calls: [{ id: "c1" }] },
+      { role: "tool", content: "[]" },
+      { role: "assistant", content: STUB_FINAL_TEXT },
+    ]
+    expect(turnHasToolResult([...earlier, { role: "user", content: "again" }])).toBe(
+      false
+    )
+    expect(
+      turnHasToolResult([
+        ...earlier,
+        { role: "user", content: "again" },
+        { role: "assistant", content: "", tool_calls: [{ id: "c2" }] },
+        { role: "tool", content: "[]" },
+        { role: "user", content: "a steer" },
+      ])
+    ).toBe(true)
+  })
+
+  it("answers 404 for other paths", async () => {
+    stub = await startStubModel({ chunkDelayMs: 0 })
+    const res = await fetch(`${stub!.url}/embeddings`, { method: "POST", body: "{}" })
+    expect(res.status).toBe(404)
+  })
+})
+
+describe("/walkthrough-error", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const render = async () => {
+    const { default: Page } = await import("@/app/(workspace)/walkthrough-error/page")
+    return () => Page()
+  }
+
+  it("throws its fixed error only when XIRYN_WALKTHROUGH=1", async () => {
+    vi.stubEnv("XIRYN_WALKTHROUGH", "1")
+    expect(await render()).toThrow(/^Walkthrough test error/)
+  })
+
+  it("is a 404 otherwise", async () => {
+    for (const value of [undefined, "0", "true"]) {
+      if (value === undefined) vi.stubEnv("XIRYN_WALKTHROUGH", undefined)
+      else vi.stubEnv("XIRYN_WALKTHROUGH", value)
+      const run = await render()
+      let thrown: unknown
+      try {
+        run()
+      } catch (error) {
+        thrown = error
+      }
+      expect((thrown as { digest?: string }).digest).toMatch(/404/)
+      expect(String((thrown as Error).message)).not.toMatch(/Walkthrough test error/)
+    }
+  })
+
+  it("shows a Copy button for the error on the workspace error screen", () => {
+    const source = fs.readFileSync(path.join(ROOT, "app/(workspace)/error.tsx"), "utf8")
+    expect(source).toContain("<CopyErrorButton")
+    expect(source).toContain('data-testid="error-copy"')
+    expect(source).toContain('data-testid="error-message"')
+  })
+})
+
+describe("electron main walkthrough env", () => {
+  const main = fs.readFileSync(path.join(ROOT, "electron/main.mjs"), "utf8")
+
+  it("reads XIRYN_PORT, defaulting to 6796", () => {
+    expect(main).toContain("const PORT = Number(process.env.XIRYN_PORT) || 6796")
+    expect(main).toContain("port: PORT,")
+    expect(main).not.toContain("port: 6796")
+  })
+
+  it("moves userData and logs under XIRYN_USER_DATA_DIR before the single-instance lock", () => {
+    expect(main).toContain("process.env.XIRYN_USER_DATA_DIR")
+    const setUserData = main.indexOf('app.setPath("userData"')
+    const setLogs = main.indexOf("app.setAppLogsPath(")
+    expect(setUserData).toBeGreaterThan(0)
+    expect(setLogs).toBeGreaterThan(0)
+    for (const later of [
+      "app.requestSingleInstanceLock()",
+      'app.getPath("logs")',
+      'app.getPath("userData")',
+    ]) {
+      expect(main.indexOf(later)).toBeGreaterThan(Math.max(setUserData, setLogs))
+    }
+  })
+})
+
+describe("scripts/walkthrough.mjs", () => {
+  it("launches electron/main.mjs", () => {
+    expect(MAIN_ENTRY).toBe(path.join(ROOT, "electron", "main.mjs"))
+  })
+
+  it("makes two fresh temp folders, never data/", async () => {
+    const dirs = await makeTempDirs()
+    try {
+      const tmp = fs.realpathSync(os.tmpdir())
+      for (const dir of [dirs.dataDir, dirs.userDataDir]) {
+        expect(fs.realpathSync(dir).startsWith(tmp + path.sep)).toBe(true)
+        expect(fs.readdirSync(dir)).toEqual([])
+        expect(path.relative(ROOT, dir).startsWith("..")).toBe(true)
+      }
+      expect(dirs.dataDir).not.toBe(dirs.userDataDir)
+    } finally {
+      removeTempDirs(dirs)
+    }
+    expect(fs.existsSync(dirs.dataDir)).toBe(false)
+    expect(fs.existsSync(dirs.userDataDir)).toBe(false)
+  })
+
+  it("passes the temp folders, port and stub to Ghost and drops the smoke flag", () => {
+    const env = walkthroughEnv(
+      {
+        dataDir: "/tmp/ghost-walkthrough-data-x",
+        userDataDir: "/tmp/ghost-walkthrough-profile-x",
+        port: 51234,
+        stubUrl: "http://127.0.0.1:40000/v1",
+      },
+      { PATH: "/bin", XIRYN_DATA_DIR: "data", BOTDECK_ELECTRON_SMOKE: "1" }
+    )
+    expect(env).toMatchObject({
+      PATH: "/bin",
+      XIRYN_DATA_DIR: "/tmp/ghost-walkthrough-data-x",
+      XIRYN_USER_DATA_DIR: "/tmp/ghost-walkthrough-profile-x",
+      XIRYN_PORT: "51234",
+      XIRYN_WALKTHROUGH: "1",
+      CUSTOM_BASE_URL: "http://127.0.0.1:40000/v1",
+    })
+    expect(env.BOTDECK_ELECTRON_SMOKE).toBeUndefined()
+  })
+
+  it("never names the repo's data folder", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    expect(script).not.toMatch(/["'`]\.?\/?data\/?["'`]/)
+    expect(script).toContain("fs.promises.mkdtemp(")
+  })
+})

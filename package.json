@@ -57,6 +57,7 @@
     "dist:mac:dir": "node scripts/prepare-mac-bundle.mjs && electron-builder --mac dir",
     "background": "node scripts/background.mjs",
     "open": "node scripts/open.mjs",
+    "walkthrough": "node scripts/walkthrough.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -109,6 +110,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22",
