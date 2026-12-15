@@ -1,5 +1,5 @@
 import { format } from "date-fns"
-import { and, asc, desc, eq, gte, isNotNull, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm"
 import type { SQLiteTable } from "drizzle-orm/sqlite-core"
 
 import { db, DB_PATH } from "@/db"
@@ -15,7 +15,7 @@ import {
   turns,
   workerSessions,
 } from "@/db/schema"
-import { activeThreadIds, loadMessages } from "@/lib/agent/runtime"
+import { activeThreadIds, loadMessages, MESSAGE_PAGE_SIZE } from "@/lib/agent/runtime"
 import { describeSetting, getSetting } from "@/lib/config"
 import {
   harnessAvailability,
@@ -39,7 +39,7 @@ import { getCustomPrices, getMonthlyBudget, startOfMonth } from "@/lib/spend"
 import { isWebConfigured } from "@/lib/web"
 import { getUpdateInfo, updateChecksEnabled } from "@/lib/updates"
 import { desktopNotificationsEnabled } from "@/lib/desktop-notify"
-import { ensureCanonicalAgentThread } from "@/lib/workers"
+import { ensureCanonicalAgentThread, ensureCanonicalSquadThread } from "@/lib/workers"
 import { isWorkstationConfigured } from "@/lib/workstation"
 import { version } from "@/package.json"
 
@@ -82,58 +82,22 @@ export function getRecentThreads(limit = 40) {
 
 export type RecentThread = ReturnType<typeof getRecentThreads>[number]
 
-const AGENT_THREADS_SHOWN = 20
-
-// Everything the shell needs: who exists, where their latest thread is,
-// and which of them are working right now
+// Everything the shell needs: who exists, where their one chat is, and
+// which of them are working right now
 export function getNavigation() {
   const agentRows = getAgents()
   const squadRows = getSquads()
-  const threadRows = db
-    .select({
-      id: threads.id,
-      agentId: threads.agentId,
-      squadId: threads.squadId,
-      title: threads.title,
-      preview: threads.preview,
-      activeAt: threads.activeAt,
-      archivedAt: threads.archivedAt,
-    })
-    .from(threads)
-    .orderBy(desc(threads.activeAt))
-    .all()
 
   const running = new Set(activeThreadIds())
-  const latest = new Map<string, string>()
   const busy = new Set<string>()
-  // Each bot's recent threads, newest first
-  const agentThreads = new Map<
-    string,
-    {
-      id: string
-      title: string | null
-      preview: string | null
-      activeAt: string
-      archivedAt: string | null
-    }[]
-  >()
-  for (const thread of threadRows) {
-    const owner = thread.agentId ?? thread.squadId
-    if (!owner) continue
-    if (!latest.has(owner)) latest.set(owner, thread.id)
-    if (running.has(thread.id)) busy.add(owner)
-    if (thread.agentId) {
-      const list = agentThreads.get(thread.agentId) ?? []
-      if (list.length < AGENT_THREADS_SHOWN) {
-        list.push({
-          id: thread.id,
-          title: thread.title,
-          preview: thread.preview,
-          activeAt: thread.activeAt.toISOString(),
-          archivedAt: thread.archivedAt?.toISOString() ?? null,
-        })
-        agentThreads.set(thread.agentId, list)
-      }
+  if (running.size > 0) {
+    for (const thread of db
+      .select({ id: threads.id, agentId: threads.agentId, squadId: threads.squadId })
+      .from(threads)
+      .where(inArray(threads.id, [...running]))
+      .all()) {
+      const owner = thread.agentId ?? thread.squadId
+      if (owner) busy.add(owner)
     }
   }
 
@@ -160,8 +124,7 @@ export function getNavigation() {
       avatarUrl: agent.avatarUrl,
       keepOnDesktop: agent.keepOnDesktop,
       permissionMode: agent.permissionMode,
-      threads: agentThreads.get(agent.id) ?? [],
-      // One agent, one session: its canonical thread
+      // Each bot keeps one ongoing chat
       latestThreadId: ensureCanonicalAgentThread(agent.id).id,
       busy: busy.has(agent.id),
       workingCount: working.get(agent.id) ?? 0,
@@ -171,14 +134,8 @@ export function getNavigation() {
       name: squad.name,
       agentIds: squad.agents.map((agent) => agent.id),
       glyphs: squad.agents.map((agent) => agent.glyph),
-      latestThreadId: latest.get(squad.id) ?? null,
+      latestThreadId: ensureCanonicalSquadThread(squad.id).id,
       busy: busy.has(squad.id),
-    })),
-    threads: threadRows.slice(0, 60).map((thread) => ({
-      ...thread,
-      activeAt: thread.activeAt.toISOString(),
-      archivedAt: thread.archivedAt?.toISOString() ?? null,
-      busy: running.has(thread.id),
     })),
   }
 }
@@ -186,7 +143,6 @@ export function getNavigation() {
 export type Navigation = ReturnType<typeof getNavigation>
 export type NavAgent = Navigation["agents"][number]
 export type NavSquad = Navigation["squads"][number]
-export type NavThread = Navigation["threads"][number]
 
 /* ───────────────────────────── threads ──────────────────────────── */
 
@@ -211,32 +167,15 @@ export function getThread(threadId: string) {
       ? [thread.agent]
       : []
   if (members.length === 0) return null
-  return { ...thread, members, messages: loadMessages(threadId) }
+  // A long chat opens on its latest messages; older ones load on scroll
+  return {
+    ...thread,
+    members,
+    messages: loadMessages(threadId, { limit: MESSAGE_PAGE_SIZE }),
+  }
 }
 
 export type ThreadView = NonNullable<ReturnType<typeof getThread>>
-
-export function getThreadsFor(owner: { agentId?: string; squadId?: string }) {
-  const where = owner.agentId
-    ? eq(threads.agentId, owner.agentId)
-    : eq(threads.squadId, owner.squadId ?? "")
-  return db
-    .select({
-      id: threads.id,
-      title: threads.title,
-      preview: threads.preview,
-      activeAt: threads.activeAt,
-    })
-    .from(threads)
-    .where(where)
-    .orderBy(desc(threads.activeAt))
-    .limit(50)
-    .all()
-}
-
-export function getLatestThreadId(owner: { agentId?: string; squadId?: string }) {
-  return getThreadsFor(owner)[0]?.id ?? null
-}
 
 // A bot's private memory (level 1), newest first
 export function getMemories(agentId: string) {

@@ -189,13 +189,12 @@ describe("cache-backed Activity / Files / Issues", () => {
     expect(ISSUE_WORKERS_CACHE_KEY).toBe("workers:all")
   })
 
-  it("ActivityPanel polls only while visible and prefetches thread links", () => {
+  it("ActivityPanel polls only while visible and lists no thread links", () => {
     const source = code("components/workbench/activity-panel.tsx")
     expect(source).toContain('document.visibilityState === "visible"')
     expect(source).toContain("POLL_INTERVAL_MS = 4000")
-    expect(source).toContain("router.prefetch(href)")
-    expect(source).toMatch(/onMouseEnter=\{\(\) => onPrefetch\?\.\(href\)\}/)
-    expect(source).toMatch(/onFocus=\{\(\) => onPrefetch\?\.\(href\)\}/)
+    // One ongoing chat per bot: the panel has no Threads section to prefetch
+    expect(source).not.toContain("onPrefetch")
   })
 
   it("keeps per-agent workers cached across agent switches (A → B → A)", async () => {

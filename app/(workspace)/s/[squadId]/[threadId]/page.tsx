@@ -1,21 +1,17 @@
-import type { Metadata } from "next"
+import { redirect } from "next/navigation"
 
-import { ThreadPage } from "@/components/thread/thread-page"
-import { getThread } from "@/queries/workspace"
-
-type Params = { params: Promise<{ squadId: string; threadId: string }> }
-
-export async function generateMetadata({ params }: Params): Promise<Metadata> {
-  const { threadId } = await params
-  const thread = getThread(threadId)
-  return {
-    title: thread?.squad
-      ? `${thread.squad.name} · ${thread.title ?? "New thread"}`
-      : "Thread",
-  }
+type Params = {
+  params: Promise<{ squadId: string; threadId: string }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }
 
-export default async function Page({ params }: Params) {
-  const { squadId, threadId } = await params
-  return <ThreadPage threadId={threadId} owner={{ squadId }} />
+// Each squad keeps one ongoing chat: old thread links open it
+export default async function Page({ params, searchParams }: Params) {
+  const { squadId } = await params
+  const query = new URLSearchParams(
+    Object.entries(await searchParams).flatMap(([key, value]) =>
+      [value ?? []].flat().map((v) => [key, v])
+    )
+  ).toString()
+  redirect(`/s/${encodeURIComponent(squadId)}${query ? `?${query}` : ""}`)
 }

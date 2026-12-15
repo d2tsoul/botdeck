@@ -1,4 +1,4 @@
-import { and, desc, eq, notInArray, sql, type SQL } from "drizzle-orm"
+import { and, desc, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
 
@@ -86,20 +86,51 @@ export const updateWorkerSchema = z
 export type CreateWorkerInput = z.input<typeof createWorkerSchema>
 export type UpdateWorkerInput = z.input<typeof updateWorkerSchema>
 
-const workerThreadIds = (db: DB) =>
+// The database or a transaction on it
+type Queryable = Pick<DB, "select" | "insert">
+
+const workerThreadIds = (db: Queryable) =>
   db.select({ id: workerSessions.threadId }).from(workerSessions)
 
-// The agent's one main session: its latest thread that no worker owns
-export function ensureCanonicalAgentThread(agentId: string, db: DB = defaultDb): Thread {
+// The one ongoing chat of an agent or a squad: its latest thread that no
+// worker owns and that was not merged into another
+function ensureCanonicalThread(
+  owner: { agentId: string } | { squadId: string },
+  db: Queryable
+): Thread {
+  const ownedBy =
+    "agentId" in owner
+      ? eq(threads.agentId, owner.agentId)
+      : and(eq(threads.squadId, owner.squadId), isNull(threads.agentId))
   const existing = db
     .select()
     .from(threads)
-    .where(and(eq(threads.agentId, agentId), notInArray(threads.id, workerThreadIds(db))))
+    .where(
+      and(
+        ownedBy,
+        isNull(threads.mergedIntoThreadId),
+        notInArray(threads.id, workerThreadIds(db))
+      )
+    )
     .orderBy(desc(threads.activeAt), desc(sql`rowid`))
     .limit(1)
     .get()
   if (existing) return existing
-  return db.insert(threads).values({ agentId }).returning().get()
+  return db.insert(threads).values(owner).returning().get()
+}
+
+export function ensureCanonicalAgentThread(
+  agentId: string,
+  db: Queryable = defaultDb
+): Thread {
+  return ensureCanonicalThread({ agentId }, db)
+}
+
+export function ensureCanonicalSquadThread(
+  squadId: string,
+  db: Queryable = defaultDb
+): Thread {
+  return ensureCanonicalThread({ squadId }, db)
 }
 
 function selectWorkers(db: DB, where?: SQL) {

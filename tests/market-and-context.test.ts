@@ -507,7 +507,7 @@ describe("Thread Context API & Compact summarization", () => {
     expect(after.total).toBeLessThan(before.total)
     expect(after.breakdown.chat).toBeLessThan(before.breakdown.chat)
 
-    // Most recent 4 messages remain intact, preceded by 1 summary checkpoint
+    // Most recent 4 messages remain intact after 1 summary checkpoint
     const remaining = db
       .select()
       .from(schema.messages)
@@ -515,14 +515,26 @@ describe("Thread Context API & Compact summarization", () => {
       .orderBy(asc(schema.messages.createdAt), asc(sql`rowid`))
       .all()
 
-    expect(remaining).toHaveLength(5)
-    expect(remaining[0].id).toBe(after.summaryId)
-    expect(remaining.slice(1).map((m) => m.id)).toEqual([
+    // No row is deleted: the older 4 stay on screen, marked as folded into the
+    // summary, which sits between them and the 4 kept messages
+    expect(remaining).toHaveLength(9)
+    expect(remaining.map((m) => m.id)).toEqual([
+      "msg_01",
+      "msg_02",
+      "msg_03",
+      "msg_04",
+      after.summaryId,
       "msg_05",
       "msg_06",
       "msg_07",
       "msg_08",
     ])
+    for (const row of remaining.slice(0, 4)) {
+      expect(row.metadata).toMatchObject({ compactedInto: after.summaryId })
+    }
+    for (const row of remaining.slice(5)) {
+      expect(row.metadata?.compactedInto).toBeUndefined()
+    }
 
     // Bot memory updated with compaction note
     const botMemories = db

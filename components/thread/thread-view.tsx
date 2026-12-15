@@ -18,7 +18,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { threadMessages } from "@/actions/threads"
+import { olderMessages, threadMessages } from "@/actions/threads"
 import { CopyErrorButton } from "@/components/error-reporter"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
@@ -113,6 +113,9 @@ export const DEFAULT_COMPOSER_MODEL = "harness:claude/claude-opus-5-5"
 type MiddleMode = "chat" | "issues"
 
 // Transcript cache: revisiting a thread or worker session renders instantly
+// How many messages a long chat opens on (the server's MESSAGE_PAGE_SIZE)
+export const MESSAGE_PAGE_SIZE = 100
+
 export function threadMessagesKey(threadId: string): string {
   return `thread-messages:${threadId}`
 }
@@ -795,10 +798,28 @@ function ChatSession({
       ? { harness: errorHarness, modelLabel: labelForModelSpec(selectedModel) }
       : null)
 
+  // A long chat opens on its latest page; scrolling to the top prepends the
+  // page before it until there is none left
+  const [hasOlder, setHasOlder] = React.useState(
+    initialMessages.length >= MESSAGE_PAGE_SIZE
+  )
+  const firstId = messages[0]?.id
+  const loadOlder = React.useCallback(async () => {
+    if (!firstId) return
+    const older = (await olderMessages(threadId, firstId)) as XirynMessage[]
+    if (older.length < MESSAGE_PAGE_SIZE) setHasOlder(false)
+    if (older.length === 0) return
+    setMessages((current) => {
+      const known = new Set(current.map((message) => message.id))
+      return [...older.filter((message) => !known.has(message.id)), ...current]
+    })
+  }, [threadId, firstId, setMessages])
+
   return (
     <TakeoverContext value={takeoverControl}>
       <div className="flex h-full min-h-0 flex-col">
         <Transcript
+          onLoadOlder={hasOlder ? loadOlder : undefined}
           messages={messages}
           members={members}
           status={chatStatus}

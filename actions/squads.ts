@@ -9,9 +9,9 @@ import {
   squadInputSchema,
   squadMembers,
   squads,
-  threads,
   type SquadInput,
 } from "@/db/schema"
+import { ensureCanonicalSquadThread } from "@/lib/workers"
 
 function validate(values: SquadInput) {
   const data = squadInputSchema.parse(values)
@@ -36,12 +36,8 @@ export async function createSquad(values: SquadInput) {
         agentIds.map((agentId, position) => ({ squadId: squad.id, agentId, position }))
       )
       .run()
-    const [thread] = tx
-      .insert(threads)
-      .values({ squadId: squad.id })
-      .returning({ id: threads.id })
-      .all()
-    return { squad, threadId: thread.id }
+    // The squad's one ongoing chat
+    return { squad, threadId: ensureCanonicalSquadThread(squad.id, tx).id }
   })
   revalidatePath("/", "layout")
   return result

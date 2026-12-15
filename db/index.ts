@@ -5,6 +5,8 @@ import Database from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
 
+import { mergeIntoOneChat } from "@/lib/one-chat"
+
 import * as schema from "./schema"
 
 // Everything Xiryn stores lives in one directory on your machine
@@ -35,6 +37,9 @@ function open() {
       "migrations"
     ),
   })
+  // Folds every bot's and squad's old threads into its one chat; a no-op
+  // once done
+  mergeIntoOneChat(db)
 
   return { sqlite, db }
 }

@@ -44,6 +44,14 @@ export const CONTEXT_KINDS: readonly ContextKindMeta[] = [
 
 export const DEFAULT_CONTEXT_LIMIT = 200_000
 
+// Past this share of the limit the meter warns, and with auto-compact on the
+// chat compacts itself after the turn (AUTO_COMPACT_RATIO in lib/agent/context)
+export const CONTEXT_WARNING_RATIO = 0.8
+
+export function isContextWarning(data: { total: number; limit: number }): boolean {
+  return data.limit > 0 && data.total >= CONTEXT_WARNING_RATIO * data.limit
+}
+
 const EMPTY_DATA: ContextMeterData = {
   threadId: null,
   limit: DEFAULT_CONTEXT_LIMIT,
@@ -192,6 +200,7 @@ export function ContextMeterCard({
     <section
       aria-label="Context"
       data-hot={activeKindId ?? undefined}
+      data-warning={isContextWarning(data) || undefined}
       onPointerLeave={() => setHot(null)}
       className={cn(
         "gh-meter w-[296px] rounded-[20px] bg-[var(--surface,#1A1A1D)] p-4 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[13px] text-[var(--ink,#F2F2F3)] select-none",

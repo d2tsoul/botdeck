@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache"
 import { z } from "zod"
 
 import { db } from "@/db"
-import { agentInputSchema, agents, squadMembers, squads, threads } from "@/db/schema"
+import { agentInputSchema, agents, squadMembers, squads } from "@/db/schema"
 import { getAgentTemplate, squadTemplates } from "@/lib/templates"
+import { ensureCanonicalAgentThread, ensureCanonicalSquadThread } from "@/lib/workers"
 
 const templateIdSchema = z.string().trim().min(1).max(40)
 
 // Creates a ready-made squad: its agents (reusing any already made from the
-// same template), the squad and a first thread. Returns where to go.
+// same template), the squad and its one chat. Returns where to go.
 export async function createSquadFromTemplate(id: string) {
   const template = squadTemplates.find((t) => t.id === templateIdSchema.parse(id))
   if (!template) throw new Error("Unknown squad template")
@@ -36,7 +37,7 @@ export async function createSquadFromTemplate(id: string) {
         .values({ ...values, model: null })
         .returning({ id: agents.id })
         .all()
-      tx.insert(threads).values({ agentId: agent.id }).run()
+      ensureCanonicalAgentThread(agent.id, tx)
       return agent.id
     })
 
@@ -46,12 +47,8 @@ export async function createSquadFromTemplate(id: string) {
         memberIds.map((agentId, position) => ({ squadId: squad.id, agentId, position }))
       )
       .run()
-    const [thread] = tx
-      .insert(threads)
-      .values({ squadId: squad.id })
-      .returning({ id: threads.id })
-      .all()
-    return `/s/${squad.id}/${thread.id}`
+    ensureCanonicalSquadThread(squad.id, tx)
+    return `/s/${squad.id}`
   })
 
   revalidatePath("/", "layout")

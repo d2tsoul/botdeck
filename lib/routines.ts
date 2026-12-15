@@ -2,17 +2,11 @@ import { and, eq, lte } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { db } from "@/db"
-import {
-  routineRuns,
-  routines,
-  threads,
-  turns,
-  type Routine,
-  type RoutineRun,
-} from "@/db/schema"
+import { routineRuns, routines, turns, type Routine, type RoutineRun } from "@/db/schema"
 import { startTurn, subscribe, TurnError } from "@/lib/agent/runtime"
 import type { XirynMessage } from "@/lib/agent/tools"
 import { nextRun } from "@/lib/schedule"
+import { ensureCanonicalAgentThread, ensureCanonicalSquadThread } from "@/lib/workers"
 
 // Runs routines when they're due. Xiryn has to be running for that: a run
 // missed by a few hours (the computer was asleep) still happens when it's
@@ -45,32 +39,18 @@ function updateRun(id: string, values: Partial<RoutineRun>) {
   db.update(routineRuns).set(values).where(eq(routineRuns.id, id)).run()
 }
 
-// The routine's own thread, made again if it was deleted
+// A routine runs in its owner's one chat
 function threadFor(routine: Routine) {
-  if (
-    routine.threadId &&
-    db
-      .select({ id: threads.id })
-      .from(threads)
-      .where(eq(threads.id, routine.threadId))
-      .get()
-  ) {
-    return routine.threadId
-  }
-  const [thread] = db
-    .insert(threads)
-    .values({ agentId: routine.agentId, squadId: routine.squadId, title: routine.name })
-    .returning({ id: threads.id })
-    .all()
-  update(routine.id, { threadId: thread.id })
-  return thread.id
+  const threadId = routine.squadId
+    ? ensureCanonicalSquadThread(routine.squadId).id
+    : ensureCanonicalAgentThread(routine.agentId!).id
+  if (routine.threadId !== threadId) update(routine.id, { threadId })
+  return threadId
 }
 
 export function threadHref(routine: Pick<Routine, "agentId" | "squadId" | "threadId">) {
   if (!routine.threadId) return null
-  return routine.squadId
-    ? `/s/${routine.squadId}/${routine.threadId}`
-    : `/a/${routine.agentId}/${routine.threadId}`
+  return routine.squadId ? `/s/${routine.squadId}` : `/a/${routine.agentId}`
 }
 
 // Starts a run and returns its thread once the agent is on it; the run

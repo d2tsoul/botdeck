@@ -14,7 +14,7 @@ import { useWorkspace } from "@/components/workspace/context"
 import { toast } from "@/components/ui/toast"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
 import { cn } from "@/lib/utils"
-import type { NavAgent, Navigation, NavThread } from "@/queries/workspace"
+import type { NavAgent, Navigation } from "@/queries/workspace"
 
 export const SIDEBAR_COLLAPSED_WIDTH = 68
 export const SIDEBAR_COLLAPSE_THRESHOLD = 132
@@ -108,17 +108,14 @@ export function botSubtitle(agent: Pick<NavAgent, "glyph" | "role">): string {
 const matches = (query: string, ...values: (string | null | undefined)[]) =>
   values.some((value) => value?.toLowerCase().includes(query))
 
-// The search field filters bots by name or role and threads by title
-export function filterSidebar<
-  A extends Pick<NavAgent, "name" | "role">,
-  T extends Pick<NavThread, "title">,
->(agents: A[], threads: T[], rawQuery: string): { agents: A[]; threads: T[] } {
+// The search field filters bots by name or role
+export function filterSidebar<A extends Pick<NavAgent, "name" | "role">>(
+  agents: A[],
+  rawQuery: string
+): { agents: A[] } {
   const query = rawQuery.trim().toLowerCase()
-  if (!query) return { agents, threads: [] }
-  return {
-    agents: agents.filter((agent) => matches(query, agent.name, agent.role)),
-    threads: threads.filter((thread) => matches(query, thread.title)),
-  }
+  if (!query) return { agents }
+  return { agents: agents.filter((agent) => matches(query, agent.name, agent.role)) }
 }
 
 // Resolve the active thread from the current route so ContextMeter's
@@ -493,8 +490,7 @@ export const Sidebar = React.memo(function Sidebar({
   const toggleCollapsed = () =>
     writeStoredLayout({ width: layout.width, collapsed: !layout.collapsed })
 
-  const results = filterSidebar(nav.agents, nav.threads, query)
-  const searching = query.trim().length > 0
+  const results = filterSidebar(nav.agents, query)
 
   // 1 Agent = 1 Session: return the middle view from any open worker dialogue
   const handleSelectAgent = React.useCallback(
@@ -591,7 +587,7 @@ export const Sidebar = React.memo(function Sidebar({
               value={query}
               onValueChange={setQuery}
               expandedWidth={searchWidth}
-              placeholder="Search bots and threads"
+              placeholder="Search bots"
             />
             {!searchOpen && (
               <button
@@ -638,30 +634,6 @@ export const Sidebar = React.memo(function Sidebar({
             ))
           )}
         </div>
-
-        {searching && (
-          <div className="gh-rows">
-            <h2 className="gh-section-title">Threads</h2>
-            {results.threads.length === 0 ? (
-              <p className="gh-row-sub px-2">No threads match.</p>
-            ) : (
-              results.threads.slice(0, 12).map((thread) => (
-                <Link
-                  key={thread.id}
-                  href={
-                    thread.agentId
-                      ? `/a/${thread.agentId}/${thread.id}`
-                      : `/s/${thread.squadId}/${thread.id}`
-                  }
-                  onClick={onNavigate}
-                  className="gh-row truncate"
-                >
-                  <span className="truncate">{thread.title || "Untitled thread"}</span>
-                </Link>
-              ))
-            )}
-          </div>
-        )}
       </nav>
 
       <div className="flex shrink-0 flex-col gap-3">

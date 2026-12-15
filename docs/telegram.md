@@ -66,12 +66,13 @@ From now on that account is the only one the bot will answer.
 
 ## 4 · Use it
 
-Just write to the bot like you'd write to an agent in the app.
+Just write to the bot like you'd write to an agent in the app. Each agent
+and squad keeps one ongoing chat, the same one you see in the app, so there
+is nothing to start fresh.
 
 | Command   | What it does                                                   |
 | --------- | -------------------------------------------------------------- |
 | `/agents` | Pick the agent or squad you're talking to (tap a button)       |
-| `/new`    | Start a fresh thread with the current agent or squad           |
 | `/stop`   | Interrupt the agent mid-task                                   |
 | `/status` | Who you're talking to, which model, whether a turn is running |
 | `/help`   | Quick reference                                                |

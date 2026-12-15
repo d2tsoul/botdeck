@@ -178,7 +178,7 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
         language: "English",
         returnSends: true,
         showTodoList: true,
-        autoCompact: false,
+        autoCompact: true,
       },
       voice: {
         elevenLabsApiKey: { set: false, masked: null },

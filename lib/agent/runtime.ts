@@ -14,7 +14,7 @@ import {
 import fs from "node:fs"
 import path from "node:path"
 
-import { asc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { DATA_DIR, db } from "@/db"
@@ -47,6 +47,7 @@ import {
   type XirynMessage,
   type ToolEnv,
 } from "@/lib/agent/tools"
+import { autoCompactThread, isModelInput } from "@/lib/agent/context"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
 import type { EffortLevel } from "@/lib/harnesses/models"
@@ -372,6 +373,11 @@ function finish(run: Run) {
     } catch {}
   }
   run.listeners.clear()
+  try {
+    autoCompactThread(run.threadId)
+  } catch (error) {
+    console.error("[xiryn] auto-compact failed:", error)
+  }
   // Late reconnects get a 204 and read the saved message instead
   setTimeout(() => {
     if (runs.get(run.threadId) === run) runs.delete(run.threadId)
@@ -410,13 +416,38 @@ function loadThread(threadId: string) {
   return thread
 }
 
-export function loadMessages(threadId: string) {
-  const rows = db
+// A long chat opens on its latest messages; older ones load on scroll
+export const MESSAGE_PAGE_SIZE = 100
+
+// The thread's messages, oldest first. With a limit, only the latest ones
+// (before `beforeId` when given).
+export function loadMessages(
+  threadId: string,
+  page: { limit?: number; beforeId?: string } = {}
+) {
+  const where = [eq(messages.threadId, threadId)]
+  if (page.beforeId) {
+    const before = db
+      .select({ createdAt: messages.createdAt, rowid: sql<number>`rowid` })
+      .from(messages)
+      .where(and(eq(messages.id, page.beforeId), eq(messages.threadId, threadId)))
+      .get()
+    if (!before) return []
+    where.push(
+      sql`(${messages.createdAt}, rowid) < (${before.createdAt.getTime()}, ${before.rowid})`
+    )
+  }
+  const query = db
     .select()
     .from(messages)
-    .where(eq(messages.threadId, threadId))
-    .orderBy(asc(messages.createdAt))
-    .all()
+    .where(and(...where))
+  const rows = page.limit
+    ? query
+        .orderBy(desc(messages.createdAt), desc(sql`rowid`))
+        .limit(page.limit)
+        .all()
+        .reverse()
+    : query.orderBy(asc(messages.createdAt), asc(sql`rowid`)).all()
   return rows.map(
     (row) =>
       ({
@@ -1180,7 +1211,9 @@ export async function startTurn({
 
   try {
     const initialMessages = await convertToModelMessages(
-      inlineUploads(splitSteers(pruneScreens(frameRoutineRuns(history)))),
+      inlineUploads(
+        splitSteers(pruneScreens(frameRoutineRuns(history.filter(isModelInput))))
+      ),
       { tools, ignoreIncompleteToolCalls: true }
     )
     const result = streamText({

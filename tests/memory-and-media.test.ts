@@ -50,7 +50,10 @@ vi.mock("@/lib/workstation", () => ({
 
 const { createAgent, updateAgent } = await import("@/actions/agents")
 const memory = await import("@/actions/memory")
-const { clearAllThreads, createAgentThread } = await import("@/actions/threads")
+const { clearAllThreads } = await import("@/actions/threads")
+// An older install's extra thread (before each bot kept one chat)
+const createAgentThread = async (agentId: string) =>
+  current.conn!.db.insert(schema.threads).values({ agentId }).returning().get().id
 const { greetingText, memoryPrompt } = await import("@/lib/agent/instructions")
 const { POST: upload } = await import("@/app/api/uploads/route")
 const { GET: media } = await import("@/app/api/media/[...path]/route")

@@ -6,7 +6,6 @@ import {
   ActivityIcon,
   BugIcon,
   HomeIcon,
-  MessageSquareIcon,
   PlusIcon,
   SettingsIcon,
   SparklesIcon,
@@ -74,13 +73,7 @@ export function CommandPalette() {
                 <CommandItem
                   key={agent.id}
                   value={`agent ${agent.name} ${agent.role}`}
-                  onSelect={() =>
-                    go(
-                      agent.latestThreadId
-                        ? `/a/${agent.id}/${agent.latestThreadId}`
-                        : `/a/${agent.id}`
-                    )
-                  }
+                  onSelect={() => go(`/a/${agent.id}`)}
                 >
                   <Glyph seed={agent.glyph} className="size-5" />
                   <span className="truncate">{agent.name}</span>
@@ -97,36 +90,10 @@ export function CommandPalette() {
                 <CommandItem
                   key={squad.id}
                   value={`squad ${squad.name}`}
-                  onSelect={() =>
-                    go(
-                      squad.latestThreadId
-                        ? `/s/${squad.id}/${squad.latestThreadId}`
-                        : `/s/${squad.id}`
-                    )
-                  }
+                  onSelect={() => go(`/s/${squad.id}`)}
                 >
                   <SquadGlyph seeds={squad.glyphs} className="size-5" />
                   {squad.name}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )}
-          {nav.threads.length > 0 && (
-            <CommandGroup heading="Threads">
-              {nav.threads.slice(0, 20).map((thread) => (
-                <CommandItem
-                  key={thread.id}
-                  value={`thread ${thread.title ?? ""} ${thread.preview ?? ""} ${thread.id}`}
-                  onSelect={() =>
-                    go(
-                      thread.agentId
-                        ? `/a/${thread.agentId}/${thread.id}`
-                        : `/s/${thread.squadId}/${thread.id}`
-                    )
-                  }
-                >
-                  <MessageSquareIcon className="text-muted-foreground" />
-                  <span className="truncate">{thread.title ?? "New thread"}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

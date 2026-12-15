@@ -1,22 +1,18 @@
-import { notFound, redirect } from "next/navigation"
+import { eq } from "drizzle-orm"
+import { notFound } from "next/navigation"
 
-import { StartThread } from "@/components/thread/start-thread"
-import { getLatestThreadId, getSquads } from "@/queries/workspace"
+import { ThreadPage } from "@/components/thread/thread-page"
+import { db } from "@/db"
+import { squads } from "@/db/schema"
+import { ensureCanonicalSquadThread } from "@/lib/workers"
 
+// Each squad keeps one ongoing chat: the squad's page is that chat
 export default async function Page({ params }: { params: Promise<{ squadId: string }> }) {
   const { squadId } = await params
-  const squad = getSquads().find((s) => s.id === squadId)
+  const squad = db.select().from(squads).where(eq(squads.id, squadId)).get()
   if (!squad) notFound()
 
-  const latest = getLatestThreadId({ squadId })
-  if (latest) redirect(`/s/${squadId}/${latest}`)
-
   return (
-    <StartThread
-      owner={{ squadId }}
-      name={squad.name}
-      subtitle={squad.agents.map((a) => a.name).join(" · ")}
-      glyphs={squad.agents.map((a) => a.glyph)}
-    />
+    <ThreadPage threadId={ensureCanonicalSquadThread(squadId).id} owner={{ squadId }} />
   )
 }

@@ -5,42 +5,13 @@ import { revalidatePath } from "next/cache"
 import { z } from "zod"
 
 import { db } from "@/db"
-import { agents, squads, threads } from "@/db/schema"
-import { loadMessages, stopRun, stopRunAndWait } from "@/lib/agent/runtime"
-
-export async function createThread(owner: { agentId?: string; squadId?: string }) {
-  if (owner.agentId) {
-    const agent = db
-      .select({ id: agents.id })
-      .from(agents)
-      .where(eq(agents.id, owner.agentId))
-      .get()
-    if (!agent) throw new Error("Agent not found")
-  } else if (owner.squadId) {
-    const squad = db
-      .select({ id: squads.id })
-      .from(squads)
-      .where(eq(squads.id, owner.squadId))
-      .get()
-    if (!squad) throw new Error("Squad not found")
-  } else {
-    throw new Error("A thread belongs to an agent or a squad")
-  }
-
-  const [thread] = db
-    .insert(threads)
-    .values({ agentId: owner.agentId ?? null, squadId: owner.squadId ?? null })
-    .returning({ id: threads.id })
-    .all()
-  revalidatePath("/", "layout")
-  return thread.id
-}
-
-// A new conversation with one bot. Its memory comes along: bot memory is
-// shared across all of a bot's threads.
-export async function createAgentThread(agentId: string) {
-  return createThread({ agentId: z.string().min(1).parse(agentId) })
-}
+import { threads } from "@/db/schema"
+import {
+  loadMessages,
+  MESSAGE_PAGE_SIZE,
+  stopRun,
+  stopRunAndWait,
+} from "@/lib/agent/runtime"
 
 // Settings → Data → Clear all threads. Agents and their memory stay.
 export async function clearAllThreads() {
@@ -55,6 +26,14 @@ export async function clearAllThreads() {
 // elsewhere (Telegram, an answered request)
 export async function threadMessages(threadId: string) {
   return loadMessages(z.string().min(1).parse(threadId))
+}
+
+// The page of messages before `beforeId`, for a long chat scrolled to the top
+export async function olderMessages(threadId: string, beforeId: string) {
+  return loadMessages(z.string().min(1).parse(threadId), {
+    beforeId: z.string().min(1).parse(beforeId),
+    limit: MESSAGE_PAGE_SIZE,
+  })
 }
 
 // The pages showing one thread. A title or message change only touches these,
@@ -88,23 +67,6 @@ export async function renameThread(threadId: string, title: string) {
 export async function deleteThread(threadId: string) {
   stopRun(threadId)
   db.delete(threads).where(eq(threads.id, threadId)).run()
-  revalidatePath("/", "layout")
-}
-
-// Swipe left on a thread: hide it from Threads under "Archived (N)"
-export async function archiveThread(threadId: string) {
-  setArchived(threadId, new Date())
-}
-
-export async function unarchiveThread(threadId: string) {
-  setArchived(threadId, null)
-}
-
-function setArchived(threadId: string, archivedAt: Date | null) {
-  db.update(threads)
-    .set({ archivedAt })
-    .where(eq(threads.id, z.string().min(1).parse(threadId)))
-    .run()
   revalidatePath("/", "layout")
 }
 
