@@ -162,7 +162,7 @@ Loopback alone isn't enough, though: containers reach it through Docker. So `pro
 
 Scripts on this Mac (the orchestrator first) use the local API token instead (`lib/local-api-token.ts`):
 - A random token lives in `data/api.token` (or `$XIRYN_DATA_DIR/api.token`), mode `600`. `instrumentation.ts` makes it at boot; it is never logged.
-- A script sends it as `Authorization: Bearer <token>`. `proxy.ts` accepts it only for paths under `LOCAL_API_PREFIXES` (`/api/issues`, including `/api/issues/events`, and `/api/workers`). Anywhere else the header is ignored and the browser cookie is still required. A missing, wrong or non-Bearer token on those paths gets a 401 with `{ "error": "Invalid or missing local API token." }`. The Host and Origin checks still apply.
+- A script sends it as `Authorization: Bearer <token>`. `proxy.ts` accepts it only for paths under `LOCAL_API_PREFIXES` (`/api/issues`, including `/api/issues/events`, `/api/workers` and `/api/milestones`). Anywhere else the header is ignored and the browser cookie is still required. A missing, wrong or non-Bearer token on those paths gets a 401 with `{ "error": "Invalid or missing local API token." }`. The Host and Origin checks still apply.
 - Settings → General shows it masked, with **Copy** and **Regenerate**. Regenerate writes a new token and the old one stops working at once: the proxy reads the file on every check.
 - Like `browser.key`, it lives in the data directory, which is never mounted into an agent's workstation, passed to Docker as an env var, or reachable from an agent tool.
 
