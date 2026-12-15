@@ -31,10 +31,11 @@ import {
 } from "@/components/thread/composer"
 import {
   AgentMessage,
-  BOT_BUBBLE_CLASS,
+  BOT_MESSAGE_BUBBLE_CLASS,
   ChatFileCard,
   fileCardDetail,
   formatChatTimestamp,
+  MESSAGE_BUBBLE_CLASS,
   formatVoiceDuration,
   humanizeToolName,
   messageCreatedAt,
@@ -405,7 +406,9 @@ describe("Composer", () => {
   it("keeps Send and Stop in one fixed 40px slot that swaps with a short crossfade", () => {
     const src = read("components/thread/composer.tsx")
     const controls = src.slice(src.indexOf("export function ComposerSendControls"))
-    expect(controls).toMatch(/data-testid="composer-send" className="[^"]*size-10 shrink-0/)
+    expect(controls).toMatch(
+      /data-testid="composer-send" className="[^"]*size-10 shrink-0/
+    )
     expect(controls).toContain("<AnimatePresence")
     expect(controls).toContain("useReducedMotion()")
     expect(controls).toMatch(/duration: reduce \? 0 : 0\.15/)
@@ -484,12 +487,12 @@ describe("Ghost chat transcript", () => {
         streaming: false,
       })
     )
-    expect(BOT_BUBBLE_CLASS).toContain("max-w-[92%]")
-    expect(BOT_BUBBLE_CLASS).toContain("text-[17px]")
-    expect(BOT_BUBBLE_CLASS).not.toContain("bg-[#1A1A1D]")
-    expect(BOT_BUBBLE_CLASS).not.toContain("rounded-")
-    expect(BOT_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
-    expect(out).toContain(BOT_BUBBLE_CLASS)
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("w-fit max-w-[80%] min-w-0")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("self-start")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("bg-[var(--fill-strong)]")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("text-[#F2F2F3]")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
+    expect(out).toContain(BOT_MESSAGE_BUBBLE_CLASS)
     expect(out).toContain("items-start")
     expect(out).toContain("Here is the report")
   })
@@ -536,7 +539,7 @@ describe("Ghost chat transcript", () => {
     expect(out).toContain("report_condensed.md")
     expect(out).toContain('href="/api/media/report_condensed.md"')
     expect(out).toContain('src="/api/media/cat.png"')
-    expect(out.match(new RegExp(escape(BOT_BUBBLE_CLASS), "g"))).toHaveLength(1)
+    expect(out.match(new RegExp(escape(BOT_MESSAGE_BUBBLE_CLASS), "g"))).toHaveLength(1)
   })
 
   it("keeps every message cloud and file card borderless at 17px", () => {
@@ -734,5 +737,143 @@ describe("messages sent while the bot answers", () => {
   it("leaves replies without data-steer parts as they are", () => {
     const plain = reply([{ type: "text", text: "Hi" }])
     expect(splitAtSteers([plain])).toEqual([plain])
+  })
+})
+
+describe("bot reply bubble", () => {
+  const members = [{ id: "a", name: "Grok", role: "bot", glyph: "g", model: null }]
+  const count = (out: string) =>
+    out.match(new RegExp(escape(BOT_MESSAGE_BUBBLE_CLASS), "g"))?.length ?? 0
+  const bubbleOf = (out: string) => {
+    const start = out.indexOf('data-testid="bot-bubble"')
+    expect(start).toBeGreaterThan(-1)
+    // The bubble is the first child of the reply; the copy button follows it
+    const copy = out.indexOf('data-testid="message-copy"')
+    return out.slice(start, copy === -1 ? undefined : copy)
+  }
+  const render = (parts: unknown[], extra: Record<string, unknown> = {}) =>
+    html(
+      React.createElement(AgentMessage, {
+        message: { id: "b1", role: "assistant", parts } as never,
+        members,
+        streaming: false,
+        ...extra,
+      })
+    )
+
+  it("shares the bubble shape with the user bubble, in a different shade", () => {
+    expect(MESSAGE_BUBBLE_CLASS).toBe("rounded-[22px] px-4 py-2.5 text-[17px]")
+    expect(USER_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
+    expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
+    expect(USER_BUBBLE_CLASS).not.toContain("--fill-strong")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toContain("#303034")
+    expect(read("app/globals.css")).toMatch(/--fill-strong:\s*#272729/)
+  })
+
+  it("renders one bubble for a multi-step reply", () => {
+    const out = render([
+      { type: "step-start" },
+      { type: "text", text: "Checking the price." },
+      {
+        type: "tool-web_search",
+        toolCallId: "t1",
+        state: "output-available",
+        input: { query: "btc" },
+        output: "ok",
+      },
+      { type: "step-start" },
+      { type: "text", text: "BTC is up." },
+    ])
+    expect(count(out)).toBe(1)
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain("Checking the price.")
+    expect(bubble).toContain("Details")
+    expect(bubble).toContain("BTC is up.")
+  })
+
+  it("keeps squad author and delegation rows inside the one bubble", () => {
+    const squad = [
+      { id: "a", name: "Lead", role: "lead", glyph: "l", model: null },
+      { id: "b", name: "Scout", role: "research", glyph: "s", model: null },
+    ]
+    const out = html(
+      React.createElement(AgentMessage, {
+        message: {
+          id: "b2",
+          role: "assistant",
+          metadata: { agentId: "a" },
+          parts: [
+            { type: "text", text: "Handing off." },
+            {
+              type: "tool-delegate",
+              toolCallId: "d1",
+              state: "output-available",
+              input: {},
+              output: { agentId: "b" },
+            },
+            { type: "text", text: "Found it." },
+          ],
+        } as never,
+        members: squad,
+        streaming: false,
+        showAuthor: true,
+      })
+    )
+    expect(count(out)).toBe(1)
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain("Lead delegated to Scout")
+    expect(bubble).toContain(">Lead<")
+    expect(bubble).toContain(">Scout<")
+    expect(bubble).toContain("Found it.")
+  })
+
+  it("puts the copy button outside and under the bubble, only when finished", () => {
+    const parts = [{ type: "text", text: "Hi there." }]
+    const done = render(parts)
+    const bubbleAt = done.indexOf('data-testid="bot-bubble"')
+    const copyAt = done.indexOf('data-testid="message-copy"')
+    expect(copyAt).toBeGreaterThan(bubbleAt)
+    // Copy is a sibling after the bubble, not nested in it
+    expect(bubbleOf(done)).not.toContain("message-copy")
+    expect(done.slice(bubbleAt, copyAt)).toContain("Hi there.")
+    expect(render(parts, { streaming: true })).not.toContain("message-copy")
+  })
+
+  it("shows the thinking sticker inside an empty bubble while working", () => {
+    const out = render([{ type: "step-start" }], { streaming: true })
+    expect(count(out)).toBe(1)
+    expect(bubbleOf(out)).toContain('data-testid="bot-thinking"')
+  })
+
+  it("keeps the typing sticker inside the bubble while text streams", () => {
+    const out = render([{ type: "text", text: "Partial" }], { streaming: true })
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain("Partial")
+    expect(bubble).toContain('data-testid="bot-thinking"')
+  })
+
+  it("renders a clickable picture inside the bubble", () => {
+    const out = render([
+      { type: "text", text: "Here it is" },
+      { type: "file", mediaType: "image/png", url: "/api/media/cat.png" },
+    ])
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain('src="/api/media/cat.png"')
+    expect(bubble).toContain('aria-label="Open picture:')
+  })
+
+  it("renders a markdown table and a code block inside the bubble", () => {
+    const out = render([
+      {
+        type: "text",
+        text: "| a | b |\n| - | - |\n| 1 | 2 |\n\n```ts\nconst x = 1\n```",
+      },
+    ])
+    expect(count(out)).toBe(1)
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain('data-ghost-card="table"')
+    expect(bubble).toContain('data-ghost-card="code"')
+    expect(bubble).toContain("overflow-x-auto")
   })
 })

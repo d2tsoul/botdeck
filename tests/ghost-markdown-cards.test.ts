@@ -50,6 +50,8 @@ const { Markdown } = await import("@/components/thread/markdown")
 const {
   AgentMessage,
   BOT_BUBBLE_CLASS,
+  BOT_MESSAGE_BUBBLE_CLASS,
+  MESSAGE_BUBBLE_CLASS,
   splitRichAssistantText,
   splitTextWithPriceCards,
 } = await import("@/components/thread/transcript")
@@ -288,9 +290,12 @@ describe("splitRichAssistantText", () => {
   })
 })
 
-describe("flat bot prose", () => {
-  it("sits on #0E0E10 with no bubble background or border", () => {
-    expect(BOT_BUBBLE_CLASS).toContain("text-[17px]")
+describe("bot prose bubble", () => {
+  it("shares the message bubble shape on --fill-strong", () => {
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("bg-[var(--fill-strong)]")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toMatch(/\bborder\b/)
+    // The prose inside adds no second background or padding
     expect(BOT_BUBBLE_CLASS).toContain("leading-[1.55]")
     expect(BOT_BUBBLE_CLASS).toContain("text-[#F2F2F3]")
     expect(BOT_BUBBLE_CLASS).not.toMatch(/\bbg-|\bborder\b|rounded|px-4|py-3/)

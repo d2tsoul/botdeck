@@ -133,11 +133,13 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 
 /* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
 
-// Bot prose sits flat on the ground; only structured output gets a card
-export const BOT_BUBBLE_CLASS =
-  "w-full max-w-[92%] text-[17px] leading-[1.55] text-[#F2F2F3]"
-export const USER_BUBBLE_CLASS =
-  "max-w-[78%] rounded-[22px] bg-[#303034] px-4 py-2.5 text-[17px] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]"
+// One bubble shape for both sides of the chat; only the shade differs
+export const MESSAGE_BUBBLE_CLASS = "rounded-[22px] px-4 py-2.5 text-[17px]"
+export const USER_BUBBLE_CLASS = `max-w-[78%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]`
+// The whole reply (text, steps, cards, pictures) sits in one left bubble
+export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[80%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} bg-[var(--fill-strong)] text-[#F2F2F3]`
+// Prose inside the bot bubble
+export const BOT_BUBBLE_CLASS = "w-full min-w-0 leading-[1.55] text-[#F2F2F3]"
 
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
 const MONTHS = [
@@ -980,53 +982,65 @@ export function AgentMessage({
   const activeAuthor = parts[parts.length - 1]?.author
 
   return (
-    <div className="flex flex-col gap-4">
-      {parts.map((segment, i) => (
-        <div key={i} className="flex flex-col gap-2.5">
-          {segment.via && (
-            <div className="flex items-center gap-2 font-mono text-[11px] text-betelgeuse">
-              <CornerDownRightIcon className="size-3.5" />
-              {segment.via.name} delegated to {segment.author.name}
-              <span className="h-px flex-1 bg-betelgeuse/25" />
-            </div>
-          )}
-          {showAuthor && (
-            <div className="flex items-center gap-2">
-              <Glyph seed={segment.author.glyph} className="size-[22px]" />
-              <span className="text-[13px] font-semibold">{segment.author.name}</span>
-              <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                {segment.author.role}
-              </span>
-            </div>
-          )}
-          <div className={cn("text-[17px] text-[var(--ink)]", showAuthor && "pl-[30px]")}>
-            {working && i === 0 ? (
-              <div data-testid="bot-thinking">
-                <BotThinkingSticker
-                  botName={segment.author?.name}
-                  glyph={segment.author?.glyph}
-                  mode="thinking"
-                />
+    <div className="flex flex-col items-start gap-3">
+      <div data-testid="bot-bubble" className={BOT_MESSAGE_BUBBLE_CLASS}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {parts.map((segment, i) => (
+            <div key={i} className="flex min-w-0 flex-col gap-2.5">
+              {segment.via && (
+                <div className="flex items-center gap-2 font-mono text-[11px] text-betelgeuse">
+                  <CornerDownRightIcon className="size-3.5" />
+                  {segment.via.name} delegated to {segment.author.name}
+                  <span className="h-px flex-1 bg-betelgeuse/25" />
+                </div>
+              )}
+              {showAuthor && (
+                <div className="flex items-center gap-2">
+                  <Glyph seed={segment.author.glyph} className="size-[22px]" />
+                  <span className="text-[13px] font-semibold">{segment.author.name}</span>
+                  <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                    {segment.author.role}
+                  </span>
+                </div>
+              )}
+              <div
+                className={cn(
+                  "min-w-0 text-[17px] text-[var(--ink)]",
+                  showAuthor && "pl-[30px]"
+                )}
+              >
+                {working && i === 0 ? (
+                  <div data-testid="bot-thinking">
+                    <BotThinkingSticker
+                      botName={segment.author?.name}
+                      glyph={segment.author?.glyph}
+                      mode="thinking"
+                    />
+                  </div>
+                ) : (
+                  <Parts
+                    parts={segment.parts}
+                    streaming={streaming && i === parts.length - 1}
+                    awaiting={awaiting && i === parts.length - 1}
+                  />
+                )}
               </div>
-            ) : (
-              <Parts
-                parts={segment.parts}
-                streaming={streaming && i === parts.length - 1}
-                awaiting={awaiting && i === parts.length - 1}
+            </div>
+          ))}
+          {streaming && !working && (
+            <div
+              data-testid="bot-thinking"
+              className={cn("flex", showAuthor && "pl-[30px]")}
+            >
+              <BotThinkingSticker
+                botName={activeAuthor?.name}
+                glyph={activeAuthor?.glyph}
+                mode="typing"
               />
-            )}
-          </div>
+            </div>
+          )}
         </div>
-      ))}
-      {streaming && !working && (
-        <div data-testid="bot-thinking" className={cn("flex", showAuthor && "pl-[30px]")}>
-          <BotThinkingSticker
-            botName={activeAuthor?.name}
-            glyph={activeAuthor?.glyph}
-            mode="typing"
-          />
-        </div>
-      )}
+      </div>
       {!streaming && <CopyReplyButton message={message} />}
     </div>
   )
