@@ -169,6 +169,25 @@ describe("buildHarnessArgs", () => {
     const agy = buildHarnessArgs({ harness: "agy", prompt: "--output-format" })
     expect(agy.slice(-2)).toEqual(["-p", "--output-format"])
   })
+
+  it("lists each attached picture's absolute path after the agy prompt", () => {
+    const args = buildHarnessArgs({
+      harness: "agy",
+      prompt: "hi",
+      images: [{ path: "/abs/a.png", mediaType: "image/png" }],
+    })
+    expect(args.at(-1)).toBe("hi\nAttached image: /abs/a.png")
+    expect(args.at(-1)?.endsWith("hi\nAttached image: /abs/a.png")).toBe(true)
+  })
+
+  it("keeps pictures out of claude's arguments (they go in on stdin)", () => {
+    const args = buildHarnessArgs({
+      harness: "claude",
+      prompt: "hi",
+      images: [{ path: "/abs/a.png", mediaType: "image/png" }],
+    })
+    expect(args.join(" ")).not.toContain("/abs/a.png")
+  })
 })
 
 describe("buildHarnessArgs permission mode", () => {

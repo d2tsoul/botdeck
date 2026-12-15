@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport } from "ai"
+import { DefaultChatTransport, type FileUIPart } from "ai"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
@@ -681,15 +681,16 @@ function ChatSession({
   }
 
   // Returns false (keeping the draft) when the model's CLI must be installed first
-  const send = (text: string) => {
+  const send = (text: string, files: FileUIPart[] = []) => {
     if (proposeInstallFor(selectedModel)) return false
     clearError()
     // A normal send supersedes any "Couldn't steer" note (its text went back to the composer)
     setSteers((queued) => queued.filter((old) => !old.failed))
-    sendMessage(
-      { text, metadata: kind === "squad" ? { agentId: addressee.id } : undefined },
-      { body: turnBody }
-    )
+    const metadata = kind === "squad" ? { agentId: addressee.id } : undefined
+    // A message can be pictures alone, with no text part
+    sendMessage(text ? { text, files, metadata } : { files, metadata }, {
+      body: turnBody,
+    })
     setTimeout(() => router.refresh(), 400)
     return true
   }
