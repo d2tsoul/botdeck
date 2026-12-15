@@ -29,6 +29,9 @@ import {
 import { cn } from "@/lib/utils"
 
 export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
+export const STEER_HINT =
+  "Return to steer the current answer · the bot reads it mid-answer"
+export const STEER_PLACEHOLDER = "Steer the current answer…"
 export const VOICE_CALL_EVENT = "ghost:start-voice-call"
 export const GENERATE_PROMPT_PREFIX = "Generate a picture of "
 
@@ -215,6 +218,7 @@ export function Composer({
   disabled,
   onSend,
   onStop,
+  onSteer,
   members,
   addressee,
   onAddresseeChange,
@@ -235,6 +239,9 @@ export function Composer({
   // Returning false keeps the draft (e.g. a CLI must be installed first)
   onSend: (text: string) => boolean | void
   onStop: () => void
+  // While busy, Return sends here instead: a message for the running turn.
+  // Resolving false gives the text back to the composer.
+  onSteer?: (text: string) => boolean | void | Promise<boolean | void>
   members?: AgentLite[]
   addressee?: AgentLite
   onAddresseeChange?: (agentId: string) => void
@@ -295,14 +302,20 @@ export function Composer({
     ref.current?.focus()
   }
 
+  const steering = busy && !!onSteer
   const submit = () => {
     const value = text.trim()
-    if (!value || busy || disabled) return
+    if (!value || disabled || (busy && !onSteer)) return
     if (listening) {
       spokenAfter.current = null
       dictation.cancel()
     }
-    if (onSend(value) === false) return
+    if (busy) {
+      void Promise.resolve(onSteer?.(value)).then((ok) => {
+        if (ok === false)
+          setText((current) => (current ? `${value}\n\n${current}` : value))
+      })
+    } else if (onSend(value) === false) return
     setText("")
   }
 
@@ -381,7 +394,7 @@ export function Composer({
               }
             }}
             rows={1}
-            placeholder={placeholder}
+            placeholder={steering ? STEER_PLACEHOLDER : placeholder}
             disabled={disabled}
             className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
           />
@@ -454,7 +467,9 @@ export function Composer({
             ? "Transcribing…"
             : whisperDownload !== null
               ? `Downloading Whisper medium · ${whisperDownload}%`
-              : COMPOSER_HINT}
+              : steering
+                ? STEER_HINT
+                : COMPOSER_HINT}
       </span>
     </div>
   )

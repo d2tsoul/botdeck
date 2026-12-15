@@ -31,7 +31,7 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
-import { Transcript, type AgentLite } from "@/components/thread/transcript"
+import { SteerNote, Transcript, type AgentLite } from "@/components/thread/transcript"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -416,6 +416,10 @@ function EmptyThread({
 
 /* ─────────────────────────── chat session ──────────────────────── */
 
+// A steering message the bot hasn't read yet. `after`: how many messages the
+// thread had when it was sent.
+type PendingSteer = { id: string; text: string; after: number; failed?: boolean }
+
 function ChatSession({
   threadId,
   initialMessages,
@@ -471,6 +475,8 @@ function ChatSession({
     transport,
     resume: true,
     onFinish: () => {
+      // Steering the bot never read starts the next turn on the server
+      const unreadSteering = pendingSteersRef.current.some((queued) => !queued.failed)
       // The server settles the run (ledger, preview) just after the last chunk
       setTimeout(() => {
         onTurnFinished()
@@ -479,12 +485,69 @@ function ChatSession({
         if (busyRef.current) return
         void threadMessages(threadId)
           .then((saved) => {
-            if (!busyRef.current) setMessages(saved as XirynMessage[])
+            if (busyRef.current) return
+            setMessages(saved as XirynMessage[])
+            // Pick up the turn the leftover steering started
+            if (unreadSteering) return resumeStream()
           })
           .catch(() => {})
       }, 700)
     },
   })
+
+  // Messages sent to the running turn, shown as pending notes until the
+  // reply shows where the bot read them, or the next turn starts with them
+  const [steers, setSteers] = React.useState<PendingSteer[]>([])
+  const pendingSteers = React.useMemo(
+    () =>
+      steers.filter((queued) => {
+        if (queued.failed) return true
+        const read = messages.some((message) =>
+          message.parts.some(
+            (part) => part.type === "data-steer" && "id" in part && part.id === queued.id
+          )
+        )
+        if (read) return false
+        // Leftover steering comes back as the next turn's message
+        return !messages
+          .slice(queued.after)
+          .some(
+            (message) =>
+              message.role === "user" &&
+              message.parts.some(
+                (part) => part.type === "text" && part.text.includes(queued.text)
+              )
+          )
+      }),
+    [messages, steers]
+  )
+  const pendingSteersRef = React.useRef(pendingSteers)
+  React.useEffect(() => {
+    pendingSteersRef.current = pendingSteers
+  }, [pendingSteers])
+
+  // Resolves false when the turn didn't take it: the note shows it failed
+  // and the composer gets the text back
+  const steer = async (text: string) => {
+    const id = crypto.randomUUID()
+    setSteers((queued) => [
+      ...queued.filter((old) => !old.failed),
+      { id, text, after: messages.length },
+    ])
+    const ok = await fetch(api, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, text }),
+    })
+      .then((response) => response.ok)
+      .catch(() => false)
+    if (!ok) {
+      setSteers((queued) =>
+        queued.map((old) => (old.id === id ? { ...old, failed: true } : old))
+      )
+    }
+    return ok
+  }
 
   React.useEffect(() => {
     setCached(threadMessagesKey(threadId), messages)
@@ -627,6 +690,7 @@ function ChatSession({
   }
 
   const halt = () => {
+    // Unread steering isn't lost: the server starts the next turn with it
     stop()
     fetch(api, { method: "DELETE" }).finally(() => router.refresh())
   }
@@ -703,7 +767,17 @@ function ChatSession({
           isSquad={kind === "squad"}
           empty={<EmptyThread props={props} activeWorker={activeWorker} onPick={send} />}
           footer={
-            installCard ? (
+            pendingSteers.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {pendingSteers.map((queued) => (
+                  <SteerNote
+                    key={queued.id}
+                    text={queued.text}
+                    status={queued.failed ? "failed" : "pending"}
+                  />
+                ))}
+              </div>
+            ) : installCard ? (
               <HarnessInstallCard
                 key={installCard.harness}
                 harness={installCard.harness}
@@ -750,6 +824,7 @@ function ChatSession({
           busy={busy}
           onSend={send}
           onStop={halt}
+          onSteer={steer}
           members={kind === "squad" && !activeWorker ? members : undefined}
           addressee={kind === "squad" && !activeWorker ? addressee : undefined}
           onAddresseeChange={setAddresseeId}

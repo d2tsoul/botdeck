@@ -4,6 +4,7 @@ import { z } from "zod"
 import {
   getActiveRun,
   startTurn,
+  steerRun,
   stopRun,
   subscribe,
   TurnError,
@@ -92,6 +93,26 @@ export async function GET(_: Request, ctx: { params: Promise<{ threadId: string 
   const run = getActiveRun(threadId)
   if (!run) return new Response(null, { status: 204 })
   return createUIMessageStreamResponse({ stream: subscribe(run) })
+}
+
+const steerSchema = z.object({
+  text: z.string().trim().min(1).max(100_000),
+  // The client's id for the note it shows until the bot reads it
+  id: z.string().min(1).max(64).optional(),
+})
+
+// Steer the running turn: the agent reads the message before its next step,
+// or the next turn starts with it. 409 when no turn is running.
+export async function PATCH(
+  request: Request,
+  ctx: { params: Promise<{ threadId: string }> }
+) {
+  const { threadId } = await ctx.params
+  const parsed = steerSchema.safeParse(await request.json().catch(() => null))
+  if (!parsed.success) return fail("Malformed message.")
+  const steer = steerRun(threadId, parsed.data.text, parsed.data.id)
+  if (!steer) return fail("No turn is running.", 409)
+  return Response.json({ queued: true, id: steer.id }, { status: 202 })
 }
 
 // Stop the running turn. What was produced so far is kept.

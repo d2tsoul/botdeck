@@ -84,14 +84,14 @@ describe("buildHarnessArgs", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--input-format",
+      "stream-json",
       "--model",
       "claude-opus-5-5",
       "--effort",
       "medium",
       "--append-system-prompt",
       "Be brief.",
-      "--",
-      "hi",
     ])
   })
 
@@ -108,14 +108,14 @@ describe("buildHarnessArgs", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--input-format",
+      "stream-json",
       "--resume",
       SESSION,
       "--model",
       "opus",
       "--effort",
       "medium",
-      "--",
-      "next",
     ])
   })
 
@@ -159,8 +159,10 @@ describe("buildHarnessArgs", () => {
   })
 
   it("keeps a prompt that looks like a flag out of flag position", () => {
+    // claude gets its prompt over stdin, never in its arguments
     const claude = buildHarnessArgs({ harness: "claude", prompt: "--dangerously-skip" })
-    expect(claude.slice(-2)).toEqual(["--", "--dangerously-skip"])
+    expect(claude).not.toContain("--dangerously-skip")
+    expect(claude).not.toContain("--")
     const agy = buildHarnessArgs({ harness: "agy", prompt: "--output-format" })
     expect(agy.slice(-2)).toEqual(["-p", "--output-format"])
   })

@@ -310,6 +310,46 @@ export function stripLocalImageMarkdown(text: string): string {
     .trim()
 }
 
+function steerTextOf(part: Part): string | null {
+  if (part.type !== "data-steer") return null
+  const text = (part as { data?: { text?: unknown } }).data?.text
+  return typeof text === "string" ? text : null
+}
+
+// A message the person sent while the bot worked: read where it sits in the
+// reply, still waiting for the bot to read it, or not taken at all
+export function SteerNote({
+  text,
+  status = "read",
+}: {
+  text: string
+  status?: "read" | "pending" | "failed"
+}) {
+  return (
+    <div className="flex w-full justify-end">
+      <div
+        className={cn(
+          "flex max-w-[80%] items-start gap-1.5 rounded-2xl bg-[var(--fill)] px-3 py-1.5 text-[13px] leading-snug text-[var(--ink-muted)]",
+          status === "pending" && "opacity-60",
+          status === "failed" && "text-red-400"
+        )}
+      >
+        <CornerDownRightIcon className="mt-0.5 size-3 shrink-0" />
+        <span className="min-w-0 break-words whitespace-pre-wrap">
+          <span className="font-medium text-[var(--ink)]">
+            {status === "pending"
+              ? "Steering (not read yet): "
+              : status === "failed"
+                ? "Couldn't steer: "
+                : "You steered: "}
+          </span>
+          {text}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 type ImageForming = { id?: string; prompt?: string; status?: string; url?: string }
 
 function imageFormingOf(part: Part): ImageForming | null {
@@ -649,6 +689,8 @@ function Parts({
             </React.Fragment>
           )
         }
+        const steer = steerTextOf(part)
+        if (steer !== null) return <SteerNote key={index} text={steer} />
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null

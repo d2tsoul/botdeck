@@ -85,6 +85,95 @@ type Run = {
   // Settles once the run has saved everything it's going to save
   ended: Promise<void>
   end: () => void
+  // Messages the person sent while the run works, not yet read by the agent
+  steers: Steer[]
+  // Set once the run stops taking steering: what's left goes to the next turn
+  closing: boolean
+  // Who answers and on what, for a turn started from leftover steering
+  next: { agentId: string; model: string | null; effort: EffortLevel | null }
+}
+
+export type Steer = { id: string; text: string }
+
+// What a steering message leaves in the reply, at the point it was read
+export function steerPart(steer: Steer) {
+  return {
+    type: "data-steer" as const,
+    id: steer.id,
+    data: { id: steer.id, text: steer.text },
+  }
+}
+
+// How the agent sees steering when it's read, mid-turn
+export function steerPrompt(text: string) {
+  return `The person sent this while you were working. Take it into account from here on:\n\n${text}`
+}
+
+type ReplyPart = XirynMessage["parts"][number]
+
+function steerTextOf(part: ReplyPart) {
+  if (part.type !== "data-steer") return null
+  const text = (part.data as { text?: unknown } | undefined)?.text
+  return typeof text === "string" ? text : null
+}
+
+// A saved reply's steering, as later turns see it: a user message where it
+// was read, between the reply's earlier and later content. The AI SDK drops
+// data parts, so replies are split around their steering before conversion.
+export function splitSteers(history: XirynMessage[]): XirynMessage[] {
+  return history.flatMap((message) => {
+    if (message.role !== "assistant" || !message.parts.some(steerTextOf)) {
+      return [message]
+    }
+    const out: XirynMessage[] = []
+    let parts: ReplyPart[] = []
+    const flush = () => {
+      if (parts.length > 0) {
+        out.push({ ...message, id: `${message.id}:${out.length}`, parts })
+      }
+      parts = []
+    }
+    for (const part of message.parts) {
+      const text = steerTextOf(part)
+      if (text === null) {
+        parts.push(part)
+        continue
+      }
+      flush()
+      out.push({
+        id: `${message.id}:${out.length}`,
+        role: "user",
+        parts: [{ type: "text", text: steerPrompt(text) }],
+      })
+    }
+    flush()
+    return out
+  })
+}
+
+// Puts each read steering message before the step that read it; steering
+// read before a step that never streamed goes last
+export function placeSteers(
+  parts: ReplyPart[],
+  steered: readonly { step: number; steers: readonly Steer[] }[]
+): ReplyPart[] {
+  if (steered.length === 0) return parts
+  const partsFor = (match: (step: number) => boolean) =>
+    steered
+      .filter((entry) => match(entry.step))
+      .flatMap((entry) => entry.steers.map((steer) => steerPart(steer) as ReplyPart))
+  const out: ReplyPart[] = []
+  let step = 0
+  for (const part of parts) {
+    if (part.type === "step-start") {
+      const at = step
+      out.push(...partsFor((read) => read === at))
+      step++
+    }
+    out.push(part)
+  }
+  out.push(...partsFor((read) => read >= step))
+  return out
 }
 
 const globalForRuns = globalThis as unknown as { __xirynRuns?: Map<string, Run> }
@@ -114,6 +203,45 @@ export function subscribe(run: Run) {
       run.listeners.delete(self)
     },
   })
+}
+
+// Queues a message for the running turn. Null when no turn can take it any
+// more; the caller then sends it as a normal message.
+export function steerRun(threadId: string, text: string, id = nanoid()): Steer | null {
+  const run = getActiveRun(threadId)
+  if (!run || run.closing) return null
+  const queued = run.steers.find((steer) => steer.id === id)
+  if (queued) return queued
+  const steer = { id, text }
+  run.steers.push(steer)
+  return steer
+}
+
+// Ends steering for a run, however it ended (completed, failed or stopped).
+// Steering nobody read is never lost: it becomes the next turn's message.
+export function settleSteers(run: Run) {
+  run.closing = true
+  const left = run.steers.splice(0)
+  if (left.length === 0) return
+  const message: XirynMessage = {
+    id: nanoid(),
+    role: "user",
+    parts: [{ type: "text", text: left.map((steer) => steer.text).join("\n\n") }],
+  }
+  // Once finish() has freed the thread for the new turn
+  setTimeout(() => {
+    startTurn({ threadId: run.threadId, message, ...run.next }).catch((error) => {
+      console.error("[xiryn] steering: the follow-up turn didn't start:", error)
+      // Kept as a message, unless the turn saved it before failing
+      try {
+        if (!loadMessages(run.threadId).some((saved) => saved.id === message.id)) {
+          saveMessage(run.threadId, message)
+        }
+      } catch (saveError) {
+        console.error("[xiryn] steering: couldn't save leftover steering:", saveError)
+      }
+    })
+  }, 0)
 }
 
 export function stopRun(threadId: string) {
@@ -617,9 +745,12 @@ export function resolveHarness(agent: Pick<Agent, "model">): HarnessSpec | null 
   return installed ? { harness: installed } : null
 }
 
-function createRun(threadId: string): Run {
+function createRun(threadId: string, next: Run["next"]): Run {
   let end = () => {}
   const run: Run = {
+    steers: [],
+    closing: false,
+    next,
     id: nanoid(),
     threadId,
     chunks: [],
@@ -704,6 +835,12 @@ export async function startTurn({
     : `/a/${first.id}/${threadId}`
 
   const requestedModel = model?.trim() || null
+  // Leftover steering continues with the same agent, model and effort
+  const next: Run["next"] = {
+    agentId: first.id,
+    model: requestedModel,
+    effort: effort ?? null,
+  }
   // Only the agent answering first runs on the composer's pick
   const modelOf = (agent: Agent) =>
     requestedModel && agent.id === first.id ? requestedModel : agent.model
@@ -730,6 +867,7 @@ export async function startTurn({
       href,
       channel,
       effort: effort ?? null,
+      next,
     })
   }
 
@@ -858,7 +996,7 @@ export async function startTurn({
   const toolsFor = (agent: Agent) =>
     sight.get(agent.id) === false ? blindTools : Object.keys(tools)
 
-  const run = createRun(threadId)
+  const run = createRun(threadId, next)
   emit({
     type: "turn-started",
     threadId,
@@ -893,9 +1031,20 @@ export async function startTurn({
   let appliedAgentId = first.id
   const maxSteps = getMaxSteps()
 
+  // Steering read so far: before which step, and the message it became at
+  // which point of the step history (which only ever grows at the end)
+  const steered: { step: number; at: number; steers: Steer[]; message: ModelMessage }[] =
+    []
+  const withSteering = (stepMessages: ModelMessage[]) => {
+    if (steered.length === 0) return stepMessages
+    const out = [...stepMessages]
+    steered.forEach((entry, offset) => out.splice(entry.at + offset, 0, entry.message))
+    return out
+  }
+
   try {
     const initialMessages = await convertToModelMessages(
-      pruneScreens(frameRoutineRuns(history)),
+      splitSteers(pruneScreens(frameRoutineRuns(history))),
       { tools, ignoreIncompleteToolCalls: true }
     )
     const result = streamText({
@@ -920,8 +1069,25 @@ export async function startTurn({
         const lastStep = stepNumber === maxSteps - 1
         const delegated = current.id !== appliedAgentId
         if (delegated) activeSpec = specFor(current)
+        // What the person sent meanwhile is read before this step, and stays
+        // in the history of every step after it
+        const steers = run.steers.splice(0)
+        if (steers.length > 0) {
+          steered.push({
+            step: stepNumber,
+            at: stepMessages.length,
+            steers,
+            message: {
+              role: "user",
+              content: steerPrompt(steers.map((steer) => steer.text).join("\n\n")),
+            },
+          })
+        }
         // Long tool loops resend everything each step; keep it lean
-        const compacted = forProvider(activeSpec, compactContext(stepMessages))
+        const compacted = forProvider(
+          activeSpec,
+          compactContext(withSteering(stepMessages))
+        )
         // Whoever holds the turn gets the tools their model can use
         const activeTools = toolsFor(current)
         if (!delegated && !lastStep) return { messages: compacted, activeTools }
@@ -1003,7 +1169,7 @@ export async function startTurn({
           ...responseMessage,
           // A model that wrote ```ghost-task blocks instead of calling
           // issue_create still gets real issues and task cards
-          parts: responseMessage.parts.map((part) =>
+          parts: placeSteers(responseMessage.parts, steered).map((part) =>
             part.type === "text" && part.text.includes("```")
               ? { ...part, text: createIssuesFromReplyText(part.text, current.id).text }
               : part
@@ -1105,19 +1271,30 @@ export async function startTurn({
     // Drain the stream in the background, whoever is (or isn't) listening
     void (async () => {
       const reader = stream.getReader()
+      // Steering shows in the reply right before the step that read it
+      let stepsStarted = 0
       try {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          if (value.type === "start-step") {
+            for (const entry of steered) {
+              if (entry.step !== stepsStarted) continue
+              for (const steer of entry.steers) publish(run, steerPart(steer))
+            }
+            stepsStarted++
+          }
           publish(run, value)
         }
       } catch (error) {
         publish(run, { type: "error", errorText: describeError(error) })
       } finally {
+        settleSteers(run)
         finish(run)
       }
     })()
   } catch (error) {
+    settleSteers(run)
     finish(run)
     throw error
   }
@@ -1180,6 +1357,7 @@ function startHarnessRun({
   href,
   channel,
   effort = null,
+  next,
 }: {
   threadId: string
   agent: Agent
@@ -1189,13 +1367,14 @@ function startHarnessRun({
   href: string
   channel: "web" | "telegram"
   effort?: EffortLevel | null
+  next: Run["next"]
 }): Run {
   const model = harnessSpecString(harness)
   const worker = getWorkerByThreadId(threadId)
   if (worker && worker.status !== "working")
     updateWorker(worker.id, { status: "working" })
 
-  const run = createRun(threadId)
+  const run = createRun(threadId, next)
   emit({
     type: "turn-started",
     threadId,
@@ -1240,6 +1419,30 @@ function startHarnessRun({
     const capturedSources = new Set<string>()
     // The live forming card (`data-image-forming`) waiting for its picture
     let forming: { id: string; prompt?: string } | null = null
+    // With steering, the reply is saved in order: text, what the person
+    // sent, the text that answered it
+    const pieces: ({ kind: "text"; text: string } | { kind: "steer"; steer: Steer })[] =
+      []
+    let pieceText = ""
+    // Claude Code takes steering in the same session once it finishes a
+    // step; agy can't, so its steering starts the next turn
+    const nextMessage =
+      harness.harness === "claude"
+        ? () => {
+            if (run.controller.signal.aborted) return null
+            const steers = run.steers.splice(0)
+            if (steers.length === 0) return null
+            if (textId) publish(run, { type: "text-end", id: textId })
+            textId = null
+            pieces.push({ kind: "text", text: pieceText })
+            pieceText = ""
+            for (const steer of steers) {
+              publish(run, steerPart(steer))
+              pieces.push({ kind: "steer", steer })
+            }
+            return steerPrompt(steers.map((steer) => steer.text).join("\n\n"))
+          }
+        : undefined
     const publishForming = (
       id: string,
       data: { prompt?: string; status: "forming" | "done"; url?: string }
@@ -1254,7 +1457,9 @@ function startHarnessRun({
         effort,
         cwd: worker?.cwd,
         signal: run.controller.signal,
+        nextMessage,
         onText: (delta) => {
+          pieceText += delta
           if (postImageText === null) preImageText += delta
           else postImageText += delta
           if (!textId) {
@@ -1309,15 +1514,32 @@ function startHarnessRun({
       // The image cards show the pictures: drop the pre-image narration and
       // agy's raw local links / "Saved at" filenames
       // ```ghost-task blocks become real issues, shown as task cards
-      const text = createIssuesFromReplyText(
-        cleanHarnessImageReply(preImageText, postImageText, capturedSources),
-        agent.id
-      ).text
-      if (text || imageParts.length) {
+      const cleaned = (raw: string, postImage: string | null = null) =>
+        createIssuesFromReplyText(
+          cleanHarnessImageReply(raw, postImage, capturedSources),
+          agent.id
+        ).text
+      let text: string
+      let parts: ReplyPart[]
+      if (pieces.length === 0) {
+        text = cleaned(preImageText, postImageText)
+        parts = text ? [{ type: "text", text }] : []
+      } else {
+        pieces.push({ kind: "text", text: pieceText })
+        parts = pieces.flatMap((piece): ReplyPart[] => {
+          if (piece.kind === "steer") return [steerPart(piece.steer) as ReplyPart]
+          const pieceClean = cleaned(piece.text)
+          return pieceClean ? [{ type: "text", text: pieceClean }] : []
+        })
+        text = parts
+          .flatMap((part) => (part.type === "text" ? [part.text] : []))
+          .join("\n\n")
+      }
+      if (parts.length || imageParts.length) {
         saveMessage(threadId, {
           id: messageId,
           role: "assistant",
-          parts: [...(text ? [{ type: "text", text }] : []), ...imageParts],
+          parts: [...parts, ...imageParts],
           metadata,
         } as XirynMessage)
       }
@@ -1369,6 +1591,7 @@ function startHarnessRun({
     } catch (error) {
       console.error("[xiryn] harness turn: saving failed:", error)
     } finally {
+      settleSteers(run)
       finish(run)
     }
   })()
