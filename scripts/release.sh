@@ -73,7 +73,7 @@ if [ -n "${GHOST_MILESTONE:-}" ]; then
 fi
 set -- "$@" --generate-notes
 
-echo "release: package.json $pkg_version, latest release ${latest_tag:-<none>} -> next $next"
+echo "release: next version $next (package.json $pkg_version, latest release ${latest_tag:-none})"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "release: dry run, would run:"
