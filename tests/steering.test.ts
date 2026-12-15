@@ -14,7 +14,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import * as schema from "@/db/schema"
 import type { XirynMessage } from "@/lib/agent/tools"
-import { buildHarnessArgs, runHarnessTurn, streamInputLine } from "@/lib/harnesses/runner"
+import {
+  buildHarnessArgs,
+  clearHarnessBinaryCache,
+  runHarnessTurn,
+  streamInputLine,
+} from "@/lib/harnesses/runner"
 
 function openTestDb() {
   const sqlite = new Database(":memory:")
@@ -42,10 +47,11 @@ vi.mock("@/db", () => ({
   DB_PATH: ":memory:",
 }))
 
-// Every API turn runs on the scripted model below
+// Every API turn runs on the scripted model below; harness bots keep theirs
 vi.mock("@/lib/providers/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/providers/registry")>()),
-  resolveModelSpec: () => "openai/mock",
+  resolveModelSpec: (spec?: string | null) =>
+    spec?.startsWith("harness:") ? spec : "openai/mock",
   createModel: () => current.model,
 }))
 
@@ -541,5 +547,291 @@ describe.skipIf(process.platform === "win32")("steering a harness turn", () => {
     expect(result.exitCode).toBe(0)
     expect(nextMessage).not.toHaveBeenCalled()
     expect(fs.readFileSync(log, "utf8").trim()).toBe("closed")
+  })
+})
+
+// A stand-in claude run with `--replay-user-messages`: it logs each stdin line
+// as it arrives, then answers them in order: the line echoed back as a user
+// message, a reply, and a result held until `release(n)` (or `releaseAll()`).
+// Once stdin closes it logs "closed" and exits, after `release("exit")`.
+function echoingClaude(dir: string) {
+  const file = path.join(dir, "claude")
+  const log = path.join(dir, "stdin.log")
+  const script = `
+const fs = require("node:fs")
+const path = require("node:path")
+const dir = ${JSON.stringify(dir)}
+const log = path.join(dir, "stdin.log")
+fs.writeFileSync(log, "")
+const out = (event) => process.stdout.write(JSON.stringify(event) + "\\n")
+const released = (name) =>
+  fs.existsSync(path.join(dir, "release-" + name)) ||
+  fs.existsSync(path.join(dir, "release-all"))
+const until = (name) =>
+  new Promise((resolve) => {
+    const check = () => (released(name) ? resolve() : setTimeout(check, 10))
+    check()
+  })
+const queue = []
+let n = 0
+let busy = false
+let closed = false
+async function pump() {
+  if (busy) return
+  busy = true
+  while (queue.length) {
+    const line = queue.shift()
+    n++
+    out(JSON.parse(line))
+    out({ type: "assistant", message: { content: [{ type: "text", text: "reply " + n }] } })
+    await until(n)
+    fs.appendFileSync(log, "result " + n + "\\n")
+    out({ type: "result", subtype: "success", result: "reply " + n, session_id: "s1" })
+  }
+  busy = false
+  if (closed) {
+    await until("exit")
+    process.exit(0)
+  }
+}
+const rl = require("node:readline").createInterface({ input: process.stdin })
+rl.on("line", (line) => {
+  fs.appendFileSync(log, line + "\\n")
+  queue.push(line)
+  void pump()
+})
+rl.on("close", () => {
+  fs.appendFileSync(log, "closed\\n")
+  closed = true
+  void pump()
+})
+`
+  fs.writeFileSync(file, `#!${process.execPath}\n${script}`, { mode: 0o755 })
+  return {
+    file,
+    release: (name: number | "exit" | "all") =>
+      fs.writeFileSync(path.join(dir, `release-${name}`), ""),
+    // Log lines: stdin messages as their content, plus "result n" / "closed"
+    lines: () =>
+      (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "")
+        .trim()
+        .split("\n")
+        .map((line) => (line.startsWith("{") ? JSON.parse(line).message.content : line)),
+  }
+}
+
+async function waitFor(check: () => boolean, what: string) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for ${what}`)
+}
+
+describe.skipIf(process.platform === "win32")("pushing a steer into claude", () => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "steer-push-"))
+  })
+  afterEach(() => {
+    fs.writeFileSync(path.join(dir, "release-all"), "")
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("writes a pushed steer before the first result and reads it on the echo", async () => {
+    const cli = echoingClaude(dir)
+    const events: string[] = []
+    let push: ((text: string) => boolean) | undefined
+    const onSteerRead = vi.fn((text: string) => events.push(`read ${text}`))
+    const nextMessage = vi.fn(() => null)
+    const done = runHarnessTurn({
+      harness: "claude",
+      prompt: "build it",
+      binaryPath: cli.file,
+      nextMessage,
+      onSteerReady: (ready) => (push = ready),
+      onSteerRead,
+      onText: (delta) => events.push(delta.trim()),
+    })
+    await waitFor(() => events.includes("reply 1"), "the first reply")
+    expect(push?.("check the logs")).toBe(true)
+    await waitFor(() => cli.lines().includes("check the logs"), "the steer in stdin")
+    // Written, but not read: claude hasn't echoed it back yet
+    expect(cli.lines()).toEqual(["build it", "check the logs"])
+    expect(onSteerRead).not.toHaveBeenCalled()
+    cli.release("all")
+    const result = await done
+    expect(result.exitCode).toBe(0)
+    expect(result.text).toBe("reply 1\n\nreply 2")
+    // The prompt's own echo is ignored; the steer's is read between replies
+    expect(onSteerRead).toHaveBeenCalledTimes(1)
+    expect(events).toEqual(["reply 1", "read check the logs", "reply 2"])
+    // The first result left stdin open for the echo; the next one closed it
+    expect(nextMessage).toHaveBeenCalledTimes(1)
+    expect(cli.lines()).toEqual([
+      "build it",
+      "check the logs",
+      "result 1",
+      "result 2",
+      "closed",
+    ])
+    expect(push?.("too late")).toBe(false)
+  })
+
+  it("closes stdin on the result when no echo is waiting, then refuses pushes", async () => {
+    const cli = echoingClaude(dir)
+    let push: ((text: string) => boolean) | undefined
+    const onSteerRead = vi.fn()
+    const done = runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath: cli.file,
+      onSteerReady: (ready) => (push = ready),
+      onSteerRead,
+    })
+    cli.release(1)
+    await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
+    expect(push?.("after the end")).toBe(false)
+    cli.release("exit")
+    const result = await done
+    expect(result.text).toBe("reply 1")
+    expect(cli.lines()).toEqual(["hi", "result 1", "closed"])
+    expect(onSteerRead).not.toHaveBeenCalled()
+  })
+
+  it("never pushes into agy: the push returns false and writes nothing", async () => {
+    const file = path.join(dir, "agy")
+    const log = path.join(dir, "stdin.log")
+    fs.writeFileSync(
+      file,
+      `#!/bin/sh\n: > '${log}'\nwhile IFS= read -r line; do printf '%s\\n' "$line" >> '${log}'; done\necho closed >> '${log}'\n`,
+      { mode: 0o755 }
+    )
+    let push: ((text: string) => boolean) | undefined
+    const result = await runHarnessTurn({
+      harness: "agy",
+      prompt: "hi",
+      binaryPath: file,
+      onSteerReady: (ready) => {
+        push = ready
+        expect(ready("steer")).toBe(false)
+      },
+    })
+    expect(result.exitCode).toBe(0)
+    expect(push).toBeDefined()
+    expect(push?.("steer")).toBe(false)
+    expect(fs.readFileSync(log, "utf8").trim()).toBe("closed")
+  })
+})
+
+describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () => {
+  let dir: string
+  let cli: ReturnType<typeof echoingClaude>
+  const pathBefore = process.env.PATH
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "steer-bot-"))
+    cli = echoingClaude(dir)
+    process.env.PATH = `${dir}${path.delimiter}${pathBefore ?? ""}`
+    clearHarnessBinaryCache()
+    current
+      .conn!.db.update(schema.agents)
+      .set({ model: "harness:claude", permissionMode: "default" })
+      .run()
+  })
+  afterEach(async () => {
+    cli.release("all")
+    for (let i = 0; i < 50 && getActiveRun(threadId); i++) {
+      await getActiveRun(threadId)?.ended
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    process.env.PATH = pathBefore
+    clearHarnessBinaryCache()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const deltas = (run: { chunks: { type: string; delta?: unknown }[] }) =>
+    run.chunks.flatMap((chunk) =>
+      chunk.type === "text-delta" ? [String(chunk.delta).trim()] : []
+    )
+
+  it("publishes data-steer only on the echo and saves text, steer, text", async () => {
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
+    await waitFor(() => deltas(run).includes("reply 1"), "the first reply")
+    expect(steerRun(threadId, "check the logs", "s1")).toEqual({
+      id: "s1",
+      text: "check the logs",
+    })
+    // Written to claude's stdin at once, but not shown until it's read
+    expect(run.steers).toEqual([])
+    expect(run.sent).toEqual([{ id: "s1", text: "check the logs" }])
+    await waitFor(
+      () => cli.lines().some((line) => String(line).includes("check the logs")),
+      "the steer in stdin"
+    )
+    expect(cli.lines()).not.toContain("result 1")
+    expect(run.chunks.some((chunk) => chunk.type === "data-steer")).toBe(false)
+    cli.release("all")
+    await run.ended
+
+    const types = run.chunks.map((chunk) => chunk.type)
+    const steerAt = types.indexOf("data-steer")
+    const textAt = (value: string) =>
+      run.chunks.findIndex(
+        (chunk) =>
+          chunk.type === "text-delta" &&
+          (chunk as { delta: string }).delta.trim() === value
+      )
+    expect(steerAt).toBeGreaterThan(textAt("reply 1"))
+    expect(steerAt).toBeLessThan(textAt("reply 2"))
+    expect(types[steerAt - 1]).toBe("text-end")
+    expect(run.sent).toEqual([])
+
+    const saved = loadMessages(threadId).at(-1)!
+    expect(saved.role).toBe("assistant")
+    expect(saved.parts).toEqual([
+      { type: "text", text: "reply 1" },
+      { type: "data-steer", id: "s1", data: { id: "s1", text: "check the logs" } },
+      { type: "text", text: "reply 2" },
+    ])
+    // Read in the run, so no follow-up turn starts
+    expect(getActiveRun(threadId)).toBeUndefined()
+  })
+
+  it("sends a steer claude can no longer take through settleSteers", async () => {
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    cli.release(1)
+    await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
+    steerRun(threadId, "one more thing", "late")
+    expect(run.sent).toEqual([])
+    expect(run.steers).toEqual([{ id: "late", text: "one more thing" }])
+    cli.release("all")
+    await run.ended
+
+    // Never read in that run: it becomes the next turn's message
+    await waitFor(
+      () =>
+        loadMessages(threadId).some(
+          (message) => message.id !== "u1" && message.role === "user"
+        ),
+      "the follow-up turn"
+    )
+    await getActiveRun(threadId)?.ended
+    const saved = loadMessages(threadId)
+    expect(saved[1].parts.some((part) => part.type === "data-steer")).toBe(false)
+    expect(saved[2]).toMatchObject({
+      role: "user",
+      parts: [{ type: "text", text: "one more thing" }],
+    })
+  })
+
+  it("never pushes after a stop, and the stop still ends the run", async () => {
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await waitFor(() => deltas(run).includes("reply 1"), "the first reply")
+    runtime.stopRun(threadId)
+    steerRun(threadId, "change of plan", "s2")
+    expect(run.sent).toEqual([])
+    expect(run.steers).toEqual([{ id: "s2", text: "change of plan" }])
+    await run.ended
+    expect(run.controller.signal.aborted).toBe(true)
   })
 })

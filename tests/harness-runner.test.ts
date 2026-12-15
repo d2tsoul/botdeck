@@ -89,6 +89,7 @@ describe("buildHarnessArgs", () => {
       "--verbose",
       "--input-format",
       "stream-json",
+      "--replay-user-messages",
       "--model",
       "claude-opus-5-5",
       "--effort",
@@ -113,6 +114,7 @@ describe("buildHarnessArgs", () => {
       "--verbose",
       "--input-format",
       "stream-json",
+      "--replay-user-messages",
       "--resume",
       SESSION,
       "--model",
@@ -192,7 +194,7 @@ describe("buildHarnessArgs", () => {
 
 describe("buildHarnessArgs permission mode", () => {
   const base = ["-p", "--output-format", "stream-json", "--verbose"]
-  const input = ["--input-format", "stream-json"]
+  const input = ["--input-format", "stream-json", "--replay-user-messages"]
   const tail = [
     "--resume",
     SESSION,
@@ -363,6 +365,30 @@ describe("parseHarnessStreamLine", () => {
     const user = JSON.stringify({ type: "user", message: { content: [] } })
     expect(parseHarnessStreamLine("claude", toolOnly)).toEqual([])
     expect(parseHarnessStreamLine("claude", user)).toEqual([])
+  })
+
+  it("maps claude's echoed stdin user messages to user-echo, never tool results", () => {
+    const line = (content: unknown) =>
+      parseHarnessStreamLine(
+        "claude",
+        JSON.stringify({ type: "user", message: { role: "user", content } })
+      )
+    expect(line("steer me")).toEqual([{ type: "user-echo", text: "steer me" }])
+    expect(
+      line([
+        { type: "text", text: "steer " },
+        { type: "text", text: "me" },
+      ])
+    ).toEqual([{ type: "user-echo", text: "steer me" }])
+    expect(line([{ type: "tool_result", tool_use_id: "t", content: "ok" }])).toEqual([])
+    expect(
+      line([
+        { type: "text", text: "x" },
+        { type: "tool_result", tool_use_id: "t", content: "ok" },
+      ])
+    ).toEqual([])
+    const agyUser = JSON.stringify({ type: "user", message: { content: "steer me" } })
+    expect(parseHarnessStreamLine("agy", agyUser)).toEqual([])
   })
 
   // Real agy 1.5.29 NDJSON
