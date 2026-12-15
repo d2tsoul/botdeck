@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import {
   AlertCircleIcon,
   ArchiveIcon,
+  CircleDashedIcon,
   CheckIcon,
   ChevronRightIcon,
   PlayIcon,
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils"
 
 export type HarnessId = "claude" | "agy"
 export type WorkerStatus = "working" | "finished" | "failed"
+export type WorkerSource = "ghost" | "orchestrator"
 
 // JSON-serialized Worker from GET /api/workers (client-safe, no db imports)
 export type WorkerView = {
@@ -41,6 +43,10 @@ export type WorkerView = {
   role: string
   harness: HarnessId
   status: WorkerStatus
+  // "orchestrator" workers run outside Ghost; Ghost only shows them
+  source: WorkerSource
+  // An orchestrator worker that has sent nothing for 10 minutes
+  lost: boolean
   cwd: string | null
   externalSessionId: string | null
   summary: string | null
@@ -70,14 +76,15 @@ type WorkersApiPayload = {
 
 /* ─────────────────────────── pure helpers ───────────────────────── */
 
-// Splits workers into { working, finished } while preserving newest-first input order
-export function partitionWorkers<T extends Pick<WorkerView, "status">>(
-  workers: readonly T[]
-): { working: T[]; finished: T[] } {
+// Splits workers into { working, finished } while preserving newest-first input order.
+// Lost workers go with the finished ones.
+export function partitionWorkers<
+  T extends Pick<WorkerView, "status"> & Partial<Pick<WorkerView, "lost">>,
+>(workers: readonly T[]): { working: T[]; finished: T[] } {
   const working: T[] = []
   const finished: T[] = []
   for (const worker of workers) {
-    if (worker.status === "working") working.push(worker)
+    if (worker.status === "working" && !worker.lost) working.push(worker)
     else finished.push(worker)
   }
   return { working, finished }
@@ -266,7 +273,12 @@ function WorkerRow({
       aria-current={active ? "true" : undefined}
       className={cn(ROW, active && "bg-[#222226]")}
     >
-      {worker.status === "working" ? (
+      {worker.lost ? (
+        <CircleDashedIcon
+          aria-label="Lost"
+          className="size-[18px] shrink-0 text-[var(--ink-faint)]"
+        />
+      ) : worker.status === "working" ? (
         <svg
           aria-label="Working"
           viewBox="0 0 18 18"
@@ -299,8 +311,10 @@ function WorkerRow({
           {worker.title}
         </span>
         <span className="truncate text-[12px] text-[var(--ink-muted)]">
+          {worker.source === "orchestrator" ? "Orchestrator · " : ""}
           {formatHarnessBadge(worker.harness)}
           {worker.issueIdentifier ? ` · ${worker.issueIdentifier}` : ""}
+          {worker.lost ? " · Lost" : ""}
         </span>
       </span>
       <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">

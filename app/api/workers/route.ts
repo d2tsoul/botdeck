@@ -52,8 +52,9 @@ export async function GET(request: Request) {
   const detectedSessions = await detectActiveSessions().catch(() => [])
   return Response.json({
     workers,
-    working: workers.filter((w) => w.status === "working"),
-    finished: workers.filter((w) => w.status !== "working"),
+    // Lost orchestrator workers sit with the finished ones until they report again
+    working: workers.filter((w) => w.status === "working" && !w.lost),
+    finished: workers.filter((w) => w.status !== "working" || w.lost),
     detectedSessions,
   })
 }
@@ -71,6 +72,16 @@ export async function POST(request: Request) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })
   }
   const { start, prompt, ...input } = parsed.data
+  // Ghost only records orchestrator workers; it never runs them
+  if (input.source === "orchestrator" && (start || prompt !== undefined)) {
+    return Response.json(
+      {
+        error:
+          "Orchestrator workers run outside Ghost, so start and prompt are not allowed.",
+      },
+      { status: 400 }
+    )
+  }
 
   let worker
   try {
