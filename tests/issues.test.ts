@@ -3,17 +3,20 @@ import path from "node:path"
 import Database from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
+import { eq } from "drizzle-orm"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import type { DB } from "@/db"
 import * as schema from "@/db/schema"
 import {
+  addIssueComment,
   countIssuesByStatus,
   createIssue,
   createIssueSchema,
   deleteIssue,
   getIssueById,
   IssueLinkError,
+  listIssueComments,
   listIssues,
   updateIssue,
   wouldCreateCycle,
@@ -273,5 +276,67 @@ describe("issues", () => {
     const issue = createIssue({ title: "A", milestoneId: milestone.id }, db)
     db.delete(schema.milestones).run()
     expect(getIssueById(issue.id, db)?.milestoneId).toBeNull()
+  })
+})
+
+describe("issue comments", () => {
+  it("adds trimmed comments and lists them oldest first", () => {
+    const issue = createIssue({ title: "A" }, db)
+    const first = addIssueComment(issue.id, { body: "  first  " }, "user", db)
+    const second = addIssueComment(issue.id, { body: "second" }, "orchestrator", db)
+    expect(first).toMatchObject({ body: "first", authorType: "user", agentId: null })
+    expect(second).toMatchObject({ body: "second", authorType: "orchestrator" })
+    // Same millisecond: rowid keeps insertion order
+    db.update(schema.issueComments)
+      .set({ createdAt: new Date(1000) })
+      .run()
+    expect(listIssueComments(issue.id, db).map((c) => c.body)).toEqual([
+      "first",
+      "second",
+    ])
+  })
+
+  it("orders by createdAt before rowid", () => {
+    const issue = createIssue({ title: "A" }, db)
+    const a = addIssueComment(issue.id, { body: "a" }, "user", db)!
+    addIssueComment(issue.id, { body: "b" }, "user", db)
+    db.update(schema.issueComments)
+      .set({ createdAt: new Date(Date.now() + 60_000) })
+      .where(eq(schema.issueComments.id, a.id))
+      .run()
+    expect(listIssueComments(issue.id, db).map((c) => c.body)).toEqual(["b", "a"])
+  })
+
+  it("stores agentId only for agent comments", () => {
+    const issue = createIssue({ title: "A" }, db)
+    expect(addIssueComment(issue.id, { body: "x", agentId }, "agent", db)?.agentId).toBe(
+      agentId
+    )
+    expect(
+      addIssueComment(issue.id, { body: "y", agentId }, "user", db)?.agentId
+    ).toBeNull()
+  })
+
+  it("returns undefined for an unknown issue", () => {
+    expect(addIssueComment("missing", { body: "hi" }, "user", db)).toBeUndefined()
+    expect(listIssueComments("missing", db)).toEqual([])
+  })
+
+  it("rejects empty, whitespace-only and overlong bodies", () => {
+    const issue = createIssue({ title: "A" }, db)
+    expect(() => addIssueComment(issue.id, { body: "   " }, "user", db)).toThrow()
+    expect(() =>
+      addIssueComment(issue.id, { body: "x".repeat(10_001) }, "user", db)
+    ).toThrow()
+    expect(
+      addIssueComment(issue.id, { body: "x".repeat(10_000) }, "user", db)
+    ).toBeDefined()
+  })
+
+  it("deletes comments with their issue", () => {
+    const issue = createIssue({ title: "A" }, db)
+    addIssueComment(issue.id, { body: "hi" }, "user", db)
+    deleteIssue(issue.id, db)
+    expect(db.select().from(schema.issueComments).all()).toEqual([])
   })
 })

@@ -1,21 +1,24 @@
-import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm"
 import { z } from "zod"
 
 import { db as defaultDb, type DB } from "@/db"
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
+  issueComments,
   issueRelations,
   issues,
   milestones,
+  type CommentAuthorType,
   type Issue as IssueRow,
+  type IssueComment,
   type IssuePriority,
   type IssueStatus,
 } from "@/db/schema"
 import { emit } from "@/lib/events"
 
 export { ISSUE_PRIORITIES, ISSUE_STATUSES }
-export type { IssuePriority, IssueStatus }
+export type { CommentAuthorType, IssueComment, IssuePriority, IssueStatus }
 
 // An issue row plus the ids of the issues blocking it
 export type Issue = IssueRow & { blockedBy: string[] }
@@ -243,6 +246,57 @@ export function updateIssue(
 
 export function deleteIssue(id: string, db: DB = defaultDb): boolean {
   return db.delete(issues).where(eq(issues.id, id)).run().changes > 0
+}
+
+export const createCommentSchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(1, "Write a comment.")
+    .max(10_000, "Keep it under 10000 characters."),
+  // The bot the comment is from; only honoured for orchestrator requests
+  agentId: z.string().min(1).optional(),
+})
+
+export type CreateCommentInput = z.input<typeof createCommentSchema>
+
+// An issue's comments, oldest first (rowid breaks ties within a millisecond)
+export function listIssueComments(issueId: string, db: DB = defaultDb): IssueComment[] {
+  return db
+    .select()
+    .from(issueComments)
+    .where(eq(issueComments.issueId, issueId))
+    .orderBy(asc(issueComments.createdAt), asc(sql`rowid`))
+    .all()
+}
+
+// Adds a comment, or returns undefined when the issue doesn't exist. agentId is
+// stored only for "agent" comments; an unknown agentId throws a foreign-key error.
+export function addIssueComment(
+  issueId: string,
+  input: CreateCommentInput,
+  authorType: CommentAuthorType,
+  db: DB = defaultDb
+): IssueComment | undefined {
+  const { body, agentId } = createCommentSchema.parse(input)
+  return db.transaction((tx) => {
+    const issue = tx
+      .select({ id: issues.id })
+      .from(issues)
+      .where(eq(issues.id, issueId))
+      .get()
+    if (!issue) return undefined
+    return tx
+      .insert(issueComments)
+      .values({
+        issueId,
+        authorType,
+        agentId: authorType === "agent" ? (agentId ?? null) : null,
+        body,
+      })
+      .returning()
+      .get()
+  })
 }
 
 export function countIssuesByStatus(db: DB = defaultDb): Record<IssueStatus, number> {

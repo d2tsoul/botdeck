@@ -362,6 +362,24 @@ export const issueRelations = sqliteTable(
   ]
 )
 
+export const COMMENT_AUTHOR_TYPES = ["user", "agent", "orchestrator"] as const
+
+// A note on an issue from you, a bot or the orchestrator, shown oldest first
+export const issueComments = sqliteTable(
+  "issue_comments",
+  {
+    id: id(),
+    issueId: text()
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    authorType: text({ enum: COMMENT_AUTHOR_TYPES }).notNull(),
+    agentId: text().references(() => agents.id, { onDelete: "set null" }),
+    body: text().notNull(),
+    createdAt: timestamp(),
+  },
+  (t) => [index("issue_comments_issue_idx").on(t.issueId)]
+)
+
 /* ──────────────────────────── workers ───────────────────────────── */
 
 export const HARNESS_IDS = ["claude", "agy"] as const
@@ -545,6 +563,8 @@ export type MessageRow = typeof messages.$inferSelect
 export type Issue = typeof issues.$inferSelect
 export type Milestone = typeof milestones.$inferSelect
 export type IssueRelation = typeof issueRelations.$inferSelect
+export type IssueComment = typeof issueComments.$inferSelect
+export type CommentAuthorType = (typeof COMMENT_AUTHOR_TYPES)[number]
 export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 export type IssuePriority = (typeof ISSUE_PRIORITIES)[number]
 export type WorkerSession = typeof workerSessions.$inferSelect
