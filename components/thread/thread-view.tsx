@@ -32,7 +32,7 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
-import { SteerNote, Transcript, type AgentLite } from "@/components/thread/transcript"
+import { Transcript, UserMessage, type AgentLite } from "@/components/thread/transcript"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -424,16 +424,25 @@ function EmptyThread({
 
 /* ─────────────────────────── chat session ──────────────────────── */
 
-// A steering message the bot hasn't read yet. `after`: how many messages the
-// thread had when it was sent.
+// A message sent while the bot answered that the reply doesn't show yet.
+// `after`: how many messages the thread had when it was sent.
 type PendingSteer = {
   id: string
   text: string
   images: FileUIPart[]
   after: number
-  failed?: boolean
-  // The bot can't take it mid-answer: it goes in once this answer ends
-  held?: boolean
+}
+
+// A message waiting for the bot, drawn as the person's own bubble
+function pendingMessage(queued: PendingSteer): XirynMessage {
+  return {
+    id: queued.id,
+    role: "user",
+    parts: [
+      ...(queued.text ? [{ type: "text" as const, text: queued.text }] : []),
+      ...queued.images,
+    ],
+  }
 }
 
 function ChatSession({
@@ -492,7 +501,7 @@ function ChatSession({
     resume: true,
     onFinish: () => {
       // Steering the bot never read starts the next turn on the server
-      const unreadSteering = pendingSteersRef.current.some((queued) => !queued.failed)
+      const unreadSteering = pendingSteersRef.current.length > 0
       // The server settles the run (ledger, preview) just after the last chunk
       setTimeout(() => {
         onTurnFinished()
@@ -511,17 +520,20 @@ function ChatSession({
     },
   })
 
-  // Messages sent to the running turn, shown as pending notes until the
-  // reply shows where the bot read them, or the next turn starts with them
+  // Messages sent to the running turn, shown last until the reply shows
+  // where the bot read them, or the next turn starts with them
   const [steers, setSteers] = React.useState<PendingSteer[]>([])
   const pendingSteers = React.useMemo(
     () =>
       steers.filter((queued) => {
-        if (queued.failed) return true
-        const read = messages.some((message) =>
-          message.parts.some(
-            (part) => part.type === "data-steer" && "id" in part && part.id === queued.id
-          )
+        // Live, the reply carries it as a part; saved, it's its own message
+        const read = messages.some(
+          (message) =>
+            message.id === queued.id ||
+            message.parts.some(
+              (part) =>
+                part.type === "data-steer" && "id" in part && part.id === queued.id
+            )
         )
         if (read) return false
         // Leftover steering comes back as the next turn's message: its text
@@ -547,8 +559,9 @@ function ChatSession({
     pendingSteersRef.current = pendingSteers
   }, [pendingSteers])
 
-  // Resolves false when the turn didn't take it: the note shows it failed
-  // and the composer gets the text back
+  // Sends a message to the running turn. If the turn has just ended (409)
+  // it goes as a normal message instead. Resolves false when it couldn't be
+  // sent: the composer gets the text and pictures back.
   const steer = async ({
     text,
     images = [],
@@ -557,34 +570,19 @@ function ChatSession({
     images?: FileUIPart[]
   }) => {
     const id = crypto.randomUUID()
-    setSteers((queued) => [
-      ...queued.filter((old) => !old.failed),
-      { id, text, images, after: messages.length },
-    ])
-    const ok = await fetch(api, {
+    setSteers((queued) => [...queued, { id, text, images, after: messages.length }])
+    const status = await fetch(api, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, text, images }),
     })
-      .then(async (response) => {
-        if (!response.ok) return false
-        const body = (await response.json().catch(() => null)) as {
-          held?: unknown
-        } | null
-        if (body?.held === true) {
-          setSteers((queued) =>
-            queued.map((old) => (old.id === id ? { ...old, held: true } : old))
-          )
-        }
-        return true
-      })
-      .catch(() => false)
-    if (!ok) {
-      setSteers((queued) =>
-        queued.map((old) => (old.id === id ? { ...old, failed: true } : old))
-      )
-    }
-    return ok
+      .then((response) => response.status)
+      .catch(() => 0)
+    if (status >= 200 && status < 300) return true
+    setSteers((queued) => queued.filter((old) => old.id !== id))
+    if (status === 409) return send(text, images)
+    toast.add({ type: "error", title: "Couldn't send the message. Try again." })
+    return false
   }
 
   React.useEffect(() => {
@@ -719,8 +717,6 @@ function ChatSession({
   const send = (text: string, files: FileUIPart[] = []) => {
     if (proposeInstallFor(selectedModel)) return false
     clearError()
-    // A normal send supersedes any "Couldn't steer" note (its text went back to the composer)
-    setSteers((queued) => queued.filter((old) => !old.failed))
     const metadata = kind === "squad" ? { agentId: addressee.id } : undefined
     // A message can be pictures alone, with no text part
     sendMessage(text ? { text, files, metadata } : { files, metadata }, {
@@ -829,12 +825,7 @@ function ChatSession({
             pendingSteers.length > 0 ? (
               <div className="flex flex-col gap-2">
                 {pendingSteers.map((queued) => (
-                  <SteerNote
-                    key={queued.id}
-                    text={queued.text}
-                    images={queued.images}
-                    status={queued.failed ? "failed" : queued.held ? "held" : "pending"}
-                  />
+                  <UserMessage key={queued.id} message={pendingMessage(queued)} />
                 ))}
               </div>
             ) : installCard ? (

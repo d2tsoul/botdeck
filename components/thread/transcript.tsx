@@ -378,72 +378,64 @@ export function stripLocalImageMarkdown(text: string): string {
     .trim()
 }
 
-export type SteerNoteImage = { url: string; mediaType?: string }
+type SentImage = { url: string; mediaType?: string }
 
-function steerOf(part: Part): { text: string; images: SteerNoteImage[] } | null {
+function steerOf(part: Part): { id?: string; text: string; images: SentImage[] } | null {
   if (part.type !== "data-steer") return null
   const data = (part as { data?: { text?: unknown; images?: unknown } }).data
   if (typeof data?.text !== "string") return null
   const images = Array.isArray(data.images)
     ? data.images.filter(
-        (image): image is SteerNoteImage =>
+        (image): image is SentImage =>
           typeof (image as { url?: unknown } | null)?.url === "string"
       )
     : []
-  return { text: data.text, images }
+  return { id: (part as { id?: string }).id, text: data.text, images }
 }
 
-// A message the person sent while the bot worked: read where it sits in the
-// reply, still waiting for the bot to read it, or not taken at all. Pictures
-// sent with it show as thumbnails next to the text.
-export function SteerNote({
-  text,
-  images = [],
-  status = "read",
-}: {
-  text: string
-  images?: readonly SteerNoteImage[]
-  status?: "read" | "pending" | "held" | "failed"
-}) {
-  return (
-    <div className="flex w-full justify-end">
-      <div
-        className={cn(
-          "flex max-w-[80%] items-start gap-1.5 rounded-2xl bg-[var(--fill)] px-3 py-1.5 text-[13px] leading-snug text-[var(--ink-muted)]",
-          (status === "pending" || status === "held") && "opacity-60",
-          status === "failed" && "text-red-400"
-        )}
-      >
-        <CornerDownRightIcon className="mt-0.5 size-3 shrink-0" />
-        <span className="min-w-0 break-words whitespace-pre-wrap">
-          <span className="font-medium text-[var(--ink)]">
-            {status === "pending"
-              ? "Steering (not read yet): "
-              : status === "held"
-                ? "Will be sent after this answer: "
-                : status === "failed"
-                  ? "Couldn't steer: "
-                  : "You steered: "}
-          </span>
-          {text}
-          {images.length > 0 && (
-            <span className="mt-1 flex flex-wrap gap-1.5">
-              {images.map((image) => (
-                <a key={image.url} href={image.url} target="_blank" rel="noreferrer">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- small thumbnail of an upload */}
-                  <img
-                    src={image.url}
-                    alt="Picture sent with the steer"
-                    className="size-12 rounded-md border border-border/70 object-cover"
-                  />
-                </a>
-              ))}
-            </span>
-          )}
-        </span>
-      </div>
-    </div>
-  )
+// What the person sent while the bot answered shows as their own message
+// where the bot read it: the reply splits there into text before, the
+// person's message, then the rest of the answer. Older saved replies carry
+// the same `data-steer` parts and read the same way.
+export function splitAtSteers(messages: readonly XirynMessage[]): XirynMessage[] {
+  return messages.flatMap((message) => {
+    if (message.role !== "assistant" || !message.parts.some(steerOf)) return [message]
+    const out: XirynMessage[] = []
+    let parts: Part[] = []
+    const flush = () => {
+      // Same ids as the saved stretches, so React keeps them on reload
+      if (parts.length > 0)
+        out.push({
+          ...message,
+          id: out.length === 0 ? message.id : `${message.id}:${out.length}`,
+          parts,
+        })
+      parts = []
+    }
+    for (const part of message.parts) {
+      const sent = steerOf(part)
+      if (sent === null) {
+        parts.push(part)
+        continue
+      }
+      flush()
+      out.push({
+        id: sent.id ?? `${message.id}:${out.length}`,
+        role: "user",
+        parts: [
+          ...(sent.text ? [{ type: "text" as const, text: sent.text }] : []),
+          ...sent.images.map((image) => ({
+            type: "file" as const,
+            url: image.url,
+            mediaType: image.mediaType ?? "image/png",
+          })),
+        ],
+        metadata: { createdAt: messageCreatedAt(message)?.toISOString() },
+      } as XirynMessage)
+    }
+    flush()
+    return out
+  })
 }
 
 type ImageForming = { id?: string; prompt?: string; status?: string; url?: string }
@@ -785,13 +777,6 @@ function Parts({
             </React.Fragment>
           )
         }
-        const steer = steerOf(part)
-        if (steer !== null)
-          return (
-            <div key={index} data-testid="steer-part">
-              <SteerNote text={steer.text} images={steer.images} />
-            </div>
-          )
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null
@@ -1069,15 +1054,16 @@ export function Transcript({
   onLoadOlder?: () => Promise<unknown>
 }) {
   const busy = status === "submitted" || status === "streaming"
-  const last = messages[messages.length - 1]
-  const dividers = timeDividers(messages)
+  const shown = React.useMemo(() => splitAtSteers(messages), [messages])
+  const last = shown[shown.length - 1]
+  const dividers = timeDividers(shown)
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
       <StickToBottom.Content className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
-        {messages.map((message, index) => {
+        {shown.map((message, index) => {
           const threadDivider = threadDividerOf(message)
           if (threadDivider) return <ThreadDivider key={message.id} {...threadDivider} />
           const voiceMs = voiceCallDuration(message)

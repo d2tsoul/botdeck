@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import type { FileUIPart } from "ai"
-import { ArrowUpIcon, CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
@@ -31,9 +31,6 @@ import { acceptComposerImages, clipboardImageFiles } from "@/lib/attachments"
 import { cn } from "@/lib/utils"
 
 export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
-export const STEER_HINT =
-  "Return to steer the current answer · the bot reads it mid-answer"
-export const STEER_PLACEHOLDER = "Steer the current answer…"
 export const VOICE_CALL_EVENT = "ghost:start-voice-call"
 export const GENERATE_PROMPT_PREFIX = "Generate a picture of "
 
@@ -45,11 +42,6 @@ export function startVoiceCall(detail: VoiceCallDetail, target: EventTarget = wi
 }
 
 type Picture = { id: string; file: File; preview: string }
-
-// While a bot answers, Steer shows (and Return steers) with text or pictures
-export function steerReady(steering: boolean, text: string, pictureCount: number) {
-  return steering && (!!text.trim() || pictureCount > 0)
-}
 
 // Saves one picture through POST /api/attachments
 async function uploadPicture(file: File): Promise<FileUIPart> {
@@ -270,7 +262,8 @@ export function Composer({
   onSend: (text: string, files?: FileUIPart[]) => boolean | void
   onStop: () => void
   // While busy, Return sends here instead: a message (text, pictures or both)
-  // for the running turn. Resolving false gives the text back to the composer.
+  // the bot reads at its next step. Resolving false gives the text and
+  // pictures back to the composer.
   onSteer?: (steer: {
     text: string
     images?: FileUIPart[]
@@ -367,10 +360,8 @@ export function Composer({
     setPictureNote(null)
   }
 
-  const steering = busy && !!onSteer
-  // A steer or a new message can be text, pictures or both
-  const canSteer = steerReady(steering, text, pictures.length)
-  const canSend = !!text.trim() || (!busy && pictures.length > 0) || canSteer
+  // A message can be text, pictures or both, whether or not the bot is answering
+  const canSend = !!text.trim() || pictures.length > 0
   const submit = () => {
     const value = text.trim()
     if (!canSend || disabled || uploading || (busy && !onSteer)) return
@@ -378,30 +369,36 @@ export function Composer({
       spokenAfter.current = null
       dictation.cancel()
     }
-    if (busy && pictures.length > 0) {
-      // The draft and thumbnails stay until the pictures are saved and the
-      // turn takes the steer
-      setUploading(true)
-      void Promise.all(pictures.map((picture) => uploadPicture(picture.file)))
+    if (busy) {
+      // Mid-answer the box clears at once, like an idle send; if the message
+      // can't be delivered its text and pictures come back
+      const sent = pictures
+      setText("")
+      setPictures([])
+      setPictureNote(null)
+      const giveBack = () => {
+        setText((current) => (current ? `${value}\n\n${current}` : value))
+        setPictures((current) => [...sent, ...current])
+      }
+      if (sent.length > 0) setUploading(true)
+      void Promise.all(sent.map((picture) => uploadPicture(picture.file)))
         .then(async (images) => {
-          if ((await onSteer?.({ text: value, images })) === false) return
-          setText((current) => (current.trim() === value ? "" : current))
-          clearPictures()
+          const ok = await onSteer?.(
+            images.length > 0 ? { text: value, images } : { text: value }
+          )
+          if (ok === false) return giveBack()
+          for (const picture of sent) URL.revokeObjectURL(picture.preview)
         })
-        .catch((error: unknown) =>
+        .catch((error: unknown) => {
+          giveBack()
           toast.add({
             type: "error",
             title:
               error instanceof Error ? error.message : "Couldn't upload the picture.",
           })
-        )
+        })
         .finally(() => setUploading(false))
       return
-    } else if (busy) {
-      void Promise.resolve(onSteer?.({ text: value })).then((ok) => {
-        if (ok === false)
-          setText((current) => (current ? `${value}\n\n${current}` : value))
-      })
     } else if (pictures.length > 0) {
       // The draft and thumbnails stay until every picture is saved
       setUploading(true)
@@ -547,7 +544,7 @@ export function Composer({
               }
             }}
             rows={1}
-            placeholder={steering ? STEER_PLACEHOLDER : placeholder}
+            placeholder={placeholder}
             disabled={disabled}
             className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
           />
@@ -605,8 +602,6 @@ export function Composer({
           )}
           <ComposerSendControls
             busy={busy}
-            canSteer={canSteer}
-            onSteer={submit}
             onSend={submit}
             onStop={onStop}
             disabled={!canSend || disabled || uploading}
@@ -622,47 +617,28 @@ export function Composer({
             ? "Transcribing…"
             : whisperDownload !== null
               ? `Downloading Whisper medium · ${whisperDownload}%`
-              : steering
-                ? STEER_HINT
-                : COMPOSER_HINT}
+              : COMPOSER_HINT}
       </span>
     </div>
   )
 }
 
-// Steer (while busy, with text to send) sits just left of Stop; Send otherwise
+// Send is always there; while the bot answers, Stop sits next to it
 export function ComposerSendControls({
   busy,
-  canSteer,
-  onSteer,
   onSend,
   onStop,
   disabled,
 }: {
   busy: boolean
-  canSteer: boolean
-  onSteer: () => void
   onSend: () => void
   onStop: () => void
   disabled?: boolean
 }) {
   return (
-    <>
-      {busy && canSteer && (
-        <button
-          type="button"
-          aria-label="Steer the current answer"
-          title="Steer"
-          disabled={disabled}
-          onClick={onSteer}
-          className={ROUND_BUTTON}
-        >
-          <ArrowUpIcon className="size-4" />
-        </button>
-      )}
-      <span data-testid="composer-send" className="inline-flex shrink-0">
-        <SlingshotSend busy={busy} onStop={onStop} onSend={onSend} disabled={disabled} />
-      </span>
-    </>
+    <span data-testid="composer-send" className="inline-flex shrink-0 items-center gap-1">
+      <SlingshotSend onSend={onSend} disabled={disabled} />
+      {busy && <SlingshotSend busy onStop={onStop} onSend={onSend} />}
+    </span>
   )
 }
