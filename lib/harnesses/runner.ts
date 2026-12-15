@@ -55,7 +55,11 @@ export type HarnessArgsInput = {
   effort?: EffortLevel | null
   // claude only; agy always runs in its own auto mode
   permissionMode?: ClaudePermissionMode | null
+  // Pictures on the person's message, as absolute paths
+  images?: HarnessImage[]
 }
+
+export type HarnessImage = { path: string; mediaType: string }
 
 // The `--permission-mode` value for a bot's setting. Only `auto` and
 // `acceptEdits` pass a flag; `default` (Ask), null and anything unknown add
@@ -84,6 +88,7 @@ export function buildHarnessArgs({
   model,
   effort,
   permissionMode,
+  images,
 }: HarnessArgsInput): string[] {
   const resolvedModel = model?.trim() || DEFAULT_HARNESS_MODELS[harness]
   const system = systemPrompt?.trim()
@@ -98,7 +103,9 @@ export function buildHarnessArgs({
     if (externalSessionId) args.push("--resume", externalSessionId)
     args.push("--model", resolveAgyModelForEffort(resolvedModel, effort))
     const fullPrompt = system ? `<system>\n${system}\n</system>\n\n${prompt}` : prompt
-    args.push("-p", fullPrompt)
+    // agy reads pictures from disk, so it gets their paths after the prompt
+    const attached = (images ?? []).map((image) => `\nAttached image: ${image.path}`)
+    args.push("-p", fullPrompt + attached.join(""))
     return args
   }
   // The prompt goes in on stdin as stream-json (never as an argument, so a
@@ -125,11 +132,25 @@ export function buildHarnessArgs({
   return args
 }
 
-// One user message for claude's stream-json input
-export function streamInputLine(content: string) {
+// One user message for claude's stream-json input; pictures go in as base64
+// image blocks after the text
+export function streamInputLine(content: string, images?: HarnessImage[]) {
+  const blocks = images?.length
+    ? [
+        ...(content ? [{ type: "text", text: content }] : []),
+        ...images.map((image) => ({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: image.mediaType,
+            data: fs.readFileSync(image.path).toString("base64"),
+          },
+        })),
+      ]
+    : content
   return `${JSON.stringify({
     type: "user",
-    message: { role: "user", content },
+    message: { role: "user", content: blocks },
     parent_tool_use_id: null,
     session_id: "",
   })}\n`
@@ -596,7 +617,7 @@ function spawnHarnessTurn(
       inputOpen = false
       child.stdin?.end()
     }
-    if (streamInput) child.stdin?.write(streamInputLine(input.prompt))
+    if (streamInput) child.stdin?.write(streamInputLine(input.prompt, input.images))
 
     let text = ""
     let resultText = ""

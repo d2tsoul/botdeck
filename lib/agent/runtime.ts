@@ -62,8 +62,10 @@ import {
   pickInstalledHarness,
   runHarnessTurn,
   cleanHarnessImageReply,
+  type HarnessImage,
   type HarnessSpec,
 } from "@/lib/harnesses/runner"
+import { uploadedPictureName } from "@/lib/attachments"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
 import { budgetBlock, getCustomPrices } from "@/lib/spend"
 import { finishWorker, getWorkerByThreadId, updateWorker } from "@/lib/workers"
@@ -367,6 +369,43 @@ function textOf(message: XirynMessage) {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim()
+}
+
+// The file under data/uploads/ for a picture the person attached, if it's there
+function uploadedPicturePath(url: string): string | null {
+  const name = uploadedPictureName(url)
+  if (!name) return null
+  const file = path.join(DATA_DIR, "uploads", name)
+  return fs.existsSync(file) ? file : null
+}
+
+// The pictures on the person's message, for Claude Code and agy
+function attachedPictures(message: XirynMessage): HarnessImage[] {
+  return message.parts.flatMap((part) => {
+    if (part.type !== "file") return []
+    const file = uploadedPicturePath(part.url)
+    return file ? [{ path: file, mediaType: part.mediaType }] : []
+  })
+}
+
+// API models get the person's pictures as data URLs read from data/uploads/;
+// the stored messages keep their /api/media/uploads/ URLs
+function inlineUploads(history: XirynMessage[]): XirynMessage[] {
+  return history.map((message) =>
+    message.role !== "user"
+      ? message
+      : ({
+          ...message,
+          parts: message.parts.flatMap((part) => {
+            if (part.type !== "file" || !part.url.startsWith("/api/media/uploads/"))
+              return [part]
+            const file = uploadedPicturePath(part.url)
+            if (!file) return []
+            const data = fs.readFileSync(file).toString("base64")
+            return [{ ...part, url: `data:${part.mediaType};base64,${data}` }]
+          }),
+        } as XirynMessage)
+  )
 }
 
 // Added to the instructions for the last step a turn is allowed
@@ -868,6 +907,7 @@ export async function startTurn({
       agent: first,
       harness,
       prompt,
+      images: attachedPictures(userMessage),
       externalSessionId: sameHarness ? thread.externalSessionId : null,
       href,
       channel,
@@ -1045,7 +1085,7 @@ export async function startTurn({
 
   try {
     const initialMessages = await convertToModelMessages(
-      splitSteers(pruneScreens(frameRoutineRuns(history))),
+      splitSteers(pruneScreens(frameRoutineRuns(inlineUploads(history)))),
       { tools, ignoreIncompleteToolCalls: true }
     )
     const result = streamText({
@@ -1365,6 +1405,7 @@ function startHarnessRun({
   agent,
   harness,
   prompt,
+  images,
   externalSessionId,
   href,
   channel,
@@ -1375,6 +1416,7 @@ function startHarnessRun({
   agent: Agent
   harness: HarnessSpec
   prompt: string
+  images?: HarnessImage[]
   externalSessionId: string | null
   href: string
   channel: "web" | "telegram"
@@ -1474,6 +1516,7 @@ function startHarnessRun({
         harness: harness.harness,
         model: harness.model,
         prompt,
+        images,
         systemPrompt: harnessSystemPrompt(agent),
         externalSessionId,
         effort,

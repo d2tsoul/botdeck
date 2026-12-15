@@ -209,6 +209,42 @@ describe("PATCH /api/threads/[threadId]/turn", () => {
   })
 })
 
+describe("pictures on an API bot's message", () => {
+  it("reach the model as file parts read from data/uploads while the stored message keeps its URL", async () => {
+    const name = `steering-test-${Date.now()}.png`
+    const file = path.join(os.tmpdir(), "uploads", name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7])
+    fs.writeFileSync(file, bytes)
+    try {
+      const model = scriptedModel([{ parts: reply("a cat") }])
+      const url = `/api/media/uploads/${name}`
+      const run = await startTurn({
+        threadId,
+        message: {
+          id: "u1",
+          role: "user",
+          parts: [{ type: "file", url, mediaType: "image/png", filename: "cat.png" }],
+        },
+      })
+      await run.ended
+      const user = model.prompts[0].find((message) => message.role === "user")
+      const filePart = (user?.content as { type: string }[]).find(
+        (part) => part.type === "file"
+      ) as { mediaType: string; data: unknown } | undefined
+      expect(filePart?.mediaType).toBe("image/png")
+      // The SDK hands providers inline bytes as { type: "data", data: <base64> }
+      expect(filePart?.data).toEqual({ type: "data", data: bytes.toString("base64") })
+      const stored = loadMessages(threadId).find((message) => message.id === "u1")
+      expect(stored?.parts).toEqual([
+        { type: "file", url, mediaType: "image/png", filename: "cat.png" },
+      ])
+    } finally {
+      fs.rmSync(file, { force: true })
+    }
+  })
+})
+
 describe("steering an API bot", () => {
   it("drains the queue in prepareStep and publishes data-steer before that step's start-step", async () => {
     const hold = gate()
@@ -397,6 +433,32 @@ describe("claude stream input", () => {
       parent_tool_use_id: null,
       session_id: "",
     })
+    expect(streamInputLine("hello", [])).toBe(line)
+  })
+
+  it("adds attached pictures as base64 image blocks after the text", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "xiryn-picture-"))
+    try {
+      const file = path.join(tmp, "a.png")
+      fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+      const img = { path: file, mediaType: "image/png" }
+      expect(JSON.parse(streamInputLine("hi", [img])).message).toEqual({
+        role: "user",
+        content: [
+          { type: "text", text: "hi" },
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: "image/png",
+              data: fs.readFileSync(file).toString("base64"),
+            },
+          },
+        ],
+      })
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
 

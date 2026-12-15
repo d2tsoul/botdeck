@@ -10,6 +10,7 @@ import {
   TurnError,
 } from "@/lib/agent/runtime"
 import type { XirynMessage } from "@/lib/agent/tools"
+import { isUploadedPicturePart } from "@/lib/attachments"
 import { EFFORT_LEVELS } from "@/lib/harnesses/models"
 
 const bodySchema = z.object({
@@ -54,12 +55,16 @@ export async function POST(
   const parsed = bodySchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return fail("Malformed message.")
 
-  const text = parsed.data.message.parts
+  const { parts } = parsed.data.message
+  const text = parts
     .map((part) =>
       part.type === "text" && typeof part.text === "string" ? part.text : ""
     )
     .join("")
-  if (!text.trim()) return fail("Message is empty.")
+  // Pictures only as the server saved them: /api/media/uploads/<file>
+  const files = parts.filter((part) => part.type === "file")
+  if (!files.every(isUploadedPicturePart)) return fail("Unsupported attachment.")
+  if (!text.trim() && files.length === 0) return fail("Message is empty.")
   if (text.length > 100_000) return fail("Message is too long.")
 
   try {

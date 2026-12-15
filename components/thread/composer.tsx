@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { ArrowUpIcon, CheckIcon, ChevronDownIcon, MicIcon } from "lucide-react"
+import type { FileUIPart } from "ai"
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
@@ -26,6 +27,7 @@ import {
   labelForModelSpec,
   type EffortLevel,
 } from "@/lib/harnesses/models"
+import { acceptComposerImages, clipboardImageFiles } from "@/lib/attachments"
 import { cn } from "@/lib/utils"
 
 export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
@@ -40,6 +42,29 @@ export type VoiceCallDetail = { agentId: string | null; threadId: string | null 
 // Wave 13's floating voice call bar listens for this on window
 export function startVoiceCall(detail: VoiceCallDetail, target: EventTarget = window) {
   target.dispatchEvent(new CustomEvent<VoiceCallDetail>(VOICE_CALL_EVENT, { detail }))
+}
+
+type Picture = { id: string; file: File; preview: string }
+
+// Saves one picture through POST /api/attachments
+async function uploadPicture(file: File): Promise<FileUIPart> {
+  const form = new FormData()
+  form.append("file", file)
+  const response = await fetch("/api/attachments", { method: "POST", body: form })
+  const body = (await response.json().catch(() => null)) as {
+    url?: string
+    mediaType?: string
+    filename?: string
+    error?: string
+  } | null
+  if (!response.ok || !body?.url || !body.mediaType)
+    throw new Error(body?.error ?? "Couldn't upload the picture.")
+  return {
+    type: "file",
+    url: body.url,
+    mediaType: body.mediaType,
+    filename: body.filename ?? file.name,
+  }
 }
 
 const ROUND_BUTTON =
@@ -237,7 +262,7 @@ export function Composer({
   busy: boolean
   disabled?: boolean
   // Returning false keeps the draft (e.g. a CLI must be installed first)
-  onSend: (text: string) => boolean | void
+  onSend: (text: string, files?: FileUIPart[]) => boolean | void
   onStop: () => void
   // While busy, Return sends here instead: a message for the running turn.
   // Resolving false gives the text back to the composer.
@@ -302,10 +327,44 @@ export function Composer({
     ref.current?.focus()
   }
 
+  // Pictures pasted or dropped in, shown above the box until sent
+  const [pictures, setPictures] = React.useState<Picture[]>([])
+  const [pictureNote, setPictureNote] = React.useState<string | null>(null)
+  const [uploading, setUploading] = React.useState(false)
+  const addPictures = (files: File[]) => {
+    const { accepted, note } = acceptComposerImages(pictures, files)
+    setPictureNote(note)
+    if (accepted.length === 0) return
+    setPictures((current) => [
+      ...current,
+      ...accepted.map((file) => ({
+        id: crypto.randomUUID(),
+        file,
+        preview: URL.createObjectURL(file),
+      })),
+    ])
+  }
+  const removePicture = (id: string) => {
+    setPictureNote(null)
+    setPictures((current) =>
+      current.filter((picture) => {
+        if (picture.id === id) URL.revokeObjectURL(picture.preview)
+        return picture.id !== id
+      })
+    )
+  }
+  const clearPictures = () => {
+    for (const picture of pictures) URL.revokeObjectURL(picture.preview)
+    setPictures([])
+    setPictureNote(null)
+  }
+
   const steering = busy && !!onSteer
+  // Steering is text only; a new message can be pictures alone
+  const canSend = !!text.trim() || (!busy && pictures.length > 0)
   const submit = () => {
     const value = text.trim()
-    if (!value || disabled || (busy && !onSteer)) return
+    if (!canSend || disabled || uploading || (busy && !onSteer)) return
     if (listening) {
       spokenAfter.current = null
       dictation.cancel()
@@ -315,6 +374,24 @@ export function Composer({
         if (ok === false)
           setText((current) => (current ? `${value}\n\n${current}` : value))
       })
+    } else if (pictures.length > 0) {
+      // The draft and thumbnails stay until every picture is saved
+      setUploading(true)
+      void Promise.all(pictures.map((picture) => uploadPicture(picture.file)))
+        .then((files) => {
+          if (onSend(value, files) === false) return
+          setText("")
+          clearPictures()
+        })
+        .catch((error: unknown) =>
+          toast.add({
+            type: "error",
+            title:
+              error instanceof Error ? error.message : "Couldn't upload the picture.",
+          })
+        )
+        .finally(() => setUploading(false))
+      return
     } else if (onSend(value) === false) return
     setText("")
   }
@@ -364,10 +441,49 @@ export function Composer({
           event.preventDefault()
           submit()
         }}
+        onDragOver={(event) => {
+          if (disabled || !event.dataTransfer.types.includes("Files")) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = "copy"
+        }}
+        onDrop={(event) => {
+          if (disabled || !event.dataTransfer.types.includes("Files")) return
+          event.preventDefault()
+          addPictures(Array.from(event.dataTransfer.files))
+        }}
         className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
       >
         {busy && (
           <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-[var(--ink-faint)] to-transparent" />
+        )}
+        {pictures.length > 0 && (
+          <div className="flex w-full flex-wrap gap-2 pt-1">
+            {pictures.map((picture) => (
+              <div key={picture.id} className="relative size-16 shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
+                <img
+                  src={picture.preview}
+                  alt={picture.file.name || "Pasted picture"}
+                  className="size-16 rounded-xl object-cover"
+                />
+                <button
+                  type="button"
+                  aria-label="Remove picture"
+                  title="Remove picture"
+                  disabled={uploading}
+                  onClick={() => removePicture(picture.id)}
+                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-[var(--fill-strong)] text-[var(--ink)] hover:bg-[var(--ink-faint)] disabled:opacity-40"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {pictureNote && (
+          <span role="status" className="text-[12px] text-[var(--ink-muted)]">
+            {pictureNote}
+          </span>
         )}
         <div className="flex w-full items-end gap-2">
           {leadingControl}
@@ -382,6 +498,13 @@ export function Composer({
                 dictation.cancel()
               }
               setText(event.target.value)
+            }}
+            onPaste={(event) => {
+              // Plain text pastes as usual; only image files are taken over
+              const files = clipboardImageFiles(event.clipboardData)
+              if (files.length === 0) return
+              event.preventDefault()
+              addPictures(files)
             }}
             onKeyDown={(event) => {
               if (
@@ -456,7 +579,7 @@ export function Composer({
             onSteer={submit}
             onSend={submit}
             onStop={onStop}
-            disabled={!text.trim() || disabled}
+            disabled={!canSend || disabled || uploading}
           />
         </div>
       </form>
