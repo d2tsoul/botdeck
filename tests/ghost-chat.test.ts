@@ -23,6 +23,7 @@ import {
 import { TodoList, todoSummary, type TodoStep } from "@/components/ghost/todo-list"
 import {
   COMPOSER_HINT,
+  ComposerSendControls,
   startVoiceCall,
   VOICE_CALL_EVENT,
   type VoiceCallDetail,
@@ -359,6 +360,60 @@ describe("Composer", () => {
     )
     expect(src).not.toContain("max-w-[680px]")
     expect(src).toContain("rounded-[24px] bg-[#1A1A1D]")
+  })
+
+  const sendControls = (props: {
+    busy: boolean
+    canSteer: boolean
+    disabled?: boolean
+  }) =>
+    html(
+      React.createElement(ComposerSendControls, {
+        ...props,
+        onSteer: () => {},
+        onSend: () => {},
+        onStop: () => {},
+      })
+    )
+
+  it("shows Steer just left of Stop while busy with text to steer", () => {
+    const out = sendControls({ busy: true, canSteer: true })
+    const steer = out.indexOf('aria-label="Steer the current answer"')
+    const stop = out.indexOf('aria-label="Stop the agent"')
+    expect(steer).toBeGreaterThanOrEqual(0)
+    expect(stop).toBeGreaterThan(steer)
+    expect(out).toContain('title="Steer"')
+    expect(out).not.toContain('aria-label="Send"')
+  })
+
+  it("shows only Stop while busy when there is nothing to steer", () => {
+    const out = sendControls({ busy: true, canSteer: false })
+    expect(out).toContain('aria-label="Stop the agent"')
+    expect(out).not.toContain("Steer the current answer")
+  })
+
+  it("shows only Send when the bot is idle", () => {
+    const out = sendControls({ busy: false, canSteer: true })
+    expect(out).toContain('aria-label="Send"')
+    expect(out).not.toContain("Steer the current answer")
+    expect(out).not.toContain("Stop the agent")
+  })
+
+  it("disables Steer when the composer is disabled", () => {
+    const out = sendControls({ busy: true, canSteer: true, disabled: true })
+    const steerButton = out.slice(0, out.indexOf('aria-label="Stop the agent"'))
+    expect(steerButton).toMatch(
+      /<button[^>]*aria-label="Steer the current answer"[^>]*disabled=""/
+    )
+  })
+
+  it("wires Steer to submit only while steering with text, in the quiet look", () => {
+    const src = read("components/thread/composer.tsx")
+    expect(src).toContain("onSteer={submit}")
+    expect(src).toContain("canSteer={steering && !!text.trim()}")
+    const out = sendControls({ busy: true, canSteer: true })
+    const steerButton = out.slice(0, out.indexOf('aria-label="Stop the agent"'))
+    expect(steerButton).not.toMatch(/blue|accent/)
   })
 
   it("names the bot in the placeholder", () => {

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { CheckIcon, ChevronDownIcon, MicIcon } from "lucide-react"
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, MicIcon } from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
@@ -450,10 +450,12 @@ export function Composer({
               <MicIcon className="size-4" />
             </button>
           )}
-          <SlingshotSend
+          <ComposerSendControls
             busy={busy}
-            onStop={onStop}
+            canSteer={steering && !!text.trim()}
+            onSteer={submit}
             onSend={submit}
+            onStop={onStop}
             disabled={!text.trim() || disabled}
           />
         </div>
@@ -472,5 +474,40 @@ export function Composer({
                 : COMPOSER_HINT}
       </span>
     </div>
+  )
+}
+
+// Steer (while busy, with text to send) sits just left of Stop; Send otherwise
+export function ComposerSendControls({
+  busy,
+  canSteer,
+  onSteer,
+  onSend,
+  onStop,
+  disabled,
+}: {
+  busy: boolean
+  canSteer: boolean
+  onSteer: () => void
+  onSend: () => void
+  onStop: () => void
+  disabled?: boolean
+}) {
+  return (
+    <>
+      {busy && canSteer && (
+        <button
+          type="button"
+          aria-label="Steer the current answer"
+          title="Steer"
+          disabled={disabled}
+          onClick={onSteer}
+          className={ROUND_BUTTON}
+        >
+          <ArrowUpIcon className="size-4" />
+        </button>
+      )}
+      <SlingshotSend busy={busy} onStop={onStop} onSend={onSend} disabled={disabled} />
+    </>
   )
 }
