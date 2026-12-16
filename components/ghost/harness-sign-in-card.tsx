@@ -22,6 +22,9 @@ import {
 
 const POLL_INTERVAL_MS = 2_000
 const POLL_TIMEOUT_MS = 5 * 60 * 1_000
+// Brief beat so "Signed in" is visibly rendered before the parent clears the
+// card and resends the waiting message
+const SIGNED_IN_HANDOFF_MS = 600
 
 const PRIMARY_BUTTON =
   "inline-flex h-8 items-center gap-1.5 rounded-full bg-[#F2F2F3] px-3.5 text-[12.5px] font-medium text-[#0E0E10] transition-opacity hover:opacity-90 disabled:opacity-70"
@@ -65,13 +68,22 @@ export function HarnessSignInCard({
   const info = HARNESS_INSTALL_INFO[harness]
   const [state, setState] = React.useState<SignInState>({ kind: "idle" })
   const pollRef = React.useRef<SignInPollHandle | null>(null)
+  const handoffTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = React.useRef(true)
   const attemptRef = React.useRef(0)
+  const onSignedInRef = React.useRef(onSignedIn)
+  React.useEffect(() => {
+    onSignedInRef.current = onSignedIn
+  }, [onSignedIn])
 
   const stopPolling = React.useCallback(() => {
     attemptRef.current += 1
     pollRef.current?.stop()
     pollRef.current = null
+    if (handoffTimerRef.current !== null) {
+      clearTimeout(handoffTimerRef.current)
+      handoffTimerRef.current = null
+    }
   }, [])
 
   React.useEffect(() => {
@@ -107,7 +119,11 @@ export function HarnessSignInCard({
           pollRef.current = null
           if (!mountedRef.current || attemptRef.current !== attempt) return
           setState({ kind: "signed-in" })
-          onSignedIn(harness)
+          handoffTimerRef.current = setTimeout(() => {
+            handoffTimerRef.current = null
+            if (!mountedRef.current || attemptRef.current !== attempt) return
+            onSignedInRef.current(harness)
+          }, SIGNED_IN_HANDOFF_MS)
         },
         onTimeout: () => {
           pollRef.current = null

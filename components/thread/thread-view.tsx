@@ -748,6 +748,32 @@ function ChatSession({
     } catch {}
   }
 
+  const turnBody = {
+    agentId: targetAgentId,
+    model: activeWorker ? undefined : selectedModel,
+    effort,
+  }
+
+  const resyncThreadMessages = () => {
+    if (busyRef.current) return
+    void threadMessages(threadId)
+      .then((saved) => {
+        if (busyRef.current) return
+        setMessages(saved as XirynMessage[])
+      })
+      .catch(() => {})
+  }
+
+  const resendWaitingMessage = () => {
+    if (busyRef.current || resendingRef.current || messages.at(-1)?.role !== "user") {
+      return
+    }
+    resendingRef.current = true
+    void regenerate({ body: turnBody }).finally(() => {
+      resendingRef.current = false
+    })
+  }
+
   const handleInstalled = (harness: HarnessId) => {
     const hadFailedTurn = missingHarnessOfError(error) === harness
     setHarnesses((known) => ({ ...known, [harness]: true }))
@@ -766,15 +792,17 @@ function ChatSession({
         const entry = data?.harnesses?.find((item) => item.id === harness)
         if (entry?.installed && !entry.signedIn) {
           setSignInProposal({ harness, resend: hadFailedTurn })
+          return
         }
+        if (hadFailedTurn && entry?.installed && entry.signedIn) {
+          resendWaitingMessage()
+          return
+        }
+        if (hadFailedTurn) resyncThreadMessages()
       })
-      .catch(() => {})
-  }
-
-  const turnBody = {
-    agentId: targetAgentId,
-    model: activeWorker ? undefined : selectedModel,
-    effort,
+      .catch(() => {
+        if (hadFailedTurn) resyncThreadMessages()
+      })
   }
 
   // Returns false (keeping the draft) when the model's CLI must be installed first
@@ -880,12 +908,7 @@ function ChatSession({
     setSignInProposal(null)
     clearError()
     router.refresh()
-    if (shouldResend && !resendingRef.current && messages.at(-1)?.role === "user") {
-      resendingRef.current = true
-      void regenerate({ body: turnBody }).finally(() => {
-        resendingRef.current = false
-      })
-    }
+    if (shouldResend) resendWaitingMessage()
   }
 
   // A long chat opens on its latest page; scrolling to the top prepends the
@@ -929,8 +952,10 @@ function ChatSession({
                 modelLabel={installCard.modelLabel}
                 onInstalled={handleInstalled}
                 onDismiss={() => {
+                  const hadFailedTurn = Boolean(errorHarness)
                   setInstallProposal(null)
                   clearError()
+                  if (hadFailedTurn) resyncThreadMessages()
                 }}
               />
             ) : signInCard ? (
@@ -940,8 +965,10 @@ function ChatSession({
                 botName={addressee?.name ?? props.owner.name}
                 onSignedIn={handleSignedIn}
                 onDismiss={() => {
+                  const hadFailedTurn = Boolean(signInCard.resend)
                   setSignInProposal(null)
                   clearError()
+                  if (hadFailedTurn) resyncThreadMessages()
                 }}
               />
             ) : error ? (
