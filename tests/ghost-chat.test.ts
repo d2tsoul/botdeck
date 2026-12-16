@@ -750,9 +750,11 @@ describe("bot reply bubble", () => {
   const bubbleOf = (out: string) => {
     const start = out.indexOf('data-testid="bot-bubble"')
     expect(start).toBeGreaterThan(-1)
-    // The bubble is the first child of the reply; the copy button follows it
-    const copy = out.indexOf('data-testid="message-copy"')
-    return out.slice(start, copy === -1 ? undefined : copy)
+    // The bubble is the first child of the reply; the indicator or copy button follows it
+    const after = ['data-testid="bot-thinking"', 'data-testid="message-copy"']
+      .map((marker) => out.indexOf(marker, start))
+      .filter((at) => at !== -1)
+    return out.slice(start, after.length ? Math.min(...after) : undefined)
   }
   const render = (parts: unknown[], extra: Record<string, unknown> = {}) =>
     html(
@@ -845,10 +847,36 @@ describe("bot reply bubble", () => {
     expect(render(parts, { streaming: true })).not.toContain("message-copy")
   })
 
-  it("shows the thinking sticker inside an empty bubble while working", () => {
+  it("shows only the working indicator, no bubble, while working", () => {
     const out = render([{ type: "step-start" }], { streaming: true })
-    expect(count(out)).toBe(1)
-    expect(bubbleOf(out)).toContain('data-testid="bot-thinking"')
+    expect(count(out)).toBe(0)
+    expect(out).not.toContain('data-testid="bot-bubble"')
+    expect(out).toContain('data-testid="bot-thinking"')
+  })
+
+  it("shows no squad author or delegation rows while working", () => {
+    const squad = [
+      { id: "a", name: "Lead", role: "lead", glyph: "l", model: null },
+      { id: "b", name: "Scout", role: "research", glyph: "s", model: null },
+    ]
+    const out = html(
+      React.createElement(AgentMessage, {
+        message: {
+          id: "b3",
+          role: "assistant",
+          metadata: { agentId: "a" },
+          parts: [{ type: "step-start" }],
+        } as never,
+        members: squad,
+        streaming: true,
+        showAuthor: true,
+      })
+    )
+    expect(count(out)).toBe(0)
+    expect(out).toContain('data-testid="bot-thinking"')
+    expect(out).toContain('aria-label="Lead is working"')
+    expect(out).not.toContain(">Lead<")
+    expect(out).not.toContain("delegated to")
   })
 
   const toolPart = {
@@ -892,10 +920,11 @@ describe("bot reply bubble", () => {
     expect(bubbleOf(file)).toContain('src="/api/media/cat.png"')
   })
 
-  it("still shows the thinking sticker in the bubble while an empty reply streams", () => {
+  it("shows only the working indicator while an empty reply streams", () => {
     const out = render([], { streaming: true })
-    expect(count(out)).toBe(1)
-    expect(bubbleOf(out)).toContain('data-testid="bot-thinking"')
+    expect(count(out)).toBe(0)
+    expect(out).toContain('data-testid="bot-thinking"')
+    expect(out).toContain('aria-label="Grok is working"')
   })
 
   it("hasVisibleContent tells a reply with output from one without", () => {
@@ -921,22 +950,30 @@ describe("bot reply bubble", () => {
     ).toBe(true)
   })
 
-  it("keeps the typing sticker inside the bubble while text streams", () => {
+  it("puts the indicator after the bubble, not in it, while text streams", () => {
     const out = render([{ type: "text", text: "Partial" }], { streaming: true })
+    expect(count(out)).toBe(1)
     const bubble = bubbleOf(out)
     expect(bubble).toContain("Partial")
-    expect(bubble).toContain('data-testid="bot-thinking"')
+    expect(bubble).not.toContain("bot-thinking")
+    expect(out.indexOf('data-testid="bot-thinking"')).toBeGreaterThan(
+      out.indexOf('data-testid="bot-bubble"')
+    )
+    expect(out).not.toContain("pl-[30px]")
   })
 
-  it("shows the typing bot's own picture inside the bubble while text streams", () => {
+  it("shows the typing bot's own picture outside the bubble while text streams", () => {
     const out = render([{ type: "text", text: "Partial" }], {
       streaming: true,
       members: [{ ...members[0], avatarUrl: "/api/uploads/bot.png" }],
     })
-    const bubble = bubbleOf(out)
-    expect(bubble).toContain('data-mode="typing"')
-    expect(bubble).toContain('src="/api/uploads/bot.png"')
-    expect(bubble).not.toContain('data-sticker="ghost"')
+    expect(bubbleOf(out)).not.toContain('src="/api/uploads/bot.png"')
+    const indicator = out.slice(out.indexOf('data-testid="bot-thinking"'))
+    expect(indicator).toContain('src="/api/uploads/bot.png"')
+  })
+
+  it("shows no indicator once the reply is finished", () => {
+    expect(render([{ type: "text", text: "Done" }])).not.toContain("bot-thinking")
   })
 
   it("renders a clickable picture inside the bubble", () => {
