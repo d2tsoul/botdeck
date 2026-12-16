@@ -29,6 +29,7 @@ vi.mock("@/db", () => ({
     return current.conn!.sqlite
   },
   DB_PATH: ":memory:",
+  DATA_DIR: "/tmp",
 }))
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => current.revalidatePath(...args),
@@ -37,7 +38,8 @@ vi.mock("next/cache", () => ({
 const { getSetting, isSettingKey, isWritableSetting } = await import("@/lib/config")
 const { saveSettings } = await import("@/actions/settings")
 const { completeFirstRunSetup } = await import("@/actions/onboarding")
-const { installFailureMessage, SETUP_CHOICES } =
+const { parseHarnessSimulation } = await import("@/lib/harnesses/models")
+const { DEFAULT_BOT_NAME, installFailureMessage, SETUP_CHOICES } =
   await import("@/components/onboarding/first-run-setup")
 
 const ROOT = path.resolve(import.meta.dirname, "..")
@@ -137,11 +139,90 @@ describe("FirstRunSetup component", () => {
     )
   })
 
-  it("includes the step-3 placeholder comment, Continue, and Skip for now", () => {
-    expect(source).toContain("// Step 3 (sign-in, first bot): next issue in this wave")
-    expect(source).toContain("is ready")
-    expect(source).toContain("Continue")
+  it("removes the next placeholder and implements the signin and bot steps", () => {
+    expect(source).toContain(
+      'export type SetupStep = "choose" | "install" | "signin" | "bot"'
+    )
+    expect(source).not.toContain(
+      "// Step 3 (sign-in, first bot): next issue in this wave"
+    )
+    expect(source).not.toContain("is ready")
+    expect(source).not.toContain("Continue")
+    expect(source).toContain('step === "signin"')
+    expect(source).toContain('step === "bot"')
     expect(source).toContain("Skip for now")
     expect(source).toContain("completeFirstRunSetup(result)")
+  })
+
+  it("uses /api/harnesses/login, CLAUDE_LOGIN_OPTIONS, startSignInPoll, and Not signed in yet / Try again copy", () => {
+    expect(source).toContain("/api/harnesses/login")
+    expect(source).toContain("CLAUDE_LOGIN_OPTIONS")
+    expect(source).toContain("Sign in with Google")
+    expect(source).toContain("Finish signing in in your browser…")
+    expect(source).toContain("startSignInPoll")
+    expect(source).toContain("Signed in")
+    expect(source).toContain("Not signed in yet")
+    expect(source).toContain("Try again")
+    expect(source).toContain("Cancel")
+    expect(source).toContain('window.addEventListener("focus"')
+  })
+
+  it("creates the first bot, marks setup done, then pushes ?welcome=1 in order", () => {
+    expect(source).toContain("Name your assistant")
+    expect(DEFAULT_BOT_NAME.trim().length).toBeGreaterThan(0)
+    const createIdx = source.indexOf("await createAgent(")
+    const buildIdx = source.indexOf("buildBotInput(", createIdx)
+    const doneIdx = source.indexOf('await completeFirstRunSetup("done")')
+    const pushIdx = source.indexOf("router.push(`/a/${agent.id}?welcome=1`)")
+
+    expect(createIdx).toBeGreaterThan(-1)
+    expect(buildIdx).toBeGreaterThan(createIdx)
+    expect(doneIdx).toBeGreaterThan(buildIdx)
+    expect(pushIdx).toBeGreaterThan(doneIdx)
+  })
+})
+
+describe("harness simulation ready mode", () => {
+  it("parses ready alongside missing and signed-out", () => {
+    expect(parseHarnessSimulation("ready")).toBe("ready")
+    expect(parseHarnessSimulation("READY")).toBe("ready")
+    expect(parseHarnessSimulation("missing")).toBe("missing")
+    expect(parseHarnessSimulation("signed-out")).toBe("signed-out")
+    expect(parseHarnessSimulation("invalid")).toBeNull()
+  })
+
+  it("returns installed and signedIn for simulateHarnesses=ready only when XIRYN_WALKTHROUGH=1", async () => {
+    const { GET } = await import("@/app/api/harnesses/status/route")
+    vi.stubEnv("XIRYN_WALKTHROUGH", "1")
+    try {
+      const response = await GET(
+        new Request("http://127.0.0.1/api/harnesses/status?simulateHarnesses=ready")
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as {
+        harnesses: Array<{ id: string; installed: boolean; signedIn: boolean }>
+      }
+      expect(body.harnesses.length).toBeGreaterThanOrEqual(2)
+      for (const entry of body.harnesses) {
+        expect(entry.installed).toBe(true)
+        expect(entry.signedIn).toBe(true)
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe("welcome query param on bot thread page", () => {
+  it("focuses the composer, uses the Say hi placeholder, and strips welcome via router.replace", () => {
+    const threadView = read("components/thread/thread-view.tsx")
+    const composer = read("components/thread/composer.tsx")
+
+    expect(threadView).toContain('searchParams.get("welcome") === "1"')
+    expect(threadView).toContain("Say hi to ${props.owner.name}")
+    expect(threadView).toContain('next.delete("welcome")')
+    expect(threadView).toContain("router.replace(")
+    expect(threadView).toContain("autoFocus={welcome}")
+    expect(composer).toContain("autoFocus={autoFocus}")
   })
 })

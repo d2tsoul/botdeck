@@ -145,14 +145,16 @@ export type HarnessStatusEntry = {
   plan: string | null
 }
 
-export type HarnessSimulationMode = "missing" | "signed-out"
+export type HarnessSimulationMode = "missing" | "signed-out" | "ready"
 
 export function parseHarnessSimulation(
   value: string | string[] | null | undefined
 ): HarnessSimulationMode | null {
   const first = Array.isArray(value) ? value[0] : value
   const normalized = first?.trim().toLowerCase()
-  if (normalized === "missing" || normalized === "signed-out") return normalized
+  if (normalized === "missing" || normalized === "signed-out" || normalized === "ready") {
+    return normalized
+  }
   return null
 }
 

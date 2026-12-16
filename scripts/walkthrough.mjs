@@ -388,8 +388,14 @@ function buildSteps(ctx) {
     {
       name: "first-run-setup",
       run: async () => {
-        const shot = path.join(ctx.outDir, "first-run-setup.png")
-        assert(fs.existsSync(shot), "first-run-setup.png was not saved on fresh launch")
+        for (const file of [
+          "first-run-setup.png",
+          "first-run-signin.png",
+          "first-run-bot.png",
+        ]) {
+          const shot = path.join(ctx.outDir, file)
+          assert(fs.existsSync(shot), `${file} was not saved on fresh launch`)
+        }
         await page.goto(`${baseUrl}/`)
         await page.waitForLoadState("domcontentloaded")
         assert(
@@ -1511,6 +1517,41 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
     await page.locator('[data-slot="first-run-setup"]').waitFor({ timeout: 30_000 })
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
     await captureWindow(electronApp, path.join(outDir, "first-run-setup.png"))
+
+    // Fresh-launch sign-in step: three Claude sign-in buttons visible
+    await page.goto(`${ctx.baseUrl}/?simulateHarnesses=signed-out`)
+    await page.waitForLoadState("domcontentloaded")
+    await page
+      .locator('[data-slot="first-run-setup"][data-step="choose"]')
+      .waitFor({ timeout: 30_000 })
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
+    await testId(page, "setup-choice-claude").click()
+    const signInRoot = page.locator('[data-slot="first-run-setup"][data-step="signin"]')
+    await signInRoot.waitFor({ timeout: 15_000 })
+    for (const label of [
+      "Claude account (Pro, Max, Team)",
+      "Anthropic Console (pay per use)",
+      "Single sign-on (SSO)",
+    ]) {
+      await signInRoot.getByRole("button", { name: label }).waitFor({ timeout: 5_000 })
+    }
+    await captureWindow(electronApp, path.join(outDir, "first-run-signin.png"))
+
+    // Fresh-launch bot step: name input filled, Start visible (do not click Start)
+    await page.goto(`${ctx.baseUrl}/?simulateHarnesses=ready`)
+    await page.waitForLoadState("domcontentloaded")
+    await page
+      .locator('[data-slot="first-run-setup"][data-step="choose"]')
+      .waitFor({ timeout: 30_000 })
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
+    await testId(page, "setup-choice-claude").click()
+    const botRoot = page.locator('[data-slot="first-run-setup"][data-step="bot"]')
+    await botRoot.waitFor({ timeout: 15_000 })
+    const botNameValue = await testId(page, "setup-bot-name").inputValue()
+    assert(botNameValue.trim().length > 0, "setup bot name input was not pre-filled")
+    await botRoot.getByRole("button", { name: "Start" }).waitFor({ timeout: 5_000 })
+    await captureWindow(electronApp, path.join(outDir, "first-run-bot.png"))
+
     Object.assign(ctx, await seed({ dataDir: dirs.dataDir, baseUrl: ctx.baseUrl }))
     await page.reload()
     await page.waitForLoadState("domcontentloaded")
