@@ -580,7 +580,9 @@ function ChatSession({
             message.id === queued.id ||
             message.parts.some(
               (part) =>
-                part.type === "data-steer" && "id" in part && part.id === queued.id
+                part.type === "data-steer" &&
+                (("id" in part && part.id === queued.id) ||
+                  (part.data as { id?: unknown } | undefined)?.id === queued.id)
             )
         )
         if (read) return false

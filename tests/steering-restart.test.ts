@@ -475,6 +475,17 @@ describe("steering persistence across restarts", () => {
         )
         .get() as { name: string } | undefined
       expect(table?.name).toBe("pending_steers")
+
+      const cols = (
+        sqlite.prepare("PRAGMA table_info(pending_steers)").all() as { name: string }[]
+      ).map((col) => col.name)
+      expect(cols).toEqual(
+        expect.arrayContaining([
+          "side_reply_status",
+          "side_reply_text",
+          "side_reply_summary",
+        ])
+      )
     } finally {
       sqlite.close()
     }

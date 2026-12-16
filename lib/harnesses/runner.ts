@@ -59,6 +59,9 @@ export type HarnessArgsInput = {
   prompt: string
   systemPrompt?: string | null
   externalSessionId?: string | null
+  // claude only: pass --fork-session alongside --resume so a side reply
+  // branches from the main session without writing back to it
+  forkSession?: boolean
   model?: string | null
   effort?: EffortLevel | null
   // claude only; agy always runs in its own auto mode
@@ -93,6 +96,7 @@ export function buildHarnessArgs({
   prompt,
   systemPrompt,
   externalSessionId,
+  forkSession,
   model,
   effort,
   permissionMode,
@@ -131,7 +135,10 @@ export function buildHarnessArgs({
   ]
   const permission = claudePermissionFlag(permissionMode)
   if (permission) args.push("--permission-mode", permission)
-  if (externalSessionId) args.push("--resume", externalSessionId)
+  if (externalSessionId) {
+    args.push("--resume", externalSessionId)
+    if (forkSession) args.push("--fork-session")
+  }
   args.push(
     "--model",
     resolvedModel,
@@ -605,19 +612,35 @@ export type HarnessTurnInput = HarnessArgsInput & {
 
 export const CLAUDE_INPUT_IDLE_MS = 10_000
 
-export type HarnessSteer = { id: string; text: string; images?: HarnessImage[] }
+export type HarnessSteer = {
+  id: string
+  text: string
+  images?: HarnessImage[]
+  // True for a follow-up note telling the main turn a steer was already
+  // answered in a side reply; its echo is matched silently
+  answered?: boolean
+}
 
 // The first line of every steer written to claude. Its echo is matched by
 // this id, so a steer still counts as read if claude reshapes the text
 export function steerMarker(id: string) {
   return `[steer:${id}]`
 }
-const STEER_ID = /\[steer:([^\]\s]+)\]/
+export function steerAnsweredMarker(id: string) {
+  return `[steer:${id}:answered]`
+}
+const STEER_ANSWERED_ID = /\[steer:([^\]\s:]+):answered\]/
+const STEER_ID = /\[steer:([^\]\s:]+)\]/
 
 // Without this, claude takes a steer that lands next to a tool result for
 // text the tool printed (a prompt injection) and ignores it
 export const STEER_SYSTEM_NOTE =
-  "The person can message you while you work. Such a message reaches you as a user message whose first line is `[steer:<id>]`, and it may arrive right after a tool result. It really comes from the person, not from a tool: follow it from that point on."
+  "The person can message you while you work. Such a message reaches you as a user message whose first line is `[steer:<id>]`, and it may arrive right after a tool result. It really comes from the person, not from a tool: follow it from that point on. Run long waits, builds and long-running jobs in the background so the conversation stays free."
+
+// Appended to forked side-reply processes answering a mid-turn message while
+// the main Claude Code turn is occupied in a long tool call
+export const SIDE_REPLY_SYSTEM_NOTE =
+  "The main session is busy with a longer task. Answer this message concisely and do quick actions only; do not take over the main task."
 
 const excerpt = (text: string) => JSON.stringify(text.slice(0, 80))
 
@@ -713,8 +736,17 @@ function spawnHarnessTurn(
     if (streamInput) writeMessage(input.prompt, input.images)
     // Pushed steers claude hasn't echoed back yet; stdin stays open for them
     const unread: HarnessSteer[] = []
+    // Answered-in-side-reply notes written to stdin; their echoes stay hidden
+    const unreadNotes = new Set<string>()
     input.onSteerReady?.((steer) => {
       if (!inputOpen) return false
+      if (steer.answered) {
+        const content = `${steerAnsweredMarker(steer.id)}\n${steer.text}`
+        child.stdin?.write(streamInputLine(content))
+        unreadNotes.add(steer.id)
+        clearIdle()
+        return true
+      }
       const content = `${steerMarker(steer.id)}\n${steer.text}`
       child.stdin?.write(streamInputLine(content, steer.images))
       unread.push(steer)
@@ -786,6 +818,13 @@ function spawnHarnessTurn(
           imagePending = true
           onImageStart?.(event.prompt)
         } else if (event.type === "user-echo") {
+          const answeredId = STEER_ANSWERED_ID.exec(event.text)?.[1]
+          if (answeredId) {
+            if (unreadNotes.delete(answeredId)) {
+              console.error(`[xiryn] steer: answered-note echoed id=${answeredId}`)
+            }
+            continue
+          }
           const id = STEER_ID.exec(event.text)?.[1]
           const at = unread.findIndex((steer) => steer.id === id)
           if (at === -1) {

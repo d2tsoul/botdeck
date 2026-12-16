@@ -191,6 +191,31 @@ describe("buildHarnessArgs", () => {
     })
     expect(args.join(" ")).not.toContain("/abs/a.png")
   })
+
+  it("passes --fork-session right after --resume for claude side replies, never for agy", () => {
+    const forked = buildHarnessArgs({
+      harness: "claude",
+      prompt: "quick question",
+      externalSessionId: SESSION,
+      forkSession: true,
+    })
+    const resumeIdx = forked.indexOf("--resume")
+    expect(resumeIdx).toBeGreaterThan(-1)
+    expect(forked[resumeIdx + 1]).toBe(SESSION)
+    expect(forked[resumeIdx + 2]).toBe("--fork-session")
+
+    expect(
+      buildHarnessArgs({ harness: "claude", prompt: "hi", forkSession: true })
+    ).not.toContain("--fork-session")
+    expect(
+      buildHarnessArgs({
+        harness: "agy",
+        prompt: "hi",
+        externalSessionId: SESSION,
+        forkSession: true,
+      })
+    ).not.toContain("--fork-session")
+  })
 })
 
 describe("buildHarnessArgs permission mode", () => {

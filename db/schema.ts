@@ -124,6 +124,9 @@ export const messages = sqliteTable(
   (t) => [index("messages_thread_idx").on(t.threadId, t.createdAt)]
 )
 
+export const SIDE_REPLY_STATUSES = ["running", "done", "failed"] as const
+export type SideReplyStatus = (typeof SIDE_REPLY_STATUSES)[number]
+
 // Messages sent while the bot is working ("steers"), persisted until a saved
 // message carries them so an update, crash or quit never drops them
 export const pendingSteers = sqliteTable(
@@ -141,6 +144,10 @@ export const pendingSteers = sqliteTable(
     model: text(),
     effort: text(),
     readAt: integer({ mode: "timestamp_ms" }),
+    // Side-reply state for Claude Code steers answered while the main turn was busy
+    sideReplyStatus: text({ enum: SIDE_REPLY_STATUSES }),
+    sideReplyText: text(),
+    sideReplySummary: text(),
     createdAt: timestamp(),
   },
   (t) => [index("pending_steers_thread_idx").on(t.threadId, t.createdAt)]

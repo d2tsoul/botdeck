@@ -45,6 +45,7 @@ import {
   createWorkstationTools,
   isDesktopAction,
   SIGHT_TOOLS,
+  type SideReplyData,
   type XirynMessage,
   type ToolEnv,
 } from "@/lib/agent/tools"
@@ -68,6 +69,7 @@ import {
   pickInstalledHarness,
   runHarnessTurn,
   cleanHarnessImageReply,
+  SIDE_REPLY_SYSTEM_NOTE,
   type HarnessImage,
   type HarnessSpec,
   type HarnessSteer,
@@ -103,6 +105,10 @@ type Run = {
   // Claude Code only: writes a steer into the running session right away;
   // false when it can't take one any more
   pushSteer?: (steer: Steer) => boolean
+  // Claude Code only: writes a silent [steer:<id>:answered] note to stdin
+  pushAnsweredNote?: (id: string, text: string) => boolean
+  // Claude Code only: called whenever a steer is pushed into `run.sent`
+  onSteerPushed?: (steer: Steer) => void
   // Set once the run stops taking steering: what's left goes to the next turn
   closing: boolean
   // The CLI answering this run, or null for an API model
@@ -128,6 +134,40 @@ export function steerPart(steer: Steer) {
       ...(steer.images?.length ? { images: steer.images } : {}),
     },
   }
+}
+
+// A side reply streamed right after an unread steer while the main turn works
+export function sideReplyPart(data: SideReplyData) {
+  return {
+    type: "data-side-reply" as const,
+    id: data.id,
+    data,
+  }
+}
+
+export function sideReplyMessageId(steerId: string) {
+  return `${steerId}:side-reply`
+}
+
+// How long a pushed Claude Code steer waits for an echo before a forked side
+// reply starts; XIRYN_SIDE_REPLY_AFTER_MS overrides it for tests
+export const SIDE_REPLY_AFTER_MS = 3_000
+
+function sideReplyAfterMs() {
+  const raw = process.env.XIRYN_SIDE_REPLY_AFTER_MS
+  const ms = Number(raw)
+  return raw && Number.isFinite(ms) && ms >= 0 ? ms : SIDE_REPLY_AFTER_MS
+}
+
+// One-line summary (<= 200 chars) sent to the main turn after a side reply
+export function sideReplySummary(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim()
+  if (collapsed.length <= 200) return collapsed
+  return `${collapsed.slice(0, 199).trimEnd()}…`
+}
+
+export function sideReplyAnsweredNote(summary: string): string {
+  return `Already answered in a side reply: ${summary}. Don't repeat it; change course only if it asked you to.`
 }
 
 // Several steers read at once: their text in one message, all their pictures
@@ -158,12 +198,32 @@ function steerOf(part: ReplyPart): { text: string; images: SteerImage[] } | null
   return { text: data.text, images: images as SteerImage[] }
 }
 
+function sideReplyOf(part: ReplyPart): SideReplyData | null {
+  if (part.type !== "data-side-reply") return null
+  const data = (part as { data?: Partial<SideReplyData> }).data
+  const id = typeof data?.id === "string" ? data.id : (part as { id?: string }).id
+  if (!id || typeof data?.text !== "string") return null
+  const status =
+    data.status === "streaming" || data.status === "done" || data.status === "error"
+      ? data.status
+      : "done"
+  return {
+    id,
+    status,
+    text: data.text,
+    ...(typeof data.error === "string" ? { error: data.error } : {}),
+  }
+}
+
 // A saved reply's steering, as later turns see it: a user message where it
 // was read, between the reply's earlier and later content. The AI SDK drops
 // data parts, so replies are split around their steering before conversion.
 export function splitSteers(history: XirynMessage[]): XirynMessage[] {
   return history.flatMap((message) => {
-    if (message.role !== "assistant" || !message.parts.some(steerOf)) {
+    if (
+      message.role !== "assistant" ||
+      !message.parts.some((part) => steerOf(part) !== null || sideReplyOf(part) !== null)
+    ) {
       return [message]
     }
     const out: XirynMessage[] = []
@@ -176,16 +236,29 @@ export function splitSteers(history: XirynMessage[]): XirynMessage[] {
     }
     for (const part of message.parts) {
       const steer = steerOf(part)
-      if (steer === null) {
-        parts.push(part)
+      if (steer !== null) {
+        flush()
+        out.push({
+          id: `${message.id}:${out.length}`,
+          role: "user",
+          parts: [{ type: "text", text: steerPrompt(steer.text) }, ...steer.images],
+        })
         continue
       }
-      flush()
-      out.push({
-        id: `${message.id}:${out.length}`,
-        role: "user",
-        parts: [{ type: "text", text: steerPrompt(steer.text) }, ...steer.images],
-      })
+      const side = sideReplyOf(part)
+      if (side !== null) {
+        flush()
+        if (side.text.trim()) {
+          out.push({
+            ...message,
+            id: `${message.id}:${out.length}`,
+            role: "assistant",
+            parts: [{ type: "text", text: side.text.trim() }],
+          })
+        }
+        continue
+      }
+      parts.push(part)
     }
     flush()
     return out
@@ -325,6 +398,7 @@ export function steerRun(
   if (reason === null && run.harness === "claude") {
     run.sent.push(steer)
     logSteer(run, "pushed", id)
+    run.onSteerPushed?.(steer)
   } else {
     run.steers.push(steer)
     if (reason) logSteer(run, "held", id, ` reason=${reason}`)
@@ -390,6 +464,8 @@ async function dispatchSteersToNextTurn({
 export function settleSteers(run: Run) {
   run.closing = true
   run.pushSteer = undefined
+  run.pushAnsweredNote = undefined
+  run.onSteerPushed = undefined
   // Once finish() has freed the thread for the new turn; steering that
   // came in meanwhile goes along
   setTimeout(() => {
@@ -425,35 +501,62 @@ export async function recoverSteers(): Promise<void> {
 
   for (const [threadId, threadRows] of byThread) {
     try {
-      const readRows = threadRows.filter((row) => row.readAt !== null)
-      const unreadRows = threadRows.filter((row) => row.readAt === null)
+      const readRows = threadRows.filter(
+        (row) => row.readAt !== null || row.sideReplyStatus === "done"
+      )
+      const unreadRows = threadRows.filter(
+        (row) => row.readAt === null && row.sideReplyStatus !== "done"
+      )
 
       if (readRows.length > 0) {
         const saved = loadMessages(threadId)
+        const hasMessage = (id: string) => saved.some((message) => message.id === id)
         const hasSteer = (id: string) =>
-          saved.some(
-            (message) =>
-              message.id === id ||
-              message.parts.some(
-                (part) =>
-                  part.type === "data-steer" &&
-                  ((part as { id?: unknown }).id === id ||
-                    (part.data as { id?: unknown } | undefined)?.id === id)
-              )
+          hasMessage(id) ||
+          saved.some((message) =>
+            message.parts.some(
+              (part) =>
+                part.type === "data-steer" &&
+                ((part as { id?: unknown }).id === id ||
+                  (part.data as { id?: unknown } | undefined)?.id === id)
+            )
           )
         db.transaction((tx) => {
           for (const row of readRows) {
-            if (hasSteer(row.id)) continue
-            const images = row.images ?? []
-            const message: XirynMessage = {
-              id: row.id,
-              role: "user",
-              parts: [
-                ...(row.text ? [{ type: "text" as const, text: row.text }] : []),
-                ...images,
-              ],
+            if (!hasSteer(row.id)) {
+              const images = row.images ?? []
+              const message: XirynMessage = {
+                id: row.id,
+                role: "user",
+                parts: [
+                  ...(row.text ? [{ type: "text" as const, text: row.text }] : []),
+                  ...images,
+                ],
+              }
+              saveMessage(threadId, message, row.createdAt, tx)
             }
-            saveMessage(threadId, message, row.createdAt, tx)
+            if (
+              row.sideReplyStatus === "done" &&
+              row.sideReplyText?.trim() &&
+              !hasMessage(sideReplyMessageId(row.id))
+            ) {
+              const sideMessage: XirynMessage = {
+                id: sideReplyMessageId(row.id),
+                role: "assistant",
+                parts: [{ type: "text", text: row.sideReplyText.trim() }],
+                metadata: {
+                  agentId: row.agentId,
+                  ...(row.model ? { model: row.model } : {}),
+                  sideReply: true,
+                },
+              }
+              saveMessage(
+                threadId,
+                sideMessage,
+                new Date(row.createdAt.getTime() + 1),
+                tx
+              )
+            }
           }
           tx.delete(pendingSteers)
             .where(
@@ -666,34 +769,68 @@ export function replyMessages(reply: XirynMessage): XirynMessage[] {
   }
   for (const part of reply.parts) {
     const steer = steerOf(part)
-    if (steer === null) {
-      parts.push(part)
+    if (steer !== null) {
+      flush()
+      out.push({
+        id: (part as { id?: string }).id ?? nanoid(),
+        role: "user",
+        parts: [
+          ...(steer.text ? [{ type: "text" as const, text: steer.text }] : []),
+          ...steer.images,
+        ],
+      })
       continue
     }
-    flush()
-    out.push({
-      id: (part as { id?: string }).id ?? nanoid(),
-      role: "user",
-      parts: [
-        ...(steer.text ? [{ type: "text" as const, text: steer.text }] : []),
-        ...steer.images,
-      ],
-    })
+    const side = sideReplyOf(part)
+    if (side !== null) {
+      flush()
+      const sideText = side.text.trim()
+      if (sideText || side.error) {
+        const sideParts: ReplyPart[] = side.error
+          ? [
+              ...(sideText ? [{ type: "text" as const, text: sideText }] : []),
+              {
+                type: "data-side-reply" as const,
+                id: side.id,
+                data: side,
+              } as ReplyPart,
+            ]
+          : [{ type: "text" as const, text: sideText }]
+        out.push({
+          id: sideReplyMessageId(side.id),
+          role: "assistant",
+          parts: sideParts,
+          metadata: { ...brief, sideReply: true },
+        } as XirynMessage)
+      }
+      continue
+    }
+    parts.push(part)
   }
   flush()
-  const last = [...out].reverse().find((message) => message.role === "assistant")
+  const last =
+    [...out]
+      .reverse()
+      .find((message) => message.role === "assistant" && !message.metadata?.sideReply) ??
+    [...out].reverse().find((message) => message.role === "assistant")
   if (last) last.metadata = reply.metadata
   return out
 }
 
-function saveReply(threadId: string, reply: XirynMessage) {
+function saveReply(
+  threadId: string,
+  reply: XirynMessage,
+  skipPendingDeleteIds?: ReadonlySet<string>
+) {
   const at = Date.now()
   const rows = replyMessages(reply)
   const steerIds = reply.parts.flatMap((part) => {
     if (part.type !== "data-steer") return []
     const id =
       (part as { id?: unknown }).id ?? (part.data as { id?: unknown } | undefined)?.id
-    return typeof id === "string" && id.length > 0 ? [id] : []
+    return typeof id === "string" && id.length > 0 && !skipPendingDeleteIds?.has(id)
+      ? [id]
+      : []
   })
   db.transaction((tx) => {
     rows.forEach((message, index) =>
@@ -1847,12 +1984,17 @@ function startHarnessRun({
   })
   publish(run, { type: "text-start", id: textId })
 
+  // Current Claude Code session id; side replies wait for this before forking
+  let activeSessionId: string | null = externalSessionId
+  let onSessionReady: (() => void) | null = null
   const keepSession = (sessionId: string) => {
+    activeSessionId = sessionId
     db.update(threads)
       .set({ externalSessionId: sessionId })
       .where(eq(threads.id, threadId))
       .run()
     if (worker) updateWorker(worker.id, { externalSessionId: sessionId })
+    onSessionReady?.()
   }
 
   void (async () => {
@@ -1872,11 +2014,18 @@ function startHarnessRun({
     const capturedSources = new Set<string>()
     // The live forming card (`data-image-forming`) waiting for its picture
     let forming: { id: string; prompt?: string } | null = null
-    // With steering, the reply is saved in order: text, what the person
-    // sent, the text that answered it
-    const pieces: ({ kind: "text"; text: string } | { kind: "steer"; steer: Steer })[] =
-      []
+    // With steering and side replies, the reply is saved in order: text,
+    // what the person sent, its side reply (if any), and the later text
+    type Piece =
+      | { kind: "text"; text: string }
+      | { kind: "steer"; steer: Steer }
+      | { kind: "side-reply"; data: SideReplyData }
+    const pieces: Piece[] = []
     let pieceText = ""
+    // Steers whose `data-steer` bubble was already emitted (normal read or side reply)
+    const shownSteerIds = new Set<string>()
+    // Steers whose side reply succeeded (main echo should not duplicate or re-answer)
+    const sideRepliedIds = new Set<string>()
     // Ends the text so far and shows the steering the agent just read
     const markRead = (steers: Steer[]) => {
       markSteersRead(steers)
@@ -1885,6 +2034,7 @@ function startHarnessRun({
       pieces.push({ kind: "text", text: pieceText })
       pieceText = ""
       for (const steer of steers) {
+        shownSteerIds.add(steer.id)
         logSteer(run, "read", steer.id)
         publish(run, steerPart(steer))
         pieces.push({ kind: "steer", steer })
@@ -1892,9 +2042,196 @@ function startHarnessRun({
     }
     // Claude Code gets steering written to its stdin right away and reads it
     // at its next step, for as long as it may still be working (background
-    // tasks included). Steering left when it goes quiet after an answer goes
-    // in then. agy can't take any, so its steering starts the next turn
+    // tasks included). If a pushed steer is not echoed within SIDE_REPLY_AFTER_MS,
+    // a forked side reply answers it while the main turn keeps running.
+    // agy has no fork-capable resume and cannot take stdin steers mid-turn.
     const claude = harness.harness === "claude"
+    let mainEnded = false
+    const sideReplyTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    const sideReplyQueue: Steer[] = []
+    let sideReplyActive: Promise<void> | null = null
+
+    const clearSideReplyTimer = (id: string) => {
+      const timer = sideReplyTimers.get(id)
+      if (timer) clearTimeout(timer)
+      sideReplyTimers.delete(id)
+    }
+    const clearAllSideReplyTimers = () => {
+      for (const timer of sideReplyTimers.values()) clearTimeout(timer)
+      sideReplyTimers.clear()
+    }
+    const updatePendingSideReply = (
+      id: string,
+      values: {
+        sideReplyStatus: "running" | "done" | "failed"
+        sideReplyText?: string | null
+        sideReplySummary?: string | null
+        readAt?: Date
+      }
+    ) => {
+      try {
+        db.update(pendingSteers).set(values).where(eq(pendingSteers.id, id)).run()
+      } catch (error) {
+        console.error("[xiryn] side-reply: couldn't update pending_steers:", error)
+      }
+    }
+
+    const drainSideReplies = async () => {
+      while (sideReplyQueue.length > 0) {
+        if (run.controller.signal.aborted || !activeSessionId) break
+        const steer = sideReplyQueue.shift()!
+        if (shownSteerIds.has(steer.id) || !run.sent.some((s) => s.id === steer.id)) {
+          continue
+        }
+        const sessionId = activeSessionId
+        shownSteerIds.add(steer.id)
+        updatePendingSideReply(steer.id, { sideReplyStatus: "running" })
+        logSteer(run, "side-reply-start", steer.id, ` session=${sessionId}`)
+
+        if (textId) publish(run, { type: "text-end", id: textId })
+        textId = null
+        if (pieceText) {
+          pieces.push({ kind: "text", text: pieceText })
+          pieceText = ""
+        }
+        publish(run, steerPart(steer))
+        pieces.push({ kind: "steer", steer })
+
+        const sideData: SideReplyData = {
+          id: steer.id,
+          status: "streaming",
+          text: "",
+        }
+        pieces.push({ kind: "side-reply", data: sideData })
+        publish(run, sideReplyPart({ ...sideData }))
+
+        let sideError: string | null = null
+        try {
+          const sideResult = await runHarnessTurn({
+            harness: "claude",
+            model: harness.model,
+            prompt: steer.text,
+            images: steerHarnessImages(steer.images ?? []),
+            systemPrompt: [harnessSystemPrompt(agent), SIDE_REPLY_SYSTEM_NOTE]
+              .filter(Boolean)
+              .join("\n\n"),
+            externalSessionId: sessionId,
+            forkSession: true,
+            effort,
+            permissionMode: agent.permissionMode,
+            cwd: worker?.cwd,
+            signal: run.controller.signal,
+            inputIdleMs: 0,
+            onText: (delta) => {
+              sideData.text += delta
+              publish(run, sideReplyPart({ ...sideData }))
+            },
+          })
+          if (run.controller.signal.aborted) break
+          if (sideResult.error || sideResult.exitCode !== 0) {
+            sideError =
+              sideResult.error ?? `claude exited with code ${sideResult.exitCode}`
+          } else {
+            const finalText = cleanHarnessImageReply(
+              sideData.text || sideResult.text,
+              null,
+              new Set()
+            )
+            sideData.text = finalText
+            sideData.status = "done"
+            publish(run, sideReplyPart({ ...sideData }))
+
+            const summary = sideReplySummary(finalText)
+            sideRepliedIds.add(steer.id)
+            const sentIdx = run.sent.findIndex((s) => s.id === steer.id)
+            if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+            updatePendingSideReply(steer.id, {
+              readAt: new Date(),
+              sideReplyStatus: "done",
+              sideReplyText: finalText,
+              sideReplySummary: summary,
+            })
+            logSteer(run, "side-reply-done", steer.id)
+            const noteSent = run.pushAnsweredNote?.(
+              steer.id,
+              sideReplyAnsweredNote(summary)
+            )
+            logSteer(run, "answered-note", steer.id, ` sent=${Boolean(noteSent)}`)
+          }
+        } catch (error) {
+          if (run.controller.signal.aborted) break
+          sideError = error instanceof Error ? error.message : String(error)
+        }
+
+        if (sideError && !run.controller.signal.aborted) {
+          sideData.status = "error"
+          sideData.error = `Couldn't reply right now (${sideError.slice(0, 120)}). Your message is still queued for the main reply.`
+          publish(run, sideReplyPart({ ...sideData }))
+          updatePendingSideReply(steer.id, { sideReplyStatus: "failed" })
+          logSteer(
+            run,
+            "side-reply-failed",
+            steer.id,
+            ` error=${JSON.stringify(sideError.slice(0, 120))}`
+          )
+        }
+      }
+    }
+
+    const kickSideReplies = () => {
+      if (sideReplyActive) return
+      if (
+        sideReplyQueue.length === 0 ||
+        !activeSessionId ||
+        run.controller.signal.aborted
+      )
+        return
+      sideReplyActive = drainSideReplies().finally(() => {
+        sideReplyActive = null
+        if (
+          sideReplyQueue.length > 0 &&
+          activeSessionId &&
+          !run.controller.signal.aborted &&
+          !mainEnded
+        ) {
+          kickSideReplies()
+        }
+      })
+    }
+
+    const scheduleSideReply = (steer: Steer) => {
+      if (!claude || mainEnded || run.closing || run.controller.signal.aborted) return
+      if (sideReplyTimers.has(steer.id) || shownSteerIds.has(steer.id)) return
+      const timer = setTimeout(() => {
+        sideReplyTimers.delete(steer.id)
+        if (
+          mainEnded ||
+          run.closing ||
+          run.controller.signal.aborted ||
+          shownSteerIds.has(steer.id)
+        ) {
+          return
+        }
+        if (!run.sent.some((s) => s.id === steer.id)) return
+        sideReplyQueue.push(steer)
+        kickSideReplies()
+      }, sideReplyAfterMs())
+      sideReplyTimers.set(steer.id, timer)
+    }
+
+    if (claude) {
+      run.onSteerPushed = scheduleSideReply
+      onSessionReady = kickSideReplies
+      run.controller.signal.addEventListener(
+        "abort",
+        () => {
+          clearAllSideReplyTimers()
+          sideReplyQueue.length = 0
+        },
+        { once: true }
+      )
+    }
+
     const nextMessage = claude
       ? () => {
           if (run.controller.signal.aborted) return null
@@ -1916,10 +2253,16 @@ function startHarnessRun({
               text: steerPrompt(steer.text),
               images: steerHarnessImages(steer.images ?? []),
             })
+          run.pushAnsweredNote = (id, noteText) =>
+            push({ id, text: noteText, answered: true })
           for (const steer of run.steers.splice(0)) {
             const reason = pushSteer(run, steer)
-            if (reason === null) run.sent.push(steer)
-            else run.steers.push(steer)
+            if (reason === null) {
+              run.sent.push(steer)
+              scheduleSideReply(steer)
+            } else {
+              run.steers.push(steer)
+            }
             logSteer(
               run,
               reason ? "held" : "pushed",
@@ -1931,9 +2274,24 @@ function startHarnessRun({
       : undefined
     // Shown only once claude echoes it back, never when it's written
     const onSteerRead = (id: string) => {
+      clearSideReplyTimer(id)
+      const queuedIdx = sideReplyQueue.findIndex((steer) => steer.id === id)
+      if (queuedIdx !== -1) sideReplyQueue.splice(queuedIdx, 1)
+      if (sideRepliedIds.has(id)) {
+        const sentIdx = run.sent.findIndex((steer) => steer.id === id)
+        if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+        return
+      }
       const at = run.sent.findIndex((steer) => steer.id === id)
       if (at === -1) return
-      markRead(run.sent.splice(at, 1))
+      const [steer] = run.sent.splice(at, 1)
+      if (shownSteerIds.has(id)) {
+        // Side reply failed, so the user bubble is already shown; mark read only
+        markSteersRead([steer])
+        logSteer(run, "read", id)
+        return
+      }
+      markRead([steer])
     }
     const publishForming = (
       id: string,
@@ -2003,6 +2361,10 @@ function startHarnessRun({
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error)
     }
+    mainEnded = true
+    clearAllSideReplyTimers()
+    // Keep the run active until any in-flight side reply has also finished
+    if (sideReplyActive) await sideReplyActive
     const aborted = run.controller.signal.aborted
     const durationMs = Date.now() - run.startedAt
 
@@ -2027,9 +2389,13 @@ function startHarnessRun({
         text = cleaned(preImageText, postImageText)
         parts = text ? [{ type: "text", text }] : []
       } else {
-        pieces.push({ kind: "text", text: pieceText })
+        if (pieceText) pieces.push({ kind: "text", text: pieceText })
         parts = pieces.flatMap((piece): ReplyPart[] => {
           if (piece.kind === "steer") return [steerPart(piece.steer) as ReplyPart]
+          if (piece.kind === "side-reply") {
+            if (!piece.data.text.trim() && !piece.data.error) return []
+            return [sideReplyPart(piece.data) as ReplyPart]
+          }
           const pieceClean = cleaned(piece.text)
           return pieceClean ? [{ type: "text", text: pieceClean }] : []
         })
@@ -2038,12 +2404,17 @@ function startHarnessRun({
           .join("\n\n")
       }
       if (parts.length || imageParts.length) {
-        saveReply(threadId, {
-          id: messageId,
-          role: "assistant",
-          parts: [...parts, ...imageParts],
-          metadata,
-        } as XirynMessage)
+        const unansweredIds = new Set(run.sent.map((steer) => steer.id))
+        saveReply(
+          threadId,
+          {
+            id: messageId,
+            role: "assistant",
+            parts: [...parts, ...imageParts],
+            metadata,
+          } as XirynMessage,
+          unansweredIds
+        )
       }
       const preview = previewText(text, 140)
       db.update(threads)

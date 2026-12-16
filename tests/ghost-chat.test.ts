@@ -785,6 +785,56 @@ describe("messages sent while the bot answers", () => {
     const plain = reply([{ type: "text", text: "Hi" }])
     expect(splitAtSteers([plain])).toEqual([plain])
   })
+
+  it("splits data-side-reply right after its steer and renders text or short error", () => {
+    const pieces = splitAtSteers([
+      reply([
+        { type: "text", text: "Main before" },
+        steerPart("s1", "Quick question?"),
+        {
+          type: "data-side-reply",
+          id: "s1",
+          data: { id: "s1", status: "done", text: "Quick answer!" },
+        },
+        { type: "text", text: "Main after" },
+      ]),
+    ])
+    expect(pieces.map((m) => [m.role, m.id])).toEqual([
+      ["assistant", "a1"],
+      ["user", "s1"],
+      ["assistant", "s1:side-reply"],
+      ["assistant", "a1:3"],
+    ])
+    const rendered = transcript(pieces, "ready")
+    expect(rendered.indexOf("Main before")).toBeLessThan(
+      rendered.indexOf("Quick question?")
+    )
+    expect(rendered.indexOf("Quick question?")).toBeLessThan(
+      rendered.indexOf("Quick answer!")
+    )
+    expect(rendered.indexOf("Quick answer!")).toBeLessThan(rendered.indexOf("Main after"))
+    expect(rendered).toContain('data-side-reply="true"')
+
+    const errPieces = splitAtSteers([
+      reply([
+        steerPart("s2", "Will fail"),
+        {
+          type: "data-side-reply",
+          id: "s2",
+          data: {
+            id: "s2",
+            status: "error",
+            text: "",
+            error: "Couldn't reply right now.",
+          },
+        },
+      ]),
+    ])
+    expect(hasVisibleContent(errPieces[1], false)).toBe(true)
+    const errRendered = transcript(errPieces, "ready")
+    expect(errRendered).toContain('data-side-reply="error"')
+    expect(errRendered).toContain("Couldn&#x27;t reply right now.")
+  })
 })
 
 describe("bot reply bubbles", () => {
