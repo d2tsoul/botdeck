@@ -50,7 +50,8 @@ import {
 import { autoCompactThread, isModelInput } from "@/lib/agent/context"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
-import type { EffortLevel } from "@/lib/harnesses/models"
+import { HARNESS_INSTALL_INFO, type EffortLevel } from "@/lib/harnesses/models"
+import { harnessAuthStatus } from "@/lib/harnesses/detect"
 import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
@@ -60,6 +61,8 @@ import { toMicros } from "@/lib/providers/pricing"
 import {
   findHarnessBinary,
   harnessSpecString,
+  isHarnessSimulatedMissing,
+  isHarnessSimulatedSignedOut,
   parseHarnessSpec,
   pickInstalledHarness,
   runHarnessTurn,
@@ -400,7 +403,9 @@ export class TurnError extends Error {
     message: string,
     public status = 400,
     // Set when the turn needs a CLI harness that isn't installed
-    public missingHarness?: HarnessId
+    public missingHarness?: HarnessId,
+    // Set when the turn needs a CLI harness that isn't signed in
+    public signInHarness?: HarnessId
   ) {
     super(message)
     this.name = "TurnError"
@@ -1078,10 +1083,23 @@ export async function startTurn({
 
   const harness = resolveHarness({ model: modelOf(first) })
   if (harness) {
-    if (!findHarnessBinary(harness.harness)) {
+    const simulatedMissing = isHarnessSimulatedMissing(harness.harness)
+    const simulatedSignedOut =
+      !simulatedMissing && isHarnessSimulatedSignedOut(harness.harness)
+    const binaryPath = simulatedMissing ? null : findHarnessBinary(harness.harness)
+    if (!binaryPath && !simulatedSignedOut) {
       throw new TurnError(
         `The \`${harness.harness}\` CLI isn't installed.`,
         428,
+        harness.harness
+      )
+    }
+    const auth = await harnessAuthStatus(harness.harness, { binaryPath })
+    if (!auth.signedIn) {
+      throw new TurnError(
+        `Sign in to ${HARNESS_INSTALL_INFO[harness.harness].name} to continue.`,
+        428,
+        undefined,
         harness.harness
       )
     }
