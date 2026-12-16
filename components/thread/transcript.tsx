@@ -4,7 +4,6 @@ import * as React from "react"
 import type { ChatStatus } from "ai"
 import {
   AlarmClockIcon,
-  ArrowDownIcon,
   BrainIcon,
   ShieldCheckIcon,
   Undo2Icon,
@@ -16,7 +15,19 @@ import {
   SendIcon,
 } from "lucide-react"
 import { parseMarkdownIntoBlocks } from "streamdown"
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
+import { useStickToBottomContext } from "use-stick-to-bottom"
+
+import {
+  Conversation,
+  ConversationContent,
+  ConversationScrollButton,
+} from "@/components/ai-elements/conversation"
+import { Message, MessageContent } from "@/components/ai-elements/message"
+import {
+  Reasoning,
+  ReasoningContent,
+  ReasoningTrigger,
+} from "@/components/ai-elements/reasoning"
 
 import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
 import { ImageCard } from "@/components/ghost/image-card"
@@ -584,24 +595,6 @@ function segments(message: XirynMessage, members: AgentLite[]) {
   return result.filter((segment, i) => i === result.length - 1 || visible(segment))
 }
 
-function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
-  if (!text.trim() && !streaming) return null
-  return (
-    <Collapsible className="group/reasoning">
-      <CollapsibleTrigger className="flex items-center gap-1.5 font-mono text-[11.5px] text-muted-foreground hover:text-foreground">
-        <BrainIcon className="size-3.5" />
-        <span className={cn(streaming && "shimmer-text")}>
-          {streaming ? "thinking" : "thought"}
-        </span>
-        <ChevronRightIcon className="size-3 transition-transform group-data-open/reasoning:rotate-90" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-1.5 border-l-2 pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
-        {text}
-      </CollapsibleContent>
-    </Collapsible>
-  )
-}
-
 export type TranscriptTextSegment =
   | { kind: "markdown"; text: string }
   | {
@@ -803,13 +796,16 @@ export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
 
 function Bubble({ kind, children }: { kind: BubbleKind; children: React.ReactNode }) {
   return (
-    <div
+    <MessageContent
       data-testid="bot-bubble"
       data-bubble={kind}
-      className={kind === "text" ? BOT_MESSAGE_BUBBLE_CLASS : BOT_CARD_BUBBLE_CLASS}
+      className={cn(
+        "block gap-0 overflow-visible",
+        kind === "text" ? BOT_MESSAGE_BUBBLE_CLASS : BOT_CARD_BUBBLE_CLASS
+      )}
     >
       {children}
-    </div>
+    </MessageContent>
   )
 }
 
@@ -992,15 +988,28 @@ function Parts({
           )
         }
         if (part.type === "reasoning") {
-          if (!part.text.trim() && !(streaming && isLast && part.state === "streaming")) {
+          const isPartStreaming = streaming && isLast && part.state === "streaming"
+          if (!part.text.trim() && !isPartStreaming) {
             return null
           }
           return (
             <Bubble key={index} kind="reasoning">
               <Reasoning
-                text={part.text}
-                streaming={streaming && isLast && part.state === "streaming"}
-              />
+                className="group/reasoning mb-0"
+                defaultOpen={false}
+                isStreaming={isPartStreaming}
+              >
+                <ReasoningTrigger className="w-auto gap-1.5 font-mono text-[11.5px] text-muted-foreground hover:text-foreground">
+                  <BrainIcon className="size-3.5" />
+                  <span className={cn(isPartStreaming && "shimmer-text")}>
+                    {isPartStreaming ? "thinking" : "thought"}
+                  </span>
+                  <ChevronRightIcon className="size-3 transition-transform group-data-open/reasoning:rotate-90" />
+                </ReasoningTrigger>
+                <ReasoningContent className="mt-1.5 border-l-2 pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+                  {part.text}
+                </ReasoningContent>
+              </Reasoning>
             </Bubble>
           )
         }
@@ -1073,38 +1082,49 @@ export function UserMessage({
   }
 
   return (
-    <div data-testid="user-message" className="flex justify-end">
-      <div className="flex w-full flex-col items-end gap-1">
-        {(addressee ||
-          message.metadata?.via === "telegram" ||
-          message.metadata?.routine) && (
-          <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-            {message.metadata?.routine && (
-              <span className="flex items-center gap-1 text-rigel">
-                <AlarmClockIcon className="size-3" /> routine ·{" "}
-                {message.metadata.routine.name}
-              </span>
-            )}
-            {message.metadata?.via === "telegram" && (
-              <span className="flex items-center gap-1 text-rigel">
-                <SendIcon className="size-3" /> via telegram
-              </span>
-            )}
-            {addressee && (
-              <>
-                to <Glyph seed={addressee.glyph} className="size-3.5 rounded-[3px]" />{" "}
-                {addressee.name}
-              </>
-            )}
-          </span>
-        )}
-        {files.map((part, i) => (
-          <FilePart key={i} part={part} onOpen={openSrc} />
-        ))}
-        {text && <div className={USER_BUBBLE_CLASS}>{text}</div>}
-        {viewer}
-      </div>
-    </div>
+    <Message
+      from="user"
+      data-testid="user-message"
+      className="max-w-full items-end gap-1"
+    >
+      {(addressee ||
+        message.metadata?.via === "telegram" ||
+        message.metadata?.routine) && (
+        <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+          {message.metadata?.routine && (
+            <span className="flex items-center gap-1 text-rigel">
+              <AlarmClockIcon className="size-3" /> routine ·{" "}
+              {message.metadata.routine.name}
+            </span>
+          )}
+          {message.metadata?.via === "telegram" && (
+            <span className="flex items-center gap-1 text-rigel">
+              <SendIcon className="size-3" /> via telegram
+            </span>
+          )}
+          {addressee && (
+            <>
+              to <Glyph seed={addressee.glyph} className="size-3.5 rounded-[3px]" />{" "}
+              {addressee.name}
+            </>
+          )}
+        </span>
+      )}
+      {files.map((part, i) => (
+        <FilePart key={i} part={part} onOpen={openSrc} />
+      ))}
+      {text && (
+        <MessageContent
+          className={cn(
+            "block gap-0 overflow-visible group-[.is-user]:rounded-[22px] group-[.is-user]:bg-[#303034] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-[#F2F2F3]",
+            USER_BUBBLE_CLASS
+          )}
+        >
+          {text}
+        </MessageContent>
+      )}
+      {viewer}
+    </Message>
   )
 }
 
@@ -1160,9 +1180,10 @@ export function AgentMessage({
   const parts = segments(message, members)
 
   return (
-    <div
+    <Message
+      from="assistant"
       data-side-reply={message.metadata?.sideReply ? "true" : undefined}
-      className="flex flex-col items-start gap-3"
+      className="max-w-full items-start gap-3"
     >
       <div className={BOT_STACK_CLASS}>
         {parts.map((segment, i) => (
@@ -1192,7 +1213,7 @@ export function AgentMessage({
         ))}
       </div>
       {!streaming && <CopyReplyButton message={message} />}
-    </div>
+    </Message>
   )
 }
 
@@ -1230,21 +1251,6 @@ function CopyReplyButton({ message }: { message: XirynMessage }) {
         {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
       </button>
     </div>
-  )
-}
-
-function ScrollToBottom() {
-  const { isAtBottom, scrollToBottom } = useStickToBottomContext()
-  if (isAtBottom) return null
-  return (
-    <button
-      type="button"
-      onClick={() => scrollToBottom()}
-      className="absolute bottom-4 left-1/2 grid size-8 -translate-x-1/2 place-items-center rounded-full border bg-popover text-muted-foreground shadow-md hover:text-foreground"
-      aria-label="Scroll to latest"
-    >
-      <ArrowDownIcon className="size-4" />
-    </button>
   )
 }
 
@@ -1314,8 +1320,8 @@ export function Transcript({
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
 
   return (
-    <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
-      <StickToBottom.Content className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
+    <Conversation className="relative min-h-0 flex-1" resize="smooth" initial="instant">
+      <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
         {shown.map((message, index) => {
@@ -1361,9 +1367,12 @@ export function Transcript({
             scrollKey={`${shown.length}:${footer ? 1 : 0}`}
           />
         )}
-      </StickToBottom.Content>
-      <ScrollToBottom />
-    </StickToBottom>
+      </ConversationContent>
+      <ConversationScrollButton
+        aria-label="Scroll to latest"
+        className="grid size-8 place-items-center border bg-popover text-muted-foreground shadow-md hover:text-foreground dark:bg-popover dark:hover:text-foreground"
+      />
+    </Conversation>
   )
 }
 

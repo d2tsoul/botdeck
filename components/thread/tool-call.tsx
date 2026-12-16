@@ -32,18 +32,21 @@ import {
   SquareCheckIcon,
 } from "lucide-react"
 
+import { CodeBlock, type CodeBlockLanguage } from "@/components/ai-elements/code-block"
+import { Loader } from "@/components/ai-elements/loader"
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
+  Tool,
+  ToolContent,
+  ToolHeader,
+  ToolInput,
+  ToolOutput,
+} from "@/components/ai-elements/tool"
 import { CopyErrorButton } from "@/components/error-reporter"
 import { useImageViewer } from "@/components/ghost/image-viewer"
 import { openIssuesTab } from "@/components/ghost/task-card"
 import { useTakeover } from "@/components/thread/takeover"
 import { PaymentApprovalCard, SecretRequestCard } from "@/components/vault/request-cards"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import type { XirynMessage } from "@/lib/agent/tools"
 import { cn } from "@/lib/utils"
 
@@ -149,16 +152,24 @@ export function toolName(part: ToolPart) {
   return part.type.slice("tool-".length)
 }
 
-function Pre({ children, className }: { children: React.ReactNode; className?: string }) {
+function ToolCode({
+  code,
+  language = "text",
+  className,
+}: {
+  code: string
+  language?: CodeBlockLanguage
+  className?: string
+}) {
   return (
-    <pre
+    <CodeBlock
+      code={code}
+      language={language}
       className={cn(
-        "max-h-80 overflow-auto rounded-md border bg-background/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap text-foreground/90",
+        "max-h-80 overflow-auto rounded-md border bg-background/70 text-[11.5px] leading-relaxed text-foreground/90 [&_code]:text-[11.5px] [&_pre]:m-0 [&_pre]:bg-transparent! [&_pre]:px-3 [&_pre]:py-2 [&_pre]:break-words [&_pre]:whitespace-pre-wrap",
         className
       )}
-    >
-      {children}
-    </pre>
+    />
   )
 }
 
@@ -198,10 +209,8 @@ function Details({ part }: { part: ToolPart }) {
   if (part.state === "output-error") {
     return (
       <div className="flex flex-col gap-2">
-        {Object.keys(input).length > 0 && <Pre>{JSON.stringify(input, null, 2)}</Pre>}
-        <Pre className="border-destructive/30 bg-destructive/5 text-destructive">
-          {part.errorText}
-        </Pre>
+        {Object.keys(input).length > 0 && <ToolInput input={input} />}
+        <ToolOutput output={undefined} errorText={part.errorText} />
         <CopyErrorButton
           className="self-start"
           getText={() => `Tool ${name} failed\n${part.errorText ?? ""}`}
@@ -214,44 +223,28 @@ function Details({ part }: { part: ToolPart }) {
     case "shell":
       return (
         <div className="flex flex-col gap-2">
-          <Pre>
-            <span className="text-rigel select-none">$ </span>
-            {str(input.command)}
-          </Pre>
+          <ToolCode code={`$ ${str(input.command)}`} language="bash" />
           {output && (
-            <Pre>
-              {str(output.output) || (
-                <span className="text-muted-foreground">(no output)</span>
-              )}
-              {"\n"}
-              <span className={output.exitCode === 0 ? "text-ok" : "text-destructive"}>
-                exit {String(output.exitCode)}
-              </span>
-            </Pre>
+            <ToolCode
+              code={`${str(output.output) || "(no output)"}\nexit ${String(output.exitCode)}`}
+              className={output.exitCode === 0 ? undefined : "border-destructive/30"}
+            />
           )}
         </div>
       )
     case "fs_read":
-      return output ? <Pre>{str(output.content)}</Pre> : null
+      return output ? <ToolCode code={str(output.content)} /> : null
     case "fs_write":
-      return <Pre>{str(input.content)}</Pre>
+      return <ToolCode code={str(input.content)} />
     case "fs_list":
       return output ? (
-        <Pre>
-          {(output.entries as { name: string; dir: boolean; size: number }[]).map(
-            (entry) => (
-              <div key={entry.name} className="flex gap-3">
-                <span className={entry.dir ? "text-rigel" : undefined}>
-                  {entry.name}
-                  {entry.dir ? "/" : ""}
-                </span>
-                {!entry.dir && (
-                  <span className="text-muted-foreground">{entry.size}b</span>
-                )}
-              </div>
+        <ToolCode
+          code={(output.entries as { name: string; dir: boolean; size: number }[])
+            .map((entry) =>
+              entry.dir ? `${entry.name}/` : `${entry.name}  ${entry.size}b`
             )
-          )}
-        </Pre>
+            .join("\n")}
+        />
       ) : null
     case "screen_capture":
     case "screen_share":
@@ -272,7 +265,7 @@ function Details({ part }: { part: ToolPart }) {
     case "key_press":
       return (
         <div className="flex flex-col gap-2">
-          {name === "key_type" && <Pre>{str(input.text)}</Pre>}
+          {name === "key_type" && <ToolCode code={str(input.text)} />}
           {output?.image ? (
             <Screenshot
               image={str(output.image)}
@@ -324,7 +317,7 @@ function Details({ part }: { part: ToolPart }) {
           >
             {str(output.title) || str(output.url)}
           </a>
-          <Pre>{str(output.markdown).slice(0, 4000)}</Pre>
+          <ToolCode code={str(output.markdown).slice(0, 4000)} language="markdown" />
         </div>
       ) : null
     case "memory_write":
@@ -415,7 +408,7 @@ function Details({ part }: { part: ToolPart }) {
           </span>
           <p>{str(input.message)}</p>
           {output ? (
-            <Pre>{str(output.reply)}</Pre>
+            <ToolCode code={str(output.reply)} />
           ) : (
             <span className="shimmer-text font-mono text-[11px] text-muted-foreground">
               waiting for {to}…
@@ -427,8 +420,8 @@ function Details({ part }: { part: ToolPart }) {
     default:
       return (
         <div className="flex flex-col gap-2">
-          <Pre>{JSON.stringify(input, null, 2)}</Pre>
-          {output && <Pre>{JSON.stringify(output, null, 2)}</Pre>}
+          <ToolInput input={input} />
+          {output && <ToolOutput output={output} errorText={undefined} />}
         </div>
       )
   }
@@ -536,16 +529,18 @@ export function ToolCall({
   }
 
   return (
-    <Collapsible className="group/tool">
-      <CollapsibleTrigger
+    <Tool className="group/tool mb-0 border-0 bg-transparent">
+      <ToolHeader
+        type={part.type}
+        state={part.state}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-left font-mono text-[12px] transition-colors hover:border-border hover:bg-accent/40",
+          "flex w-full min-w-0 items-center justify-start gap-2 rounded-md border border-transparent px-2 py-1 text-left font-mono text-[12px] transition-colors hover:border-border hover:bg-accent/40",
           "data-panel-open:border-border data-panel-open:bg-accent/30"
         )}
       >
         <span className="grid size-4 shrink-0 place-items-center">
           {running ? (
-            <Spinner className="size-3 text-rigel" />
+            <Loader size={12} className="size-3 text-rigel" />
           ) : interrupted ? (
             <CircleSlashIcon className="size-3.5 text-faint" />
           ) : failed ? (
@@ -561,10 +556,10 @@ export function ToolCall({
           {interrupted ? "interrupted" : time}
           <ChevronRightIcon className="size-3.5 transition-transform group-data-open/tool:rotate-90" />
         </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pt-1.5 pb-1 pl-8">
+      </ToolHeader>
+      <ToolContent className="space-y-0 p-0 pt-1.5 pb-1 pl-8">
         <Details part={part} />
-      </CollapsibleContent>
-    </Collapsible>
+      </ToolContent>
+    </Tool>
   )
 }
