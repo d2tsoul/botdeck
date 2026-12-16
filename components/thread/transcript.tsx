@@ -1070,7 +1070,6 @@ export function hasVisibleContent(message: XirynMessage, streaming = false): boo
 }
 
 export function workingIndicatorProps(
-  messages: readonly XirynMessage[],
   shown: readonly XirynMessage[],
   members: readonly AgentLite[]
 ): { author: AgentLite | undefined; mode: "thinking" | "typing" } {
@@ -1080,7 +1079,7 @@ export function workingIndicatorProps(
   const author =
     (lastAssistant ? segments(lastAssistant, [...members]).at(-1)?.author : undefined) ??
     members[0]
-  const latest = messages[messages.length - 1]
+  const latest = shown.at(-1)
   const hasOutput = latest?.role === "assistant" && hasVisibleContent(latest, true)
   return { author, mode: hasOutput ? "typing" : "thinking" }
 }
@@ -1252,7 +1251,7 @@ export function Transcript({
   const shown = React.useMemo(() => splitAtSteers(messages), [messages])
   const last = shown[shown.length - 1]
   const dividers = timeDividers(shown)
-  const indicator = busy ? workingIndicatorProps(messages, shown, members) : null
+  const indicator = busy ? workingIndicatorProps(shown, members) : null
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">

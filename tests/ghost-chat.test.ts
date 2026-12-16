@@ -1297,18 +1297,53 @@ describe("Transcript typing indicator", () => {
 
   it("switches mode between thinking and typing based on visible reply output", () => {
     const u1 = userMsg("u1", "Hi")
-    expect(workingIndicatorProps([u1], [u1], squad)).toEqual({
+    expect(workingIndicatorProps([u1], squad)).toEqual({
       author: squad[0],
       mode: "thinking",
     })
     const emptyReply = botMsg("a1", [{ type: "step-start" }], "a")
-    expect(workingIndicatorProps([u1, emptyReply], [u1, emptyReply], squad)).toEqual({
+    expect(workingIndicatorProps([u1, emptyReply], squad)).toEqual({
       author: squad[0],
       mode: "thinking",
     })
     const partialReply = botMsg("a1", [{ type: "text", text: "Hello" }], "a")
-    expect(workingIndicatorProps([u1, partialReply], [u1, partialReply], squad)).toEqual({
+    expect(workingIndicatorProps([u1, partialReply], squad)).toEqual({
       author: squad[0],
+      mode: "typing",
+    })
+
+    const steer = {
+      type: "data-steer",
+      id: "s1",
+      data: { id: "s1", text: "Also mention two" },
+    }
+    const trailingSteer = splitAtSteers([
+      botMsg("a1", [{ type: "text", text: "First half" }, steer], "b"),
+    ])
+    expect(workingIndicatorProps(trailingSteer, squad)).toEqual({
+      author: squad[1],
+      mode: "thinking",
+    })
+    const emptyContinuation = splitAtSteers([
+      botMsg(
+        "a1",
+        [{ type: "text", text: "First half" }, steer, { type: "step-start" }],
+        "b"
+      ),
+    ])
+    expect(workingIndicatorProps(emptyContinuation, squad)).toEqual({
+      author: squad[1],
+      mode: "thinking",
+    })
+    const withContinuation = splitAtSteers([
+      botMsg(
+        "a1",
+        [{ type: "text", text: "First half" }, steer, { type: "text", text: "Second" }],
+        "b"
+      ),
+    ])
+    expect(workingIndicatorProps(withContinuation, squad)).toEqual({
+      author: squad[1],
       mode: "typing",
     })
   })
