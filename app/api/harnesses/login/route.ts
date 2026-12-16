@@ -57,7 +57,22 @@ export async function POST(request: Request) {
       env: installEnv(),
       windowsHide: true,
     })
-    child.on?.("error", () => {})
+
+    await new Promise<void>((resolve, reject) => {
+      const onSpawn = () => {
+        child.off?.("error", onError)
+        // Keep a no-op listener after spawn so any late error cannot crash the process.
+        child.on?.("error", () => {})
+        resolve()
+      }
+      const onError = (err: Error) => {
+        child.off?.("spawn", onSpawn)
+        reject(err)
+      }
+      child.once("spawn", onSpawn)
+      child.once("error", onError)
+    })
+
     child.unref()
   } catch (err) {
     return Response.json(

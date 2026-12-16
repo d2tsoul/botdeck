@@ -74,6 +74,64 @@ function statusUrl(simulateHarnesses?: HarnessSimulationMode | null): string {
     : "/api/harnesses/status"
 }
 
+export type SignInPollHandle = {
+  stop: () => void
+}
+
+export function startSignInPoll({
+  intervalMs,
+  timeoutMs,
+  fetchStatuses,
+  isSignedIn,
+  onStatuses,
+  onSignedIn,
+  onTimeout,
+}: {
+  intervalMs: number
+  timeoutMs: number
+  fetchStatuses: () => Promise<Partial<Record<HarnessId, HarnessStatusEntry>> | null>
+  isSignedIn: (statuses: Partial<Record<HarnessId, HarnessStatusEntry>>) => boolean
+  onStatuses: (statuses: Partial<Record<HarnessId, HarnessStatusEntry>>) => boolean | void
+  onSignedIn: () => void
+  onTimeout: () => void
+}): SignInPollHandle {
+  let stopped = false
+  let inFlight = false
+
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    clearInterval(interval)
+    clearTimeout(timeout)
+  }
+
+  const check = async () => {
+    if (stopped || inFlight) return
+    inFlight = true
+    try {
+      const fresh = await fetchStatuses()
+      if (stopped || !fresh) return
+      if (onStatuses(fresh) === false) return
+      if (isSignedIn(fresh)) {
+        stop()
+        onSignedIn()
+      }
+    } finally {
+      inFlight = false
+    }
+  }
+
+  const interval = setInterval(() => {
+    void check()
+  }, intervalMs)
+  const timeout = setTimeout(() => {
+    stop()
+    onTimeout()
+  }, timeoutMs)
+
+  return { stop }
+}
+
 export function CodingAgentsSection({
   simulateHarnesses = null,
 }: {
@@ -89,10 +147,20 @@ export function CodingAgentsSection({
     agy: INITIAL_ROW_UI,
   })
 
-  const pollTimers = React.useRef<
-    Partial<Record<HarnessId, { interval: number; timeout: number }>>
-  >({})
+  const pollHandles = React.useRef<Partial<Record<HarnessId, SignInPollHandle>>>({})
   const copyTimers = React.useRef<Partial<Record<HarnessId, number>>>({})
+  const statusSeq = React.useRef(0)
+  const lastAppliedStatusSeq = React.useRef(0)
+
+  const applyStatuses = React.useCallback(
+    (seq: number, next: Partial<Record<HarnessId, HarnessStatusEntry>>) => {
+      if (seq < lastAppliedStatusSeq.current) return false
+      lastAppliedStatusSeq.current = seq
+      setStatuses(next)
+      return true
+    },
+    []
+  )
 
   const patchRow = React.useCallback((id: HarnessId, patch: Partial<RowUiState>) => {
     setUi((current) => ({
@@ -102,11 +170,10 @@ export function CodingAgentsSection({
   }, [])
 
   const stopPolling = React.useCallback((id: HarnessId) => {
-    const active = pollTimers.current[id]
+    const active = pollHandles.current[id]
     if (!active) return
-    window.clearInterval(active.interval)
-    window.clearTimeout(active.timeout)
-    delete pollTimers.current[id]
+    active.stop()
+    delete pollHandles.current[id]
   }, [])
 
   const fetchStatuses = React.useCallback(async (): Promise<Partial<
@@ -131,26 +198,27 @@ export function CodingAgentsSection({
   React.useEffect(() => {
     let cancelled = false
     async function load() {
+      const seq = ++statusSeq.current
       const next = await fetchStatuses()
       if (cancelled) return
-      if (next) setStatuses(next)
+      if (next) applyStatuses(seq, next)
       setLoading(false)
     }
     void load()
     return () => {
       cancelled = true
     }
-  }, [fetchStatuses])
+  }, [applyStatuses, fetchStatuses])
 
   React.useEffect(() => {
-    const activePolls = pollTimers.current
+    const activePolls = pollHandles.current
     const activeCopies = copyTimers.current
     return () => {
       for (const id of HARNESS_IDS) {
         const active = activePolls[id]
         if (active) {
-          window.clearInterval(active.interval)
-          window.clearTimeout(active.timeout)
+          active.stop()
+          delete activePolls[id]
         }
         const copyTimer = activeCopies[id]
         if (copyTimer !== undefined) window.clearTimeout(copyTimer)
@@ -178,10 +246,12 @@ export function CodingAgentsSection({
         })
         return
       }
+      const seq = ++statusSeq.current
       const fresh = await fetchStatuses()
       if (fresh?.[id]?.installed) {
-        setStatuses(fresh)
+        applyStatuses(seq, fresh)
       } else {
+        lastAppliedStatusSeq.current = ++statusSeq.current
         setStatuses((current) => ({
           ...current,
           [id]: {
@@ -236,27 +306,29 @@ export function CodingAgentsSection({
         return
       }
 
-      const check = async () => {
-        const fresh = await fetchStatuses()
-        if (fresh) setStatuses(fresh)
-        if (fresh?.[id]?.signedIn) {
-          stopPolling(id)
+      let reqSeq = 0
+      pollHandles.current[id] = startSignInPoll({
+        intervalMs: POLL_INTERVAL_MS,
+        timeoutMs: POLL_TIMEOUT_MS,
+        fetchStatuses: () => {
+          reqSeq = ++statusSeq.current
+          return fetchStatuses()
+        },
+        isSignedIn: (fresh) => Boolean(fresh[id]?.signedIn),
+        onStatuses: (fresh) => applyStatuses(reqSeq, fresh),
+        onSignedIn: () => {
+          delete pollHandles.current[id]
           patchRow(id, { signingIn: false, signInError: null })
           router.refresh()
-        }
-      }
-
-      const interval = window.setInterval(() => {
-        void check()
-      }, POLL_INTERVAL_MS)
-      const timeout = window.setTimeout(() => {
-        stopPolling(id)
-        patchRow(id, {
-          signingIn: false,
-          signInError: "Sign-in didn't finish in time.",
-        })
-      }, POLL_TIMEOUT_MS)
-      pollTimers.current[id] = { interval, timeout }
+        },
+        onTimeout: () => {
+          delete pollHandles.current[id]
+          patchRow(id, {
+            signingIn: false,
+            signInError: "Sign-in didn't finish in time.",
+          })
+        },
+      })
     } catch {
       patchRow(id, {
         signingIn: false,

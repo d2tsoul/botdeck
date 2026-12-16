@@ -1,8 +1,12 @@
+import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import type { HarnessId } from "@/db/schema"
+import type { HarnessStatusEntry } from "@/lib/harnesses/models"
 
 const spawnMock = vi.hoisted(() => vi.fn())
 
@@ -19,7 +23,7 @@ const { GET: statusHarnesses } = await import("@/app/api/harnesses/status/route"
 const { harnessAuthStatus } = await import("@/lib/harnesses/detect")
 const { clearHarnessBinaryCache, isHarnessSimulatedSignedOut } =
   await import("@/lib/harnesses/runner")
-const { formatPlanLabel, installCommandForPlatform, readySubtitle } =
+const { formatPlanLabel, installCommandForPlatform, readySubtitle, startSignInPoll } =
   await import("@/components/settings/coding-agents")
 const { HARNESS_INSTALL_INFO } = await import("@/lib/harnesses/models")
 
@@ -290,8 +294,11 @@ describe("POST /api/harnesses/login", () => {
       const claudeBin = writeStub("claude", "exit 0")
       const agyBin = writeStub("agy", "exit 0")
       const unref = vi.fn()
-      const on = vi.fn()
-      spawnMock.mockReturnValue({ unref, on })
+      spawnMock.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), { unref })
+        queueMicrotask(() => child.emit("spawn"))
+        return child
+      })
 
       const cases: Array<{
         body: Record<string, unknown>
@@ -340,6 +347,32 @@ describe("POST /api/harnesses/login", () => {
       }
     }
   )
+
+  it.skipIf(process.platform === "win32")(
+    "returns 500 when spawn emits an async error such as EACCES",
+    async () => {
+      writeStub("claude", "exit 0")
+      const unref = vi.fn()
+      spawnMock.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), { unref })
+        queueMicrotask(() =>
+          child.emit(
+            "error",
+            Object.assign(new Error("spawn EACCES"), { code: "EACCES" })
+          )
+        )
+        return child
+      })
+
+      const res = await post(JSON.stringify({ harness: "claude", method: "claudeai" }))
+      expect(res.status).toBe(500)
+      await expect(res.json()).resolves.toMatchObject({
+        ok: false,
+        error: "spawn EACCES",
+      })
+      expect(unref).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe("coding-agents formatting helpers", () => {
@@ -379,5 +412,115 @@ describe("coding-agents formatting helpers", () => {
     expect(installCommandForPlatform("agy", "Win64")).toBe(
       HARNESS_INSTALL_INFO.agy.commandWindows
     )
+  })
+})
+
+describe("startSignInPoll", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("prevents overlapping status requests and stops once signed in", async () => {
+    vi.useFakeTimers()
+
+    type StatusMap = Partial<Record<HarnessId, HarnessStatusEntry>>
+    const pending: Array<{ resolve: (value: StatusMap) => void }> = []
+    const fetchStatuses = vi.fn(
+      () =>
+        new Promise<StatusMap>((resolve) => {
+          pending.push({ resolve })
+        })
+    )
+    const onStatuses = vi.fn()
+    const onSignedIn = vi.fn()
+    const onTimeout = vi.fn()
+
+    const handle = startSignInPoll({
+      intervalMs: 2_000,
+      timeoutMs: 60_000,
+      fetchStatuses,
+      isSignedIn: (s) => Boolean(s.claude?.signedIn),
+      onStatuses,
+      onSignedIn,
+      onTimeout,
+    })
+
+    // First tick fires at 2s; a second tick at 4s must not overlap while #1 is in flight.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+
+    // Resolve #1 as signed in; polling stops and no further fetches run.
+    pending[0].resolve({
+      claude: {
+        id: "claude",
+        installed: true,
+        version: "2.1.12",
+        signedIn: true,
+        plan: "max",
+      },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(onStatuses).toHaveBeenCalledTimes(1)
+    expect(onSignedIn).toHaveBeenCalledTimes(1)
+    expect(onTimeout).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+    handle.stop()
+  })
+
+  it("ignores in-flight status responses that resolve after polling stops", async () => {
+    vi.useFakeTimers()
+
+    type StatusMap = Partial<Record<HarnessId, HarnessStatusEntry>>
+    let resolveFetch!: (value: StatusMap) => void
+    const fetchStatuses = vi.fn(
+      () =>
+        new Promise<StatusMap>((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    const onStatuses = vi.fn()
+    const onSignedIn = vi.fn()
+    const onTimeout = vi.fn()
+
+    const handle = startSignInPoll({
+      intervalMs: 2_000,
+      timeoutMs: 5_000,
+      fetchStatuses,
+      isSignedIn: (s) => Boolean(s.claude?.signedIn),
+      onStatuses,
+      onSignedIn,
+      onTimeout,
+    })
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fetchStatuses).toHaveBeenCalledTimes(1)
+
+    // Timeout fires at 5s while the first request is still in flight.
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+
+    // Late response arrives after polling stopped — must not call onStatuses or onSignedIn.
+    resolveFetch({
+      claude: {
+        id: "claude",
+        installed: true,
+        version: "2.1.12",
+        signedIn: false,
+        plan: null,
+      },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(onStatuses).not.toHaveBeenCalled()
+    expect(onSignedIn).not.toHaveBeenCalled()
+    handle.stop()
   })
 })
