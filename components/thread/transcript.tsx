@@ -138,7 +138,7 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 // One bubble shape for both sides of the chat; only the shade differs
 export const MESSAGE_BUBBLE_CLASS =
   "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
-export const USER_BUBBLE_CLASS = `max-w-[70%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]`
+export const USER_BUBBLE_CLASS = `max-w-[70%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[var(--message-leading)] whitespace-pre-wrap text-[#F2F2F3]`
 // The one background every bot bubble uses
 export const BUBBLE_BG_CLASS = "bg-[var(--fill-strong)]"
 // Each piece of a reply is its own left bubble: text runs at most 70% wide
@@ -148,7 +148,8 @@ export const BOT_CARD_BUBBLE_CLASS = `w-fit max-w-full min-w-0 self-start ${MESS
 // The bubbles of one reply stack in order
 export const BOT_STACK_CLASS = "flex w-full min-w-0 flex-col items-start gap-1.5"
 // Prose inside the bot bubble
-export const BOT_BUBBLE_CLASS = "w-full min-w-0 leading-[1.55] text-[#F2F2F3]"
+export const BOT_BUBBLE_CLASS =
+  "w-full min-w-0 leading-[var(--message-leading)] text-[#F2F2F3]"
 
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
 const MONTHS = [

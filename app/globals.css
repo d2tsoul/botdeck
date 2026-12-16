@@ -59,6 +59,7 @@
   --radius-full: 999px;
   /* one text size for everything inside a chat message */
   --message-text: 17px;
+  --message-leading: 1.55;
   /* shadow */
   --shadow-pop: 0 0 0 1px #2b2b2e, 0 12px 32px rgba(0, 0, 0, 0.5);
   /* font */
@@ -642,7 +643,7 @@
 /* Markdown inside agent replies: flat prose on the ground, structured
    output (tables, code) renders as Ghost cards from markdown-cards.tsx */
 .prose-xiryn {
-  @apply text-[length:var(--message-text)] leading-[1.55] text-[#F2F2F3];
+  @apply text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3];
 }
 .prose-xiryn :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4) + :where(*) {
   margin-top: 0.75em;

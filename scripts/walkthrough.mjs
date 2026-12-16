@@ -40,6 +40,16 @@ const FAILING_ISSUE_TITLE = "Walkthrough issue the server refuses"
 // Sent while the bot is still answering; it joins the conversation as is
 const MID_ANSWER_TEXT = "Walkthrough, also mention the second issue."
 
+const TABLE_CLASS = (() => {
+  const src = fs.readFileSync(
+    path.join(ROOT, "components", "ghost", "markdown-cards.tsx"),
+    "utf8"
+  )
+  const match = src.match(/export const TABLE_CLASS\s*=\s*"([^"]+)"/)
+  if (!match) throw new Error("TABLE_CLASS not found in markdown-cards.tsx")
+  return match[1]
+})()
+
 export const DEV_DEPS_FIX = [
   "npm install --include=dev",
   "node node_modules/electron/install.js",
@@ -443,7 +453,110 @@ function buildSteps(ctx) {
           ownBubble,
           "the to-do list is not its own bubble apart from the reply text"
         )
+        const readMessageTypography = () =>
+          page.evaluate((tableClass) => {
+            const composer = document.querySelector('[data-testid="composer-input"]')
+            const user =
+              [...document.querySelectorAll('[data-testid="user-message"]')]
+                .at(-1)
+                ?.querySelector(".whitespace-pre-wrap") ?? null
+            const bot = [
+              ...document.querySelectorAll(
+                '[data-testid="bot-bubble"][data-bubble="text"] .prose-xiryn'
+              ),
+            ].at(-1)
+            const lastBotBubble = [
+              ...document.querySelectorAll('[data-testid="bot-bubble"]'),
+            ].at(-1)
+            if (!composer || !user || !bot || !lastBotBubble) {
+              return {
+                missing: {
+                  composer: !composer,
+                  user: !user,
+                  bot: !bot,
+                  lastBotBubble: !lastBotBubble,
+                },
+              }
+            }
+            const table = document.createElement("table")
+            table.className = tableClass
+            const tbody = document.createElement("tbody")
+            const tr = document.createElement("tr")
+            const td = document.createElement("td")
+            td.textContent = "probe"
+            tr.appendChild(td)
+            tbody.appendChild(tr)
+            table.appendChild(tbody)
+            lastBotBubble.appendChild(table)
+            try {
+              const pick = (el) => {
+                const style = getComputedStyle(el)
+                return { fontSize: style.fontSize, lineHeight: style.lineHeight }
+              }
+              return {
+                composer: pick(composer),
+                user: pick(user),
+                bot: pick(bot),
+                td: pick(td),
+              }
+            } finally {
+              table.remove()
+            }
+          }, TABLE_CLASS)
+
+        const formatTypography = (label, values) =>
+          `${label}: ${Object.entries(values)
+            .map(([k, v]) => `${k}=${v.fontSize}/${v.lineHeight}`)
+            .join(" ")}`
+
+        const baseline = await readMessageTypography()
+        assert(
+          !baseline.missing,
+          `missing typography elements: ${JSON.stringify(baseline.missing)}`
+        )
+        console.log(`  [send-reply] ${formatTypography("typography", baseline)}`)
+        const baseSizes = Object.values(baseline).map((v) => v.fontSize)
+        const baseLeadings = Object.values(baseline).map((v) => v.lineHeight)
+        assert(
+          new Set(baseSizes).size === 1,
+          `font-size mismatch: ${formatTypography("baseline", baseline)}`
+        )
+        assert(
+          new Set(baseLeadings).size === 1,
+          `line-height mismatch: ${formatTypography("baseline", baseline)}`
+        )
+
+        let overridden
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty("--message-text", "20px")
+        })
+        try {
+          overridden = await readMessageTypography()
+        } finally {
+          await page.evaluate(() => {
+            document.documentElement.style.removeProperty("--message-text")
+          })
+        }
+        assert(
+          !overridden.missing,
+          `missing typography elements under 20px override: ${JSON.stringify(overridden.missing)}`
+        )
+        console.log(`  [send-reply] ${formatTypography("typography@20px", overridden)}`)
+        const overSizes = Object.values(overridden).map((v) => v.fontSize)
+        const overLeadings = Object.values(overridden).map((v) => v.lineHeight)
+        assert(
+          overSizes.every((size) => size === "20px"),
+          `expected 20px everywhere under override: ${formatTypography("20px", overridden)}`
+        )
+        assert(
+          new Set(overLeadings).size === 1,
+          `line-height mismatch under 20px override: ${formatTypography("20px", overridden)}`
+        )
+
         await page.screenshot({ path: path.join(ctx.outDir, "send-reply.png") })
+        await testId(page, "composer-input").fill("Same size in the chat box.")
+        await page.screenshot({ path: path.join(ctx.outDir, "send-reply-typed.png") })
+        await testId(page, "composer-input").fill("")
         // The whole composer stays above the bottom edge of the window
         const box = await testId(page, "composer").boundingBox()
         const innerHeight = await page.evaluate(() => window.innerHeight)

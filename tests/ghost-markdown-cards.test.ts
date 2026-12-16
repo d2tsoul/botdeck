@@ -180,7 +180,9 @@ describe("message text size", () => {
       expect(out).toContain(TOKEN)
       for (const size of FIXED_SIZES) expect(out).not.toContain(size)
     }
-    expect(code).toContain(`font-mono ${TOKEN} leading-[1.55] text-[#ADBAC7]`)
+    expect(code).toContain(
+      `font-mono ${TOKEN} leading-[var(--message-leading)] text-[#ADBAC7]`
+    )
   })
 
   it("keeps every .prose-xiryn rule at the message text size, headings bold", () => {
@@ -196,7 +198,7 @@ describe("message text size", () => {
       expect(prose).not.toContain(size)
     }
     expect(css).toMatch(
-      /\.prose-xiryn \{\n {2}@apply text-\[length:var\(--message-text\)\] leading-\[1\.55\]/
+      /\.prose-xiryn \{\n {2}@apply text-\[length:var\(--message-text\)\] leading-\[var\(--message-leading\)\]/
     )
     expect(css).toMatch(
       /\.prose-xiryn :where\(h1, h2, h3, h4\) \{\n {2}@apply font-semibold/
@@ -246,7 +248,9 @@ describe("GhostCodeCard", () => {
     expect(out).toContain('aria-label="Copy code"')
     expect(out).toContain('aria-label="Expand code"')
     expect(out).toContain("npm run build")
-    expect(out).toContain("text-[length:var(--message-text)] leading-[1.55]")
+    expect(out).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
     expect(out).not.toContain('data-streamdown="code-block"')
   })
 
@@ -362,9 +366,17 @@ describe("bot prose bubble", () => {
     expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("bg-[var(--fill-strong)]")
     expect(BOT_MESSAGE_BUBBLE_CLASS).not.toMatch(/\bborder\b/)
     // The prose inside adds no second background or padding
-    expect(BOT_BUBBLE_CLASS).toContain("leading-[1.55]")
+    expect(BOT_BUBBLE_CLASS).toContain("leading-[var(--message-leading)]")
     expect(BOT_BUBBLE_CLASS).toContain("text-[#F2F2F3]")
     expect(BOT_BUBBLE_CLASS).not.toMatch(/\bbg-|\bborder\b|rounded|px-4|py-3/)
+  })
+
+  it("uses the message text tokens on price-card fallback with no fixed 15px text", () => {
+    const priceCard = read("components/ghost/price-card.tsx")
+    expect(priceCard).not.toContain("text-[15px]")
+    expect(priceCard).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
   })
 
   it("styles prose links, inline code and quotes without blue chrome", () => {

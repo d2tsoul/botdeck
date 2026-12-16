@@ -106,7 +106,7 @@ export function TodoList({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.25, ease: EASE }}
-              className="flex items-center gap-2.5 text-[14px] leading-snug"
+              className="flex items-center gap-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)]"
             >
               <Mark state={step.state} reduce={reduce} />
               <span

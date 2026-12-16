@@ -359,7 +359,9 @@ export function PriceCard({
         {/* Price figure */}
         {error && !data ? (
           <div className="py-6">
-            <p className="m-0 text-[15px] text-[var(--ink,#F2F2F3)]">Price unavailable</p>
+            <p className="m-0 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink,#F2F2F3)]">
+              Price unavailable
+            </p>
             <p className="mt-1 text-[12px] text-[var(--ink-muted,#9A9AA0)]">{error}</p>
           </div>
         ) : (

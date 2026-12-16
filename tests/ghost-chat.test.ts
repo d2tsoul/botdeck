@@ -516,6 +516,8 @@ describe("Ghost chat transcript", () => {
     expect(USER_BUBBLE_CLASS).toContain("rounded-[22px]")
     expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
     expect(USER_BUBBLE_CLASS).toContain("text-[length:var(--message-text)]")
+    expect(USER_BUBBLE_CLASS).toContain("leading-[var(--message-leading)]")
+    expect(USER_BUBBLE_CLASS).not.toContain("leading-[1.5]")
     expect(USER_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
     expect(out).toContain("justify-end")
     expect(out).toContain(USER_BUBBLE_CLASS)
@@ -561,9 +563,25 @@ describe("Ghost chat transcript", () => {
     expect(src).toMatch(/rounded-\[20px\] bg-\[#1A1A1D\] px-4 py-3\.5/)
     const css = read("app/globals.css")
     expect(css).toContain("--message-text: 17px;")
+    expect(css).toContain("--message-leading: 1.55;")
     expect(css).toContain(
-      "@apply text-[length:var(--message-text)] leading-[1.55] text-[#F2F2F3];"
+      "@apply text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3];"
     )
+    const composer = read("components/thread/composer.tsx")
+    expect(composer).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
+    expect(composer).not.toContain("text-[15px]")
+    expect(composer).not.toContain("leading-relaxed")
+    const todoHtml = html(
+      React.createElement(TodoList, {
+        steps: [{ id: "1", label: "Check prices", state: "todo" }],
+      })
+    )
+    expect(todoHtml).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
+    expect(todoHtml).not.toContain("text-[14px]")
   })
 })
 
