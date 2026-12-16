@@ -63,11 +63,15 @@ describe("shadcn/ui controls migration (GHO-281)", () => {
     expect(read(file)).not.toContain('role="dialog"')
   })
 
-  it("keeps FeedbackPrompt non-modal in the bottom-right corner", () => {
+  it("keeps FeedbackPrompt non-modal in the bottom-right corner without a backdrop overlay", () => {
     const src = read("components/feedback/feedback-prompt.tsx")
     expect(src).toContain("modal={false}")
     expect(src).toContain('aria-label="Feedback"')
     expect(src).toContain("right-4 bottom-12")
+    expect(src).toContain("<DialogPortal")
+    expect(src).toContain("<DialogPrimitive.Popup")
+    expect(src).not.toContain("<DialogContent")
+    expect(src).not.toContain("<DialogOverlay")
   })
 
   it("replaces native <table> in usage/page.tsx with shadcn Table", () => {

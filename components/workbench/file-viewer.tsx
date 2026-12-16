@@ -673,7 +673,15 @@ export const FileViewer = React.memo(function FileViewer({
   const [preview, setPreview] = React.useState<FilePreviewTarget | null>(() =>
     initialPath ? { kind: "workspace", path: initialPath } : null
   )
-  const selectedPath = preview?.kind === "workspace" ? preview.path : null
+  const [renderedPreview, setRenderedPreview] = React.useState<FilePreviewTarget | null>(
+    preview
+  )
+  const openPreview = React.useCallback((target: FilePreviewTarget) => {
+    setPreview(target)
+    setRenderedPreview(target)
+  }, [])
+  const activePreview = preview ?? renderedPreview
+  const selectedPath = activePreview?.kind === "workspace" ? activePreview.path : null
   const closeRef = React.useRef<HTMLButtonElement>(null)
   const [copied, setCopied] = React.useState<boolean>(false)
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -717,10 +725,10 @@ export const FileViewer = React.memo(function FileViewer({
   const handleSelectFile = React.useCallback(
     (filePath: string) => {
       setCopied(false)
-      if (filePath === selectedPath) void refreshFile()
-      else setPreview({ kind: "workspace", path: filePath })
+      if (preview?.kind === "workspace" && preview.path === filePath) void refreshFile()
+      else openPreview({ kind: "workspace", path: filePath })
     },
-    [selectedPath, refreshFile]
+    [preview, refreshFile, openPreview]
   )
 
   const closePreview = React.useCallback(() => {
@@ -773,8 +781,8 @@ export const FileViewer = React.memo(function FileViewer({
   )
 
   const breadcrumbSegments = React.useMemo(
-    () => (preview ? previewBreadcrumb(preview) : []),
-    [preview]
+    () => (activePreview ? previewBreadcrumb(activePreview) : []),
+    [activePreview]
   )
   const previewName = breadcrumbSegments.at(-1) ?? ""
 
@@ -798,7 +806,7 @@ export const FileViewer = React.memo(function FileViewer({
               size={item.size}
               time={relativeTime(item.at)}
               active={preview?.kind === "thread" && preview.file.id === item.id}
-              onClick={() => setPreview({ kind: "thread", file: item })}
+              onClick={() => openPreview({ kind: "thread", file: item })}
             />
           ))
         )}
@@ -970,6 +978,9 @@ export const FileViewer = React.memo(function FileViewer({
         onOpenChange={(open) => {
           if (!open) closePreview()
         }}
+        onOpenChangeComplete={(open) => {
+          if (!open) setRenderedPreview(null)
+        }}
       >
         <DialogContent
           showCloseButton={false}
@@ -977,7 +988,7 @@ export const FileViewer = React.memo(function FileViewer({
           aria-label={`Preview ${previewName}`}
           className="flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[24px] bg-[#141416] p-0 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[920px]"
         >
-          {preview && (
+          {activePreview && (
             <>
               {/* Header: breadcrumb + metadata, Copy, and the top-right Close */}
               <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
@@ -1008,11 +1019,11 @@ export const FileViewer = React.memo(function FileViewer({
                     })}
                   </nav>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--ink-muted)] tabular-nums">
-                    {preview.kind === "thread" ? (
+                    {activePreview.kind === "thread" ? (
                       <>
-                        <span className={PILL}>{preview.file.kind}</span>
-                        {typeof preview.file.size === "number" && (
-                          <span>{formatFileSize(preview.file.size)}</span>
+                        <span className={PILL}>{activePreview.file.kind}</span>
+                        {typeof activePreview.file.size === "number" && (
+                          <span>{formatFileSize(activePreview.file.size)}</span>
                         )}
                       </>
                     ) : file && !fileLoading && !fileError ? (
@@ -1032,24 +1043,27 @@ export const FileViewer = React.memo(function FileViewer({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {preview.kind === "workspace" && file && !file.binary && !fileError && (
-                    <button
-                      type="button"
-                      onClick={handleCopyContent}
-                      aria-label="Copy file content"
-                      className="gh-btn"
-                    >
-                      {copied ? (
-                        <CheckIcon className="size-3.5 text-ok" />
-                      ) : (
-                        <CopyIcon className="size-3.5" />
-                      )}
-                      {copied ? "Copied" : "Copy"}
-                    </button>
-                  )}
-                  {preview.kind === "thread" && (
+                  {activePreview.kind === "workspace" &&
+                    file &&
+                    !file.binary &&
+                    !fileError && (
+                      <button
+                        type="button"
+                        onClick={handleCopyContent}
+                        aria-label="Copy file content"
+                        className="gh-btn"
+                      >
+                        {copied ? (
+                          <CheckIcon className="size-3.5 text-ok" />
+                        ) : (
+                          <CopyIcon className="size-3.5" />
+                        )}
+                        {copied ? "Copied" : "Copy"}
+                      </button>
+                    )}
+                  {activePreview.kind === "thread" && (
                     <a
-                      href={preview.file.url}
+                      href={activePreview.file.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="gh-btn"
@@ -1072,7 +1086,7 @@ export const FileViewer = React.memo(function FileViewer({
               </div>
 
               {/* Truncation notice */}
-              {preview.kind === "workspace" &&
+              {activePreview.kind === "workspace" &&
                 file &&
                 !fileLoading &&
                 !fileError &&
@@ -1091,13 +1105,13 @@ export const FileViewer = React.memo(function FileViewer({
 
               {/* Body: picture, loading, error, binary notice, or line-numbered code */}
               <div className="min-h-0 flex-1 overflow-auto border-t border-[#232326]">
-                {preview.kind === "thread" ? (
-                  preview.file.kind === "Picture" ? (
+                {activePreview.kind === "thread" ? (
+                  activePreview.file.kind === "Picture" ? (
                     <div className="grid min-h-[240px] place-items-center p-6">
                       {/* eslint-disable-next-line @next/next/no-img-element -- local media URL */}
                       <img
-                        src={preview.file.url}
-                        alt={preview.file.name}
+                        src={activePreview.file.url}
+                        alt={activePreview.file.name}
                         className="max-h-[68vh] max-w-full rounded-[12px] object-contain"
                       />
                     </div>
