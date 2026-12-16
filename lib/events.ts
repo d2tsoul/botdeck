@@ -52,6 +52,15 @@ export type XirynEvent =
       threadId: string
       status: "working" | "finished" | "failed"
     }
+  | {
+      // Background learning saved or updated a memory: open Memory panels and
+      // the active thread refresh; never a sound, toast or OS notification
+      type: "memory-saved"
+      threadId: string
+      agentId: string
+      memoryId: string
+      via: "web" | "telegram"
+    }
 
 type Listener = (event: XirynEvent) => void
 
@@ -72,13 +81,17 @@ export function emit(event: XirynEvent) {
     listeners.size === 0 &&
     event.type !== "issues-changed" &&
     event.type !== "worker-updated" &&
+    event.type !== "memory-saved" &&
     event.via !== "telegram"
   )
     desktopNotice(event)
 }
 
 function desktopNotice(
-  event: Exclude<XirynEvent, { type: "issues-changed" | "worker-updated" }>
+  event: Exclude<
+    XirynEvent,
+    { type: "issues-changed" | "worker-updated" | "memory-saved" }
+  >
 ) {
   switch (event.type) {
     case "turn-finished":

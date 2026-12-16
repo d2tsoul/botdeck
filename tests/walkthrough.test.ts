@@ -27,7 +27,9 @@ import {
 import {
   STUB_CHUNK_DELAY_MS,
   STUB_FINAL_TEXT,
+  STUB_LEARNED_MEMORY,
   STUB_LIST_MARKDOWN,
+  STUB_MEMORY_EXTRACT_MARKER,
   startStubModel,
   turnHasToolResult,
   // @ts-expect-error -- plain ESM script, no type declarations
@@ -148,6 +150,57 @@ describe("walkthrough stub model", () => {
     stub = await startStubModel({ chunkDelayMs: 0 })
     const res = await fetch(`${stub!.url}/embeddings`, { method: "POST", body: "{}" })
     expect(res.status).toBe(404)
+  })
+
+  it("returns deterministic JSON for XIRYN_MEMORY_EXTRACT requests", async () => {
+    stub = await startStubModel({ chunkDelayMs: 0 })
+    const prompt = [
+      STUB_MEMORY_EXTRACT_MARKER,
+      "Existing memories:",
+      "(none)",
+      "Owner message:",
+      "I prefer answers in Russian",
+      "Assistant reply:",
+      "Sure.",
+    ].join("\n")
+
+    const res = await fetch(`${stub!.url}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "walkthrough-stub",
+        stream: false,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toContain("application/json")
+    const payload = (await res.json()) as {
+      choices: Array<{ message: { content: string } }>
+    }
+    expect(JSON.parse(payload.choices[0].message.content)).toEqual({
+      items: [{ content: STUB_LEARNED_MEMORY }],
+    })
+
+    // Non-matching prompts return an empty items list
+    const emptyRes = await fetch(`${stub!.url}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "walkthrough-stub",
+        stream: false,
+        messages: [
+          {
+            role: "user",
+            content: `${STUB_MEMORY_EXTRACT_MARKER}\nOwner message:\nHello from the walkthrough.`,
+          },
+        ],
+      }),
+    })
+    const emptyPayload = (await emptyRes.json()) as {
+      choices: Array<{ message: { content: string } }>
+    }
+    expect(JSON.parse(emptyPayload.choices[0].message.content)).toEqual({ items: [] })
   })
 })
 
@@ -720,6 +773,17 @@ describe("walkthrough steps match the app", () => {
     expect(step).toContain('getByTestId("memory-delete")')
     expect(step).toContain('getByRole("button", { name: "Undo" })')
     expect(step).toContain("memory-panel.png")
+  })
+
+  it("includes memory-learn step sending the Russian preference, clicking Remembered, and focusing the Memory item", () => {
+    const idx = script.indexOf('name: "memory-learn"')
+    expect(idx).toBeGreaterThan(-1)
+    const step = script.slice(idx, script.indexOf('name: "update-check"'))
+    expect(step).toContain("I prefer answers in Russian")
+    expect(step).toContain('testId(page, "memory-saved-line")')
+    expect(step).toContain("Remembered:")
+    expect(step).toContain('data-memory-id="${memoryId}"')
+    expect(step).toContain("memory-learn.png")
   })
 
   it.skipIf(process.platform === "win32")(

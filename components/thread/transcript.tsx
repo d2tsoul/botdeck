@@ -54,7 +54,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import type { SideReplyData, XirynMessage } from "@/lib/agent/tools"
+import { openMemoryInPanel } from "@/components/workbench/memory"
+import type { MemorySavedData, SideReplyData, XirynMessage } from "@/lib/agent/tools"
 import {
   normalizeMarketSymbol,
   normalizeMarketWindow,
@@ -433,6 +434,13 @@ function sideReplyOf(part: Part): SideReplyData | null {
     text: data.text,
     ...(typeof data.error === "string" ? { error: data.error } : {}),
   }
+}
+
+function memorySavedOf(part: Part): MemorySavedData | null {
+  if (part.type !== "data-memory-saved") return null
+  const data = (part as { data?: { memoryId?: unknown; content?: unknown } }).data
+  if (typeof data?.memoryId !== "string" || typeof data?.content !== "string") return null
+  return { memoryId: data.memoryId, content: data.content }
 }
 
 // What the person sent while the bot answered shows as their own message
@@ -991,6 +999,21 @@ function Parts({
             </Bubble>
           )
         }
+        const memorySaved = memorySavedOf(part)
+        if (memorySaved) {
+          return (
+            <button
+              key={index}
+              type="button"
+              data-testid="memory-saved-line"
+              data-memory-id={memorySaved.memoryId}
+              onClick={() => openMemoryInPanel(memorySaved.memoryId)}
+              className="max-w-full cursor-pointer truncate text-left text-[12px] text-[var(--ink-faint)] transition-colors hover:text-[var(--ink)]"
+            >
+              Remembered: {memorySaved.content}
+            </button>
+          )
+        }
         if (part.type === "reasoning") {
           const isPartStreaming = streaming && isLast && part.state === "streaming"
           if (!part.text.trim() && !isPartStreaming) {
@@ -1141,6 +1164,7 @@ export function hasVisibleContent(message: XirynMessage, streaming = false): boo
     if (part.type === "file" || part.type.startsWith("tool-")) return true
     const sideReply = sideReplyOf(part)
     if (sideReply) return Boolean(sideReply.error)
+    if (memorySavedOf(part) !== null) return true
     const forming = imageFormingOf(part)
     return (
       (forming?.status === "done" && !!forming.url) ||

@@ -45,10 +45,12 @@ import {
   createWorkstationTools,
   isDesktopAction,
   SIGHT_TOOLS,
+  type MemorySavedData,
   type SideReplyData,
   type XirynMessage,
   type ToolEnv,
 } from "@/lib/agent/tools"
+import { learnFromTurn } from "@/lib/agent/learn"
 import { autoCompactThread, isModelInput } from "@/lib/agent/context"
 import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
@@ -1087,7 +1089,7 @@ function saveReply(
   threadId: string,
   reply: XirynMessage,
   skipPendingDeleteIds?: ReadonlySet<string>
-) {
+): string | null {
   const at = Date.now()
   const rows = replyMessages(reply)
   const steerIds = reply.parts.flatMap((part) => {
@@ -1106,6 +1108,34 @@ function saveReply(
       tx.delete(pendingSteers).where(inArray(pendingSteers.id, steerIds)).run()
     }
   })
+  const lastAssistant =
+    [...rows]
+      .reverse()
+      .find((message) => message.role === "assistant" && !message.metadata?.sideReply) ??
+    [...rows].reverse().find((message) => message.role === "assistant")
+  return lastAssistant?.id ?? null
+}
+
+function appendMemorySavedPart(messageId: string, saved: MemorySavedData) {
+  const row = db
+    .select({ parts: messages.parts })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .get()
+  if (!row) return
+  const parts = Array.isArray(row.parts) ? row.parts : []
+  db.update(messages)
+    .set({
+      parts: [
+        ...parts,
+        {
+          type: "data-memory-saved",
+          data: { memoryId: saved.memoryId, content: saved.content },
+        },
+      ],
+    })
+    .where(eq(messages.id, messageId))
+    .run()
 }
 
 function textOf(message: XirynMessage) {
@@ -2142,9 +2172,11 @@ export async function startTurn({
           },
         } as XirynMessage
 
-        if (reply.parts.length > 0) saveReply(threadId, trimActionScreens(reply))
+        const savedReplyId =
+          reply.parts.length > 0 ? saveReply(threadId, trimActionScreens(reply)) : null
 
-        const preview = previewText(textOf(reply), 140)
+        const replyPlainText = textOf(reply)
+        const preview = previewText(replyPlainText, 140)
         db.update(threads)
           .set({
             activeAt: new Date(),
@@ -2153,6 +2185,7 @@ export async function startTurn({
           .where(eq(threads.id, threadId))
           .run()
 
+        const turnStatus = failure ? "failed" : isAborted ? "stopped" : "completed"
         db.insert(turns)
           .values({
             // Shares the run's id, so a routine's history can find it
@@ -2168,7 +2201,7 @@ export async function startTurn({
             toolCalls: usage.toolCalls,
             durationMs,
             costMicros: usage.cost === null ? null : toMicros(usage.cost),
-            status: failure ? "failed" : isAborted ? "stopped" : "completed",
+            status: turnStatus,
             error: failure,
           })
           .run()
@@ -2222,6 +2255,32 @@ export async function startTurn({
                 console.error("[xiryn] telegram: finished notice failed:", error)
               )
           }
+        }
+
+        // Background memory learning: fire-and-forget so the reply never waits
+        const userPlainText = batch.map(textOf).filter(Boolean).join("\n")
+        if (
+          turnStatus === "completed" &&
+          !run.batchReplaced &&
+          savedReplyId &&
+          replyPlainText.length > 0
+        ) {
+          void learnFromTurn({
+            threadId,
+            agentId: current.id,
+            sourceMessageId: userMessage.id,
+            userText: userPlainText,
+            replyText: replyPlainText,
+            modelSpec: firstSpec,
+            via: channel,
+            turnStatus,
+            batchReplaced: run.batchReplaced,
+            onMemorySaved: (saved) => {
+              appendMemorySavedPart(savedReplyId, saved)
+            },
+          }).catch((error) => {
+            console.error(`[xiryn] memory learning failed in thread ${threadId}:`, error)
+          })
         }
       },
     })

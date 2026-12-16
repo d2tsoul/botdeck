@@ -36,9 +36,14 @@ vi.mock("@/db", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }))
 
 const {
+  consumePendingMemoryFocus,
+  escapeCssAttrValue,
   groupMemories,
+  MEMORY_HIGHLIGHT_MS,
   memorySourceHref,
   memorySourceLabel,
+  OPEN_MEMORY_EVENT,
+  setPendingMemoryFocus,
   sortMemoriesNewestFirst,
   UNDO_TOAST_TIMEOUT_MS,
   validateMemoryContent,
@@ -326,6 +331,63 @@ describe("Transcript message jump markers", () => {
     )
     expect(html).toContain('data-message-id="msg-user-1"')
     expect(html).toContain('data-message-id="msg-bot-1"')
+  })
+
+  it('renders data-memory-saved as a quiet "Remembered: …" line linked to the memory id', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(Transcript, {
+        messages: [
+          {
+            id: "msg-bot-learned",
+            role: "assistant",
+            parts: [
+              { type: "text", text: "Sure, I will answer in Russian." },
+              {
+                type: "data-memory-saved",
+                data: { memoryId: "mem-ru-1", content: "Prefers answers in Russian" },
+              },
+            ],
+          },
+        ],
+        members: [{ id: "bot-1", name: "Nova", role: "Helper", glyph: "g", model: null }],
+        status: "ready",
+        isSquad: false,
+        empty: null,
+      })
+    )
+    expect(html).toContain('data-testid="memory-saved-line"')
+    expect(html).toContain('data-memory-id="mem-ru-1"')
+    expect(html).toContain("Remembered: Prefers answers in Russian")
+  })
+})
+
+describe("MemoryPanel focus-on-open", () => {
+  it("stores and consumes a pending focus memory id once", () => {
+    expect(OPEN_MEMORY_EVENT).toBe("ghost:open-memory")
+    expect(MEMORY_HIGHLIGHT_MS).toBeGreaterThan(0)
+    expect(consumePendingMemoryFocus()).toBeNull()
+    setPendingMemoryFocus("mem-focus-1")
+    expect(consumePendingMemoryFocus()).toBe("mem-focus-1")
+    expect(consumePendingMemoryFocus()).toBeNull()
+    expect(escapeCssAttrValue('a"b\\c')).toBe('a\\"b\\\\c')
+  })
+
+  it("wires ghost:open-memory in ThreadView and scroll+highlight in MemoryPanel", () => {
+    const threadViewSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../components/thread/thread-view.tsx"),
+      "utf8"
+    )
+    const memorySrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../components/workbench/memory.tsx"),
+      "utf8"
+    )
+    expect(threadViewSrc).toContain("OPEN_MEMORY_EVENT")
+    expect(threadViewSrc).toContain('openPanel("memory")')
+    expect(memorySrc).toContain("OPEN_MEMORY_EVENT")
+    expect(memorySrc).toContain("scrollIntoView(")
+    expect(memorySrc).toContain(
+      'data-highlighted={highlightedId === note.id ? "true" : undefined}'
+    )
   })
 })
 

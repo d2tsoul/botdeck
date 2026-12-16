@@ -54,6 +54,7 @@ import {
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 import { fileKindOf, type ThreadFileView } from "@/components/workbench/file-viewer"
+import { OPEN_MEMORY_EVENT } from "@/components/workbench/memory"
 import { type RightPanelTab, useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
 import type { HarnessId } from "@/db/schema"
@@ -690,6 +691,16 @@ function ChatSession({
   React.useEffect(
     () =>
       listen((event) => {
+        if (event.type === "memory-saved" && event.threadId === threadId) {
+          if (busyRef.current || batchedRestartRef.current) return
+          void threadMessages(threadId)
+            .then((saved) => {
+              if (busyRef.current) return
+              setMessages(saved as XirynMessage[])
+            })
+            .catch(() => {})
+          return
+        }
         if (event.type !== "turn-started" || event.threadId !== threadId) return
         if (busyRef.current || batchedRestartRef.current) return
         void threadMessages(threadId)
@@ -1304,10 +1315,22 @@ export function ThreadView(props: ThreadViewProps) {
   }, [threadFiles, setActiveThreadFiles])
   React.useEffect(() => () => setActiveThreadFiles([]), [setActiveThreadFiles])
 
-  const openPanel = (tab: RightPanelTab) => {
-    setRightPanelTab(tab)
-    if (!rightPanelOpen) setRightPanelOpen(true)
-  }
+  const openPanel = React.useCallback(
+    (tab: RightPanelTab) => {
+      setRightPanelTab(tab)
+      if (!rightPanelOpen) setRightPanelOpen(true)
+    },
+    [rightPanelOpen, setRightPanelOpen, setRightPanelTab]
+  )
+
+  // Clicking a "Remembered: …" line opens the right panel on the Memory tab
+  React.useEffect(() => {
+    const openMemory = () => {
+      if (kind === "agent") openPanel("memory")
+    }
+    window.addEventListener(OPEN_MEMORY_EVENT, openMemory)
+    return () => window.removeEventListener(OPEN_MEMORY_EVENT, openMemory)
+  }, [kind, openPanel])
 
   // "Open in Issues →" on a task card jumps to the Issues tab
   React.useEffect(() => {
