@@ -61,9 +61,25 @@ export function stubReply(body) {
     usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
   }
   if (hasTool) {
+    const lastUser = [...messages].reverse().find((m) => m?.role === "user")
+    const lastUserText =
+      typeof lastUser?.content === "string"
+        ? lastUser.content
+        : Array.isArray(lastUser?.content)
+          ? lastUser.content.map((p) => p?.text ?? "").join("")
+          : ""
+    const batchPrefix =
+      "The owner sent these messages in a row. Answer them together in one reply.\n"
+    const batchLines = lastUserText.startsWith(batchPrefix)
+      ? lastUserText.slice(batchPrefix.length).split("\n").filter(Boolean)
+      : null
+    const finalContent =
+      batchLines && batchLines.length >= 2
+        ? `Batched reply: ${batchLines.join(" + ")}\n\n${STUB_FINAL_TEXT}\n\n${STUB_LIST_MARKDOWN}`
+        : `${STUB_FINAL_TEXT}\n\n${STUB_LIST_MARKDOWN}`
     return [
       chunk({ role: "assistant", content: "" }),
-      chunk({ content: `${STUB_FINAL_TEXT}\n\n${STUB_LIST_MARKDOWN}` }),
+      chunk({ content: finalContent }),
       chunk({}, "stop"),
       usage,
     ]

@@ -8,6 +8,7 @@ import {
   stopRun,
   subscribe,
   TurnError,
+  waitForPendingBatch,
 } from "@/lib/agent/runtime"
 import type { XirynMessage } from "@/lib/agent/tools"
 import { isUploadedPicturePart, MAX_PICTURES } from "@/lib/attachments"
@@ -102,7 +103,7 @@ export async function POST(
 // Re-attach to a turn that is still running (page refresh, reopened tab)
 export async function GET(_: Request, ctx: { params: Promise<{ threadId: string }> }) {
   const { threadId } = await ctx.params
-  const run = getActiveRun(threadId)
+  const run = (await waitForPendingBatch(threadId)) ?? getActiveRun(threadId)
   if (!run) return new Response(null, { status: 204 })
   return createUIMessageStreamResponse({ stream: subscribe(run) })
 }
@@ -151,6 +152,10 @@ export async function PATCH(
     )
   }
   if (!steer) return fail("No turn is running.", 409)
+  if (steer.batched) {
+    await waitForPendingBatch(threadId)
+    return Response.json({ queued: true, id: steer.id, batched: true }, { status: 202 })
+  }
   // held: it waits for this answer to end before the bot sees it
   return Response.json({ queued: true, id: steer.id, held: steer.held }, { status: 202 })
 }

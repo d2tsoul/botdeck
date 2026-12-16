@@ -673,6 +673,17 @@ describe("walkthrough steps match the app", () => {
     expect(step).toContain("answer-while-working.png")
   })
 
+  it("includes batch-idle, batch-before-text, and batch-while-working steps with screenshots", () => {
+    for (const [name, screenshot] of [
+      ["batch-idle", "batch-idle.png"],
+      ["batch-before-text", "batch-before-text.png"],
+      ["batch-while-working", "batch-while-working.png"],
+    ] as const) {
+      expect(script).toContain(`name: "${name}"`)
+      expect(script).toContain(screenshot)
+    }
+  })
+
   it.skipIf(process.platform === "win32")(
     "walkthrough stub claude toggles auth status via its flag file",
     () => {

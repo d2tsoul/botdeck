@@ -52,11 +52,18 @@ describe("BotThinkingSticker", () => {
     }
   })
 
-  it("renders no visible typing or thinking text", () => {
-    for (const mode of ["thinking", "typing"] as const) {
-      const out = html({ botName: "Mira", mode })
-      expect(out).not.toContain("is typing")
-      expect(out).not.toContain("is thinking")
+  it("shows batchStatusLabel text for batchSize 1, 2 and 3+ while keeping aria-label", () => {
+    for (const [batchSize, expected] of [
+      [undefined, "Typing\u2026"],
+      [1, "Typing\u2026"],
+      [2, "Thinking it through"],
+      [3, "Putting it together"],
+      [5, "Putting it together"],
+    ] as const) {
+      const out = html({ botName: "Mira", mode: "thinking", batchSize })
+      expect(out).toContain('aria-label="Mira is working"')
+      expect(out).toContain(`data-slot="batch-label"`)
+      expect(out).toContain(`>${expected}</span>`)
     }
   })
 

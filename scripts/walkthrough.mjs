@@ -113,6 +113,7 @@ export function walkthroughEnv(
     XIRYN_PORT: String(port),
     XIRYN_WALKTHROUGH: "1",
     XIRYN_SIDE_REPLY_AFTER_MS: "1000",
+    XIRYN_STEER_BATCH_MS: "500",
     XIRYN_CLAUDE_INPUT_IDLE_MS: "200",
     CUSTOM_BASE_URL: stubUrl,
     CUSTOM_API_KEY: "walkthrough",
@@ -1198,6 +1199,132 @@ function buildSteps(ctx) {
           timeoutMs: 5_000,
           what: "the error message on the clipboard",
         })
+      },
+    },
+    {
+      name: "batch-idle",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        const repliesBefore = await page.getByText(STUB_FINAL_TEXT).count()
+        const texts = ["Batch idle one", "Batch idle two", "Batch idle three"]
+        for (const text of texts) {
+          await send(text, { viaEnter: true })
+        }
+        await waitFor(
+          async () =>
+            (await page
+              .getByText(
+                "Batched reply: Batch idle one + Batch idle two + Batch idle three"
+              )
+              .count()) >= 1,
+          { timeoutMs: 30_000, what: "one batched reply covering all three messages" }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+        for (const text of texts) {
+          assert(
+            (await testId(page, "user-message").filter({ hasText: text }).count()) === 1,
+            `missing user bubble for "${text}"`
+          )
+        }
+        const repliesAfter = await page.getByText(STUB_FINAL_TEXT).count()
+        assert(
+          repliesAfter === repliesBefore + 1,
+          `expected 1 reply for 3 batched messages, got ${repliesAfter - repliesBefore}`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "batch-idle.png"))
+      },
+    },
+    {
+      name: "batch-before-text",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        const repliesBefore = await page.getByText(STUB_FINAL_TEXT).count()
+        await send("Batch before text one", { viaEnter: true })
+        await waitFor(
+          async () =>
+            (await testId(page, "bot-thinking")
+              .filter({ hasText: "Typing\u2026" })
+              .count()) >= 1,
+          { timeoutMs: 5_000, what: 'bot-thinking indicator showing "Typing…"' }
+        )
+        await send("Batch before text two", { viaEnter: true })
+        await waitFor(
+          async () =>
+            (await page
+              .getByText("Batched reply: Batch before text one + Batch before text two")
+              .count()) >= 1,
+          { timeoutMs: 30_000, what: "one batched reply covering both messages" }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+        const repliesAfter = await page.getByText(STUB_FINAL_TEXT).count()
+        assert(
+          repliesAfter === repliesBefore + 1,
+          `expected 1 reply for batch-before-text, got ${repliesAfter - repliesBefore}`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "batch-before-text.png"))
+      },
+    },
+    {
+      name: "batch-while-working",
+      run: async () => {
+        if (ctx.stubClaude?.signedOutFlag) {
+          fs.rmSync(ctx.stubClaude.signedOutFlag, { force: true })
+        }
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.rmSync(ctx.stubClaude.releaseMainFlag, { force: true })
+        }
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        await page.getByRole("button", { name: "Select model" }).click()
+        await page.getByRole("menuitem", { name: /Claude Opus 5\.5/ }).click()
+        const sideRepliesBefore = await page.locator('[data-side-reply="true"]').count()
+        await send("Start the batched build.")
+        await testId(page, "composer-stop").first().waitFor({ timeout: 10_000 })
+        await waitFor(
+          async () => (await page.getByText(STUB_CLAUDE_START_TEXT).count()) >= 1,
+          {
+            timeoutMs: 10_000,
+            what: "initial Claude Code output for batch-while-working",
+          }
+        )
+        await send("Batch steer one?", { viaEnter: true })
+        await send("Batch steer two?", { viaEnter: true })
+        await waitFor(
+          async () =>
+            (await page.locator('[data-side-reply="true"]').count()) > sideRepliesBefore,
+          { timeoutMs: 15_000, what: "one batched side reply while Claude Code works" }
+        )
+        // Give any stray second side reply time to show if batching failed
+        await sleep(800)
+        const sideRepliesAfter = await page.locator('[data-side-reply="true"]').count()
+        assert(
+          sideRepliesAfter === sideRepliesBefore + 1,
+          `expected 1 side reply for two debounced steers, got ${sideRepliesAfter - sideRepliesBefore}`
+        )
+        assert(
+          await testId(page, "composer-stop").first().isVisible(),
+          "composer-stop was not visible during batched side reply"
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "batch-while-working.png"))
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.writeFileSync(ctx.stubClaude.releaseMainFlag, "1")
+        }
+        await waitFor(
+          async () => (await page.getByText(STUB_CLAUDE_FINAL_TEXT).count()) >= 1,
+          { timeoutMs: 15_000, what: "main Claude Code turn to finish" }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+      },
+      after: async () => {
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.rmSync(ctx.stubClaude.releaseMainFlag, { force: true })
+        }
+        await page.evaluate(
+          (id) => localStorage.removeItem(`ghost:model:${id}`),
+          ctx.secondAgentId
+        )
       },
     },
     {
