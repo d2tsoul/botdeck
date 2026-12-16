@@ -573,6 +573,18 @@ function buildSteps(ctx) {
         )
         await testId(page, "composer-send").first().waitFor()
         await expectOneSendSlotButton("Send")
+        // The stopped reply leaves no empty bot bubble behind
+        await waitFor(
+          () =>
+            page.evaluate(() =>
+              [...document.querySelectorAll('[data-testid="bot-bubble"]')].every(
+                (el) => el.innerText.trim() !== "" || el.querySelector("img") !== null
+              )
+            ),
+          { timeoutMs: 5_000, what: "no empty bot bubble after Stop" }
+        ).catch(() => {
+          throw new Error("an empty bot bubble is left after Stop")
+        })
       },
     },
     {

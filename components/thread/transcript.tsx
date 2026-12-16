@@ -962,6 +962,17 @@ export function UserMessage({
   )
 }
 
+// Whether a reply shows anything; a reply stopped before any output shows nothing
+export function hasVisibleContent(message: XirynMessage): boolean {
+  return message.parts.some((part) => {
+    if (part.type === "text") return stripLocalImageMarkdown(part.text).trim() !== ""
+    if (part.type === "reasoning") return part.text.trim() !== ""
+    if (part.type === "file" || part.type.startsWith("tool-")) return true
+    const forming = imageFormingOf(part)
+    return forming?.status === "done" && !!forming.url
+  })
+}
+
 export function AgentMessage({
   message,
   members,
@@ -982,6 +993,7 @@ export function AgentMessage({
     streaming &&
     parts.every((segment) => segment.parts.every((p) => p.type === "step-start"))
   const activeAuthor = parts[parts.length - 1]?.author
+  if (!streaming && !hasVisibleContent(message)) return null
 
   return (
     <div className="flex flex-col items-start gap-3">
