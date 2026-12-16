@@ -42,7 +42,7 @@ model_labels:
 teams:
   app:
     linear_label: team:app
-    default_model: claude
+    default_model: gemini
     sync_model_label: true
     path: .
     github_repo: d2tsoul/botdeck
