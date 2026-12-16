@@ -22,6 +22,7 @@ import {
 import {
   STUB_CHUNK_DELAY_MS,
   STUB_FINAL_TEXT,
+  STUB_LIST_MARKDOWN,
   startStubModel,
   turnHasToolResult,
   // @ts-expect-error -- plain ESM script, no type declarations
@@ -102,14 +103,17 @@ describe("walkthrough stub model", () => {
     expect(texts(chunks).join("")).not.toContain(STUB_FINAL_TEXT)
   })
 
-  it("streams the final text once the turn has a tool message", async () => {
+  it("streams the final text and list markdown once the turn has a tool message", async () => {
     stub = await startStubModel({ chunkDelayMs: 40 })
     const chunks = await stream(stub!.url, [
       { role: "user", content: "hi" },
       { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function" }] },
       { role: "tool", tool_call_id: "c1", content: "[]" },
     ])
-    expect(texts(chunks).join("")).toBe(STUB_FINAL_TEXT)
+    expect(texts(chunks).join("")).toBe(`${STUB_FINAL_TEXT}\n\n${STUB_LIST_MARKDOWN}`)
+    expect(STUB_LIST_MARKDOWN).toMatch(/^- \*\*[^*]+\*\*/m)
+    expect(STUB_LIST_MARKDOWN.match(/^- /gm)?.length).toBeGreaterThanOrEqual(2)
+    expect(STUB_LIST_MARKDOWN.match(/^\d+\. /gm)?.length).toBeGreaterThanOrEqual(2)
     expect(chunks.some(({ chunk }) => chunk.choices[0].delta.tool_calls)).toBe(false)
     expect(chunks.at(-1)!.chunk.choices[0].finish_reason).toBe("stop")
   })
@@ -248,6 +252,9 @@ describe("scripts/walkthrough.mjs", () => {
       "the to-do list is not its own bubble apart from the reply text"
     )
     expect(step.indexOf("send-reply.png")).toBeGreaterThan(wait)
+    expect(step).toContain("listStyleType")
+    expect(step).toContain("lists.firstCounter === '\"1\"'")
+    expect(step).toContain("send-reply-lists.png")
   })
 
   it("checks in stop that the send slot holds only Stop while busy and saves stop-busy.png", () => {

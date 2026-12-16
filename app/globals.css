@@ -660,14 +660,39 @@
 .prose-xiryn :where(h3, h4) {
   @apply leading-[1.4];
 }
-.prose-xiryn :where(ul) {
-  @apply list-disc pl-5;
+.prose-xiryn :where(ul, ol) {
+  list-style: none;
+  padding-left: 0;
 }
-.prose-xiryn :where(ol) {
-  @apply list-decimal pl-5;
+.prose-xiryn :where(li) {
+  padding-block: 0.375rem;
 }
 .prose-xiryn :where(li) + :where(li) {
-  margin-top: 0.25em;
+  border-top: 1px solid var(--hairline);
+}
+.prose-xiryn :where(li > p) {
+  margin: 0;
+}
+.prose-xiryn :where(li) :where(ul, ol) {
+  padding-left: 1.25em;
+  margin-top: 0.375rem;
+}
+.prose-xiryn :where(ol) {
+  counter-reset: ghost-list;
+}
+.prose-xiryn :where(ol > li) {
+  counter-increment: ghost-list;
+  position: relative;
+  padding-left: 1.5em;
+}
+.prose-xiryn :where(ol > li)::before {
+  content: counter(ghost-list);
+  position: absolute;
+  left: 0;
+  top: 0.375rem;
+  width: 1.5em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 .prose-xiryn :where(a) {
   @apply text-[#F2F2F3] underline decoration-[#8F8F91]/60 underline-offset-[3px] hover:decoration-[#F2F2F3];

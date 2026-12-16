@@ -459,6 +459,49 @@ function withoutNode<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
   return rest
 }
 
+/* ───────────────────────── lists ───────────────────────── */
+
+export function GhostUl({
+  className,
+  ...props
+}: React.ComponentProps<"ul"> & { node?: unknown }) {
+  return <ul {...withoutNode(props)} className={className} />
+}
+
+export function GhostOl({
+  className,
+  start,
+  style,
+  ...props
+}: React.ComponentProps<"ol"> & { node?: unknown }) {
+  const counterStyle =
+    typeof start === "number" && Number.isFinite(start)
+      ? { ...style, counterReset: `ghost-list ${start - 1}` }
+      : style
+  return (
+    <ol
+      {...withoutNode(props)}
+      start={start}
+      style={counterStyle}
+      className={className}
+    />
+  )
+}
+
+export function GhostLi({
+  className,
+  ...props
+}: React.ComponentProps<"li"> & { node?: unknown }) {
+  return <li {...withoutNode(props)} className={className} />
+}
+
+function GhostStrong({
+  className,
+  ...props
+}: React.ComponentProps<"strong"> & { node?: unknown }) {
+  return <strong {...withoutNode(props)} className={className} />
+}
+
 type SectionProps<T extends "thead" | "tbody" | "tr"> = React.ComponentProps<T> & {
   node?: unknown
 }
@@ -475,4 +518,8 @@ export const ghostMarkdownComponents = {
   td: GhostTd,
   pre: GhostPre,
   code: GhostCode,
+  ul: GhostUl,
+  ol: GhostOl,
+  li: GhostLi,
+  strong: GhostStrong,
 } as Components

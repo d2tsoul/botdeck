@@ -554,6 +554,50 @@ function buildSteps(ctx) {
         )
 
         await page.screenshot({ path: path.join(ctx.outDir, "send-reply.png") })
+        const lists = await page.evaluate(() => {
+          const lastBotBubble = [
+            ...document.querySelectorAll('[data-testid="bot-bubble"]'),
+          ].at(-1)
+          if (!lastBotBubble) return { missing: "bot-bubble" }
+          const ul = lastBotBubble.querySelector("ul")
+          const ol = lastBotBubble.querySelector("ol")
+          const firstOlLi = ol?.querySelector(":scope > li") ?? null
+          if (!ul || !ol || !firstOlLi) {
+            return { missing: { ul: !ul, ol: !ol, firstOlLi: !firstOlLi } }
+          }
+          const beforeContent = getComputedStyle(firstOlLi, "::before").content
+          const counterMatch = beforeContent.match(/^counter\(([^,)]+)/)
+          let firstCounter = beforeContent
+          if (counterMatch) {
+            const name = counterMatch[1].trim()
+            const parseCounter = (value, fallback) => {
+              const m = value.match(new RegExp(`(?:^|\\s)${name}\\s+(-?\\d+)`))
+              return m ? Number(m[1]) : fallback
+            }
+            const reset = parseCounter(getComputedStyle(ol).counterReset, 0)
+            const inc = parseCounter(getComputedStyle(firstOlLi).counterIncrement, 0)
+            firstCounter = JSON.stringify(String(reset + inc))
+          }
+          return {
+            ulListStyle: getComputedStyle(ul).listStyleType,
+            olListStyle: getComputedStyle(ol).listStyleType,
+            firstCounter,
+          }
+        })
+        assert(!lists.missing, `missing list elements: ${JSON.stringify(lists.missing)}`)
+        assert(
+          lists.ulListStyle === "none",
+          `expected ul list-style-type none, got ${lists.ulListStyle}`
+        )
+        assert(
+          lists.olListStyle === "none",
+          `expected ol list-style-type none, got ${lists.olListStyle}`
+        )
+        assert(
+          lists.firstCounter === '"1"',
+          `expected first ol > li::before content to be "1", got ${lists.firstCounter}`
+        )
+        await page.screenshot({ path: path.join(ctx.outDir, "send-reply-lists.png") })
         await testId(page, "composer-input").fill("Same size in the chat box.")
         await page.screenshot({ path: path.join(ctx.outDir, "send-reply-typed.png") })
         await testId(page, "composer-input").fill("")
