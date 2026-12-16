@@ -24,6 +24,8 @@ export type HarnessSpec = { harness: HarnessId; model?: string }
 export type HarnessStreamEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; delta: string }
+  // claude: a tool_use block in an assistant line
+  | { type: "tool"; name: string }
   // claude: the turn's tokens, cost and context, when it reports them
   | { type: "result"; text: string; sessionId: string | null; usage?: HarnessUsage }
   | { type: "error"; message: string; usage?: HarnessUsage }
@@ -416,11 +418,22 @@ export function parseHarnessStreamLine(
       return [{ type: "user-echo", text: textOfContent(content) }]
     }
 
-    // claude: {"type":"assistant","message":{"content":[{"type":"text",…}]}}
+    // claude: {"type":"assistant","message":{"content":[{"type":"text",…},{"type":"tool_use","name":…}]}}
     case "assistant": {
       const message = event.message as Json | undefined
-      const delta = textOfContent(message?.content)
-      return delta ? [{ type: "text", delta }] : []
+      const content = message?.content
+      const out: HarnessStreamEvent[] = []
+      const delta = textOfContent(content)
+      if (delta) out.push({ type: "text", delta })
+      if (harness === "claude" && Array.isArray(content)) {
+        for (const block of content) {
+          if (block && typeof block === "object" && (block as Json).type === "tool_use") {
+            const name = str((block as Json).name)?.trim()
+            if (name) out.push({ type: "tool", name })
+          }
+        }
+      }
+      return out
     }
 
     // agy: {"type":"message","role":"assistant","content":"…","delta":true}
@@ -590,6 +603,7 @@ export type HarnessTurnInput = HarnessArgsInput & {
   signal?: AbortSignal
   binaryPath?: string | null
   onText?: (delta: string) => void
+  onTool?: (name: string) => void
   onSessionId?: (sessionId: string) => void
   onImage?: (path: string) => void
   onImageStart?: (prompt?: string) => void
@@ -694,7 +708,8 @@ function spawnHarnessTurn(
   binary: string,
   input: HarnessTurnInput
 ): Promise<HarnessTurnResult> {
-  const { harness, cwd, signal, onText, onSessionId, onImage, onImageStart } = input
+  const { harness, cwd, signal, onText, onTool, onSessionId, onImage, onImageStart } =
+    input
   return new Promise((resolve, reject) => {
     // claude reads its messages from stdin; agy takes its prompt as an
     // argument and gets no stdin
@@ -811,7 +826,8 @@ function spawnHarnessTurn(
           const delta = harness === "claude" && text ? `\n\n${event.delta}` : event.delta
           text += delta
           onText?.(delta)
-        } else if (event.type === "image") addImage(event.path)
+        } else if (event.type === "tool") onTool?.(event.name)
+        else if (event.type === "image") addImage(event.path)
         else if (event.type === "image-start") {
           sawImageGen = true
           if (imagePending) continue

@@ -357,6 +357,7 @@ describe("parseHarnessStreamLine", () => {
     })
     expect(parseHarnessStreamLine("claude", assistant)).toEqual([
       { type: "text", delta: "Hello there" },
+      { type: "tool", name: "Bash" },
     ])
 
     const result = JSON.stringify({
@@ -383,13 +384,28 @@ describe("parseHarnessStreamLine", () => {
     ])
   })
 
-  it("ignores claude tool-only and user lines", () => {
+  it("emits tool events for claude tool-only lines in order and ignores empty user lines", () => {
     const toolOnly = JSON.stringify({
       type: "assistant",
       message: { content: [{ type: "tool_use", id: "t", name: "Read", input: {} }] },
     })
+    const multiTool = JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "t1", name: "Read", input: {} },
+          { type: "tool_use", id: "t2", name: "Bash", input: {} },
+        ],
+      },
+    })
     const user = JSON.stringify({ type: "user", message: { content: [] } })
-    expect(parseHarnessStreamLine("claude", toolOnly)).toEqual([])
+    expect(parseHarnessStreamLine("claude", toolOnly)).toEqual([
+      { type: "tool", name: "Read" },
+    ])
+    expect(parseHarnessStreamLine("claude", multiTool)).toEqual([
+      { type: "tool", name: "Read" },
+      { type: "tool", name: "Bash" },
+    ])
     expect(parseHarnessStreamLine("claude", user)).toEqual([])
   })
 
@@ -693,6 +709,46 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
       images: [],
       usage: null,
     })
+  })
+
+  it("calls onTool for each claude tool_use block without altering text", async () => {
+    const binaryPath = fakeBinary([
+      JSON.stringify({ type: "system", subtype: "init", session_id: SESSION }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "text", text: "Checking" },
+            { type: "tool_use", id: "t1", name: "Read", input: {} },
+            { type: "tool_use", id: "t2", name: "Bash", input: {} },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id: "t3", name: "Edit", input: {} }],
+        },
+      }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        result: "Checking",
+        session_id: SESSION,
+      }),
+    ])
+    const deltas: string[] = []
+    const tools: string[] = []
+    const result = await runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath,
+      onText: (delta) => deltas.push(delta),
+      onTool: (name) => tools.push(name),
+    })
+    expect(deltas).toEqual(["Checking"])
+    expect(tools).toEqual(["Read", "Bash", "Edit"])
+    expect(result.text).toBe("Checking")
   })
 
   it("sums the usage of every result in one run, keeping the last context", async () => {

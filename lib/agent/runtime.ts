@@ -170,6 +170,43 @@ export function sideReplyAnsweredNote(summary: string): string {
   return `Already answered in a side reply: ${summary}. Don't repeat it; change course only if it asked you to.`
 }
 
+const RUNNING_TURN_MAX_CHARS = 2_000
+const RUNNING_TURN_MAX_TOOLS = 20
+
+// Short note for a forked side reply so it can see what the still-running main
+// turn has already streamed and which tools it has run
+export function runningTurnNote(text: string, tools: string[]): string | null {
+  const trimmed = text.trim()
+  const uniqueTools: string[] = []
+  const seen = new Set<string>()
+  for (const raw of tools) {
+    const name = raw.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    uniqueTools.push(name)
+    if (uniqueTools.length >= RUNNING_TURN_MAX_TOOLS) break
+  }
+  if (!trimmed && uniqueTools.length === 0) return null
+
+  const sections = [
+    "The main turn is still running; this forked session only includes completed turns. Here is what the main turn has produced so far:",
+  ]
+  if (uniqueTools.length > 0) {
+    sections.push(`Tools run so far: ${uniqueTools.join(", ")}`)
+  }
+  if (trimmed) {
+    const tail =
+      trimmed.length > RUNNING_TURN_MAX_CHARS
+        ? `…${trimmed.slice(-RUNNING_TURN_MAX_CHARS)}`
+        : trimmed
+    sections.push(`Text already shown to the person:\n${tail}`)
+  }
+  sections.push(
+    "Treat the text above as already shown to the person, and never say a message went unanswered if that text addresses it."
+  )
+  return sections.join("\n\n")
+}
+
 // Several steers read at once: their text in one message, all their pictures
 function joinSteers(steers: readonly Steer[]) {
   return {
@@ -2046,6 +2083,8 @@ function startHarnessRun({
     // a forked side reply answers it while the main turn keeps running.
     // agy has no fork-capable resume and cannot take stdin steers mid-turn.
     const claude = harness.harness === "claude"
+    let mainText = ""
+    const mainTools: string[] = []
     let mainEnded = false
     const sideReplyTimers = new Map<string, ReturnType<typeof setTimeout>>()
     const sideReplyQueue: Steer[] = []
@@ -2107,12 +2146,13 @@ function startHarnessRun({
 
         let sideError: string | null = null
         try {
+          const turnNote = runningTurnNote(mainText, mainTools)
           const sideResult = await runHarnessTurn({
             harness: "claude",
             model: harness.model,
             prompt: steer.text,
             images: steerHarnessImages(steer.images ?? []),
-            systemPrompt: [harnessSystemPrompt(agent), SIDE_REPLY_SYSTEM_NOTE]
+            systemPrompt: [harnessSystemPrompt(agent), SIDE_REPLY_SYSTEM_NOTE, turnNote]
               .filter(Boolean)
               .join("\n\n"),
             externalSessionId: sessionId,
@@ -2298,6 +2338,7 @@ function startHarnessRun({
       data: { prompt?: string; status: "forming" | "done"; url?: string }
     ) => publish(run, { type: "data-image-forming", id, data: { id, ...data } })
     const onText = (delta: string) => {
+      if (claude) mainText += delta
       pieceText += delta
       if (postImageText === null) preImageText += delta
       else postImageText += delta
@@ -2324,6 +2365,7 @@ function startHarnessRun({
         onSteerReady,
         onSteerRead,
         onText,
+        onTool: claude ? (name) => mainTools.push(name) : undefined,
         onSessionId: keepSession,
         onImageStart: (imagePrompt) => {
           if (postImageText === null) {
