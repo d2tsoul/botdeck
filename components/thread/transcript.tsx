@@ -1055,14 +1055,34 @@ export function UserMessage({
 }
 
 // Whether a reply shows anything; a reply stopped before any output shows nothing
-export function hasVisibleContent(message: XirynMessage): boolean {
+export function hasVisibleContent(message: XirynMessage, streaming = false): boolean {
   return message.parts.some((part) => {
     if (part.type === "text") return stripLocalImageMarkdown(part.text).trim() !== ""
-    if (part.type === "reasoning") return part.text.trim() !== ""
+    if (part.type === "reasoning")
+      return part.text.trim() !== "" || (streaming && part.state === "streaming")
     if (part.type === "file" || part.type.startsWith("tool-")) return true
     const forming = imageFormingOf(part)
-    return forming?.status === "done" && !!forming.url
+    return (
+      (forming?.status === "done" && !!forming.url) ||
+      (streaming && forming?.status === "forming")
+    )
   })
+}
+
+export function workingIndicatorProps(
+  messages: readonly XirynMessage[],
+  members: readonly AgentLite[],
+  shown: readonly XirynMessage[] = splitAtSteers(messages)
+): { author: AgentLite | undefined; mode: "thinking" | "typing" } {
+  const lastRaw = messages.at(-1)
+  const activeAssistant = lastRaw?.role === "assistant" ? lastRaw : undefined
+  const author =
+    (activeAssistant
+      ? segments(activeAssistant, [...members]).at(-1)?.author
+      : undefined) ?? members[0]
+  const latest = shown.at(-1)
+  const hasOutput = latest?.role === "assistant" && hasVisibleContent(latest, true)
+  return { author, mode: hasOutput ? "typing" : "thinking" }
 }
 
 export function AgentMessage({
@@ -1080,32 +1100,8 @@ export function AgentMessage({
   // The latest message, finished: its requests can still be answered
   awaiting?: boolean
 }) {
+  if (!hasVisibleContent(message, streaming)) return null
   const parts = segments(message, members)
-  const working =
-    streaming &&
-    parts.every((segment) => segment.parts.every((p) => p.type === "step-start"))
-  const activeAuthor = parts[parts.length - 1]?.author
-  if (!streaming && !hasVisibleContent(message)) return null
-
-  // Up to its first output a reply is only the working indicator, no bubble
-  const author = activeAuthor ?? members[0]
-  const indicator = streaming && (
-    <div data-testid="bot-thinking" className="flex">
-      <BotThinkingSticker
-        botName={author?.name}
-        glyph={author?.glyph}
-        avatarUrl={author?.avatarUrl}
-        mode={working ? "thinking" : "typing"}
-      />
-    </div>
-  )
-  if (working) {
-    return (
-      <div className="flex flex-col items-start gap-3">
-        <div className={BOT_STACK_CLASS}>{indicator}</div>
-      </div>
-    )
-  }
 
   return (
     <div className="flex flex-col items-start gap-3">
@@ -1135,7 +1131,6 @@ export function AgentMessage({
             />
           </React.Fragment>
         ))}
-        {indicator}
       </div>
       {!streaming && <CopyReplyButton message={message} />}
     </div>
@@ -1194,6 +1189,47 @@ function ScrollToBottom() {
   )
 }
 
+function WorkingIndicator({
+  author,
+  mode,
+  scrollKey,
+}: {
+  author?: AgentLite
+  mode: "thinking" | "typing"
+  scrollKey: string
+}) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const { state, scrollRef, scrollToBottom } = useStickToBottomContext()
+  const mounted = React.useRef(false)
+
+  React.useEffect(() => {
+    if (!mounted.current || state.isAtBottom) {
+      mounted.current = true
+      const el = ref.current
+      const scroller = scrollRef.current
+      if (el && scroller) {
+        const elRect = el.getBoundingClientRect()
+        const scrollerRect = scroller.getBoundingClientRect()
+        if (elRect.bottom > scrollerRect.bottom) {
+          el.scrollIntoView({ block: "end" })
+        }
+      }
+      void scrollToBottom("instant")
+    }
+  }, [scrollKey, scrollRef, scrollToBottom, state])
+
+  return (
+    <div ref={ref} data-testid="bot-thinking" className="flex">
+      <BotThinkingSticker
+        botName={author?.name}
+        glyph={author?.glyph}
+        avatarUrl={author?.avatarUrl}
+        mode={mode}
+      />
+    </div>
+  )
+}
+
 export function Transcript({
   messages,
   members,
@@ -1216,6 +1252,7 @@ export function Transcript({
   const shown = React.useMemo(() => splitAtSteers(messages), [messages])
   const last = shown[shown.length - 1]
   const dividers = timeDividers(shown)
+  const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
 
   return (
     <StickToBottom className="relative min-h-0 flex-1" resize="smooth" initial="instant">
@@ -1257,17 +1294,14 @@ export function Transcript({
             </React.Fragment>
           )
         })}
-        {status === "submitted" && last?.role === "user" && (
-          <div data-testid="bot-thinking" className="flex">
-            <BotThinkingSticker
-              botName={members[0]?.name}
-              glyph={members[0]?.glyph}
-              avatarUrl={members[0]?.avatarUrl}
-              mode="thinking"
-            />
-          </div>
-        )}
         {footer}
+        {indicator && (
+          <WorkingIndicator
+            author={indicator.author}
+            mode={indicator.mode}
+            scrollKey={`${shown.length}:${footer ? 1 : 0}`}
+          />
+        )}
       </StickToBottom.Content>
       <ScrollToBottom />
     </StickToBottom>

@@ -642,6 +642,49 @@ function buildSteps(ctx) {
           await testId(page, "composer-stop").first().isVisible(),
           "the answer stopped before the mid-answer message showed"
         )
+        const indicators = testId(page, "bot-thinking")
+        const indicatorCount = await indicators.count()
+        assert(
+          indicatorCount === 1,
+          `expected 1 bot-thinking indicator, found ${indicatorCount}`
+        )
+        const indicatorAfterUser = await page.evaluate((midText) => {
+          const user = [...document.querySelectorAll('[data-testid="user-message"]')]
+            .filter((el) => el.textContent?.includes(midText))
+            .at(-1)
+          const indicator = document.querySelector('[data-testid="bot-thinking"]')
+          if (!user || !indicator) return false
+          return Boolean(
+            user.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING
+          )
+        }, MID_ANSWER_TEXT)
+        assert(
+          indicatorAfterUser,
+          "bot-thinking indicator does not come after the mid-turn user message"
+        )
+        const indicatorBox = await waitFor(
+          async () => {
+            const box = await indicators.first().boundingBox()
+            const composer = await testId(page, "composer").boundingBox()
+            if (!box || !composer) return null
+            const bottom = Math.floor(box.y + box.height)
+            const composerTop = Math.ceil(composer.y)
+            return box.height > 0 && bottom <= composerTop
+              ? { box, bottom, composerTop }
+              : null
+          },
+          { timeoutMs: 2_000, what: "bot-thinking indicator scrolled above the composer" }
+        )
+        assert(indicatorBox.box.height > 0, "bot-thinking indicator has zero height")
+        assert(
+          indicatorBox.bottom <= indicatorBox.composerTop,
+          `bot-thinking bottom (${indicatorBox.bottom}px) is below composer top (${indicatorBox.composerTop}px)`
+        )
+        assert(
+          await testId(page, "composer-stop").first().isVisible(),
+          "the answer ended before steer-indicator.png was captured"
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "steer-indicator.png"))
         await waitFor(
           async () => (await page.getByText(STUB_FINAL_TEXT).count()) > replies,
           { timeoutMs: 30_000, what: "the reply to finish" }

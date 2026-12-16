@@ -257,6 +257,31 @@ describe("scripts/walkthrough.mjs", () => {
     expect(step).toContain("send-reply-lists.png")
   })
 
+  it("checks in steer that one bot-thinking sits after the mid-turn message and above the composer before steer-indicator.png", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const step = script.slice(
+      script.indexOf('name: "steer"'),
+      script.indexOf('name: "paste-picture"')
+    )
+    const singleIndicator = step.indexOf("indicatorCount === 1")
+    const afterUser = step.indexOf("Node.DOCUMENT_POSITION_FOLLOWING")
+    const composerBox = step.indexOf('testId(page, "composer").boundingBox()')
+    const bottomCheck = step.indexOf("indicatorBox.bottom <= indicatorBox.composerTop")
+    const heightCheck = step.indexOf("indicatorBox.box.height > 0")
+    const screenshot = step.indexOf("steer-indicator.png")
+    expect(step).toContain('testId(page, "bot-thinking")')
+    expect(singleIndicator).toBeGreaterThan(-1)
+    expect(afterUser).toBeGreaterThan(-1)
+    expect(composerBox).toBeGreaterThan(-1)
+    expect(bottomCheck).toBeGreaterThan(-1)
+    expect(heightCheck).toBeGreaterThan(-1)
+    expect(screenshot).toBeGreaterThan(singleIndicator)
+    expect(screenshot).toBeGreaterThan(afterUser)
+    expect(screenshot).toBeGreaterThan(composerBox)
+    expect(screenshot).toBeGreaterThan(bottomCheck)
+    expect(screenshot).toBeGreaterThan(heightCheck)
+  })
+
   it("checks in stop that the send slot holds only Stop while busy and saves stop-busy.png", () => {
     const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
     const step = script.slice(

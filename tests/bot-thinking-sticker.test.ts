@@ -116,12 +116,12 @@ describe("transcript wiring", () => {
     expect(src).not.toContain("working…")
   })
 
-  it("renders the sticker for thinking and typing states", () => {
-    expect(src).toContain("BotThinkingSticker")
-    expect(src).toContain("glyph={members[0]?.glyph}")
-    expect(src).toContain("const author = activeAuthor ?? members[0]")
+  it("renders a single sticker in Transcript for thinking and typing states", () => {
+    expect(src.match(/<BotThinkingSticker\b/g)).toHaveLength(1)
+    expect(src).toContain("botName={author?.name}")
+    expect(src).toContain("glyph={author?.glyph}")
     expect(src).toContain("avatarUrl={author?.avatarUrl}")
-    expect(src).toContain("avatarUrl={members[0]?.avatarUrl}")
-    expect(src).toContain('mode={working ? "thinking" : "typing"}')
+    expect(src).toContain("?? members[0]")
+    expect(src).toContain('mode: hasOutput ? "typing" : "thinking"')
   })
 })

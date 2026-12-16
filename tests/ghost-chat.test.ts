@@ -55,6 +55,7 @@ import {
   UserMessage,
   VoiceChatMarker,
   voiceCallDuration,
+  workingIndicatorProps,
 } from "@/components/thread/transcript"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -978,14 +979,15 @@ describe("bot reply bubbles", () => {
     expect(replyText({ id: "b1", role: "assistant", parts } as never)).toBe(TABLE_REPLY)
   })
 
-  it("shows only the sticker, no bubble, while working", () => {
+  it("renders nothing and no bot-thinking while streaming with only step-start", () => {
     const out = render([{ type: "step-start" }], { streaming: true })
+    expect(out).toBe("")
     expect(bubblesOf(out)).toHaveLength(0)
     expect(out).not.toContain('data-testid="bot-bubble"')
-    expect(out).toContain('data-testid="bot-thinking"')
+    expect(out).not.toContain('data-testid="bot-thinking"')
   })
 
-  it("shows no squad author or delegation rows while working", () => {
+  it("shows no squad author, delegation rows, or bot-thinking while working with no output", () => {
     const squad = [
       { id: "a", name: "Lead", role: "lead", glyph: "l", model: null },
       { id: "b", name: "Scout", role: "research", glyph: "s", model: null },
@@ -1003,9 +1005,9 @@ describe("bot reply bubbles", () => {
         showAuthor: true,
       })
     )
+    expect(out).toBe("")
     expect(bubblesOf(out)).toHaveLength(0)
-    expect(out).toContain('data-testid="bot-thinking"')
-    expect(out).toContain('aria-label="Lead is working"')
+    expect(out).not.toContain('data-testid="bot-thinking"')
     expect(out).not.toContain(">Lead<")
     expect(out).not.toContain("delegated to")
   })
@@ -1056,11 +1058,11 @@ describe("bot reply bubbles", () => {
     expect(kinds(out)).toEqual(["text"])
   })
 
-  it("shows only the working sticker while an empty reply streams", () => {
+  it("renders nothing and no bot-thinking while an empty reply streams", () => {
     const out = render([], { streaming: true })
+    expect(out).toBe("")
     expect(bubblesOf(out)).toHaveLength(0)
-    expect(out).toContain('data-testid="bot-thinking"')
-    expect(out).toContain('aria-label="Grok is working"')
+    expect(out).not.toContain('data-testid="bot-thinking"')
   })
 
   it("hasVisibleContent tells a reply with output from one without", () => {
@@ -1086,22 +1088,232 @@ describe("bot reply bubbles", () => {
     ).toBe(true)
   })
 
-  it("puts the sticker last in the stack, outside every bubble, while text streams", () => {
+  it("never renders bot-thinking inside AgentMessage while text streams", () => {
     const out = render([{ type: "text", text: TABLE_REPLY }], { streaming: true })
     const bubbles = bubblesOf(out)
     expect(bubbles.map((b) => b.kind)).toEqual(["text", "table", "text"])
-    for (const b of bubbles) expect(b.html).not.toContain("bot-thinking")
-    const last = bubbles.at(-1)!
-    expect(out.indexOf('data-testid="bot-thinking"')).toBeGreaterThanOrEqual(
-      out.indexOf(last.html) + last.html.length
-    )
+    expect(out).not.toContain("bot-thinking")
     expect(out).not.toContain("pl-[30px]")
   })
 
-  it("shows the typing bot's own picture outside the bubbles while text streams", () => {
+  it("never puts the bot's own picture in a bubble or renders bot-thinking in AgentMessage", () => {
     const out = render([{ type: "text", text: "Partial" }], {
       streaming: true,
       members: [{ ...members[0], avatarUrl: "/api/uploads/bot.png" }],
+    })
+    for (const b of bubblesOf(out)) {
+      expect(b.html).not.toContain('src="/api/uploads/bot.png"')
+    }
+    expect(out).not.toContain('data-testid="bot-thinking"')
+  })
+
+  it("shows no sticker once the reply is finished", () => {
+    expect(render([{ type: "text", text: "Done" }])).not.toContain("bot-thinking")
+  })
+})
+
+describe("Transcript typing indicator", () => {
+  const grok = {
+    id: "a",
+    name: "Grok",
+    role: "bot",
+    glyph: "g",
+    model: null,
+    avatarUrl: "/api/uploads/bot.png",
+  }
+  const squad = [
+    { id: "a", name: "Lead", role: "lead", glyph: "l", model: null },
+    { id: "b", name: "Scout", role: "research", glyph: "s", model: null },
+  ]
+  const userMsg = (id: string, text: string) =>
+    ({
+      id,
+      role: "user",
+      parts: [{ type: "text", text }],
+      metadata: {},
+    }) as unknown as XirynMessage
+  const botMsg = (id: string, parts: unknown[], agentId?: string) =>
+    ({
+      id,
+      role: "assistant",
+      parts,
+      metadata: agentId ? { agentId } : {},
+    }) as unknown as XirynMessage
+  const renderTranscript = ({
+    messages,
+    members = [grok],
+    status,
+    isSquad = false,
+    footer,
+  }: {
+    messages: XirynMessage[]
+    members?: typeof squad
+    status: "submitted" | "streaming" | "ready" | "error"
+    isSquad?: boolean
+    footer?: React.ReactNode
+  }) =>
+    html(
+      React.createElement(Transcript, {
+        messages,
+        members,
+        status,
+        isSquad,
+        empty: null,
+        footer,
+      })
+    )
+
+  it("renders exactly one bot-thinking while submitted or streaming, and none while ready or error", () => {
+    const messages = [userMsg("u1", "Hi"), botMsg("a1", [{ type: "text", text: "Hey" }])]
+    for (const status of ["submitted", "streaming"] as const) {
+      const out = renderTranscript({ messages, status })
+      expect(out.match(/data-testid="bot-thinking"/g)).toHaveLength(1)
+    }
+    for (const status of ["ready", "error"] as const) {
+      const out = renderTranscript({ messages, status })
+      expect(out).not.toContain('data-testid="bot-thinking"')
+    }
+  })
+
+  it("renders no bubble when streaming an empty or step-start-only reply, only one indicator", () => {
+    for (const parts of [[], [{ type: "step-start" }]]) {
+      const out = renderTranscript({
+        messages: [userMsg("u1", "Hi"), botMsg("a1", parts)],
+        status: "streaming",
+      })
+      expect(bubblesOf(out)).toHaveLength(0)
+      expect(out.match(/data-testid="bot-thinking"/g)).toHaveLength(1)
+      expect(out).toContain('aria-label="Grok is working"')
+    }
+  })
+
+  it("places the indicator after every message and after footer (queued mid-turn messages)", () => {
+    const queued = userMsg("q1", "Queued mid-turn")
+    const out = renderTranscript({
+      messages: [
+        userMsg("u1", "Start"),
+        botMsg("a1", [{ type: "text", text: "Working" }]),
+      ],
+      status: "streaming",
+      footer: React.createElement(UserMessage, { message: queued }),
+    })
+    expect(out.match(/data-testid="bot-thinking"/g)).toHaveLength(1)
+    const footerPos = out.indexOf("Queued mid-turn")
+    const indicatorPos = out.indexOf('data-testid="bot-thinking"')
+    expect(footerPos).toBeGreaterThan(out.indexOf("Working"))
+    expect(indicatorPos).toBeGreaterThan(footerPos)
+  })
+
+  it("places the indicator after a split data-steer reply and continuation, or after a trailing steer user message", () => {
+    const steer = {
+      type: "data-steer",
+      id: "s1",
+      data: { id: "s1", text: "Also mention two" },
+    }
+    const withCont = renderTranscript({
+      messages: [
+        botMsg("a1", [
+          { type: "text", text: "First half" },
+          steer,
+          { type: "text", text: "Second half" },
+        ]),
+      ],
+      status: "streaming",
+    })
+    expect(withCont.match(/data-testid="bot-thinking"/g)).toHaveLength(1)
+    expect(withCont.indexOf('data-testid="bot-thinking"')).toBeGreaterThan(
+      withCont.indexOf("Second half")
+    )
+
+    const trailingSteer = renderTranscript({
+      messages: [botMsg("a1", [{ type: "text", text: "First half" }, steer])],
+      status: "streaming",
+    })
+    expect(trailingSteer.match(/data-testid="bot-thinking"/g)).toHaveLength(1)
+    expect(trailingSteer.indexOf('data-testid="bot-thinking"')).toBeGreaterThan(
+      trailingSteer.indexOf("Also mention two")
+    )
+  })
+
+  it("shows the active squad author's aria-label, falling back to members[0]", () => {
+    const submitted = renderTranscript({
+      messages: [userMsg("u1", "Go")],
+      members: squad,
+      status: "submitted",
+      isSquad: true,
+    })
+    expect(submitted).toContain('aria-label="Lead is working"')
+
+    const workingEmpty = renderTranscript({
+      messages: [userMsg("u1", "Go"), botMsg("a1", [{ type: "step-start" }], "a")],
+      members: squad,
+      status: "streaming",
+      isSquad: true,
+    })
+    expect(workingEmpty).toContain('aria-label="Lead is working"')
+    expect(workingEmpty).not.toContain(">Lead<")
+    expect(workingEmpty).not.toContain("delegated to")
+
+    const delegated = renderTranscript({
+      messages: [
+        userMsg("u1", "Go"),
+        botMsg(
+          "a1",
+          [
+            { type: "text", text: "Handing off." },
+            {
+              type: "tool-delegate",
+              toolCallId: "d1",
+              state: "output-available",
+              input: {},
+              output: { agentId: "b" },
+            },
+          ],
+          "a"
+        ),
+      ],
+      members: squad,
+      status: "streaming",
+      isSquad: true,
+    })
+    expect(delegated).toContain('aria-label="Scout is working"')
+
+    const nextTurnSubmitted = renderTranscript({
+      messages: [
+        userMsg("u1", "Go"),
+        botMsg(
+          "a1",
+          [
+            { type: "text", text: "Handing off." },
+            {
+              type: "tool-delegate",
+              toolCallId: "d1",
+              state: "output-available",
+              input: {},
+              output: { agentId: "b" },
+            },
+            { type: "text", text: "Done." },
+          ],
+          "a"
+        ),
+        userMsg("u2", "Next question"),
+      ],
+      members: squad,
+      status: "submitted",
+      isSquad: true,
+    })
+    expect(nextTurnSubmitted).toContain('aria-label="Lead is working"')
+    expect(nextTurnSubmitted).not.toContain('aria-label="Scout is working"')
+  })
+
+  it("shows the bot's avatarUrl in the indicator and never inside any bubble", () => {
+    const out = renderTranscript({
+      messages: [
+        userMsg("u1", "Hi"),
+        botMsg("a1", [{ type: "text", text: "Partial reply" }]),
+      ],
+      members: [grok],
+      status: "streaming",
     })
     for (const b of bubblesOf(out)) {
       expect(b.html).not.toContain('src="/api/uploads/bot.png"')
@@ -1110,7 +1322,91 @@ describe("bot reply bubbles", () => {
     expect(indicator).toContain('src="/api/uploads/bot.png"')
   })
 
-  it("shows no sticker once the reply is finished", () => {
-    expect(render([{ type: "text", text: "Done" }])).not.toContain("bot-thinking")
+  it("switches mode between thinking and typing based on visible reply output", () => {
+    const u1 = userMsg("u1", "Hi")
+    expect(workingIndicatorProps([u1], squad)).toEqual({
+      author: squad[0],
+      mode: "thinking",
+    })
+    const emptyReply = botMsg("a1", [{ type: "step-start" }], "a")
+    expect(workingIndicatorProps([u1, emptyReply], squad)).toEqual({
+      author: squad[0],
+      mode: "thinking",
+    })
+    const partialReply = botMsg("a1", [{ type: "text", text: "Hello" }], "a")
+    expect(workingIndicatorProps([u1, partialReply], squad)).toEqual({
+      author: squad[0],
+      mode: "typing",
+    })
+
+    const steer = {
+      type: "data-steer",
+      id: "s1",
+      data: { id: "s1", text: "Also mention two" },
+    }
+    const delegateToScout = {
+      type: "tool-delegate",
+      toolCallId: "d1",
+      state: "output-available",
+      input: {},
+      output: { agentId: "b" },
+    }
+    const previousDelegatedTurn = [
+      u1,
+      botMsg(
+        "a1",
+        [
+          { type: "text", text: "Handing off." },
+          delegateToScout,
+          { type: "text", text: "Done." },
+        ],
+        "a"
+      ),
+      userMsg("u2", "Follow-up"),
+    ]
+    expect(workingIndicatorProps(previousDelegatedTurn, squad)).toEqual({
+      author: squad[0],
+      mode: "thinking",
+    })
+
+    const trailingSteer = [
+      botMsg("a1", [{ type: "text", text: "First half" }, delegateToScout, steer], "a"),
+    ]
+    expect(workingIndicatorProps(trailingSteer, squad)).toEqual({
+      author: squad[1],
+      mode: "thinking",
+    })
+    const emptyContinuation = [
+      botMsg(
+        "a1",
+        [
+          { type: "text", text: "First half" },
+          delegateToScout,
+          steer,
+          { type: "step-start" },
+        ],
+        "a"
+      ),
+    ]
+    expect(workingIndicatorProps(emptyContinuation, squad)).toEqual({
+      author: squad[1],
+      mode: "thinking",
+    })
+    const withContinuation = [
+      botMsg(
+        "a1",
+        [
+          { type: "text", text: "First half" },
+          delegateToScout,
+          steer,
+          { type: "text", text: "Second" },
+        ],
+        "a"
+      ),
+    ]
+    expect(workingIndicatorProps(withContinuation, squad)).toEqual({
+      author: squad[1],
+      mode: "typing",
+    })
   })
 })
