@@ -995,6 +995,20 @@ export function AgentMessage({
   const activeAuthor = parts[parts.length - 1]?.author
   if (!streaming && !hasVisibleContent(message)) return null
 
+  // Up to its first output a reply is only the working indicator, no bubble
+  const author = activeAuthor ?? members[0]
+  const indicator = streaming && (
+    <div data-testid="bot-thinking" className="flex">
+      <BotThinkingSticker
+        botName={author?.name}
+        glyph={author?.glyph}
+        avatarUrl={author?.avatarUrl}
+        mode={working ? "thinking" : "typing"}
+      />
+    </div>
+  )
+  if (working) return <div className="flex flex-col items-start gap-3">{indicator}</div>
+
   return (
     <div className="flex flex-col items-start gap-3">
       <div data-testid="bot-bubble" className={BOT_MESSAGE_BUBBLE_CLASS}>
@@ -1023,40 +1037,17 @@ export function AgentMessage({
                   showAuthor && "pl-[30px]"
                 )}
               >
-                {working && i === 0 ? (
-                  <div data-testid="bot-thinking">
-                    <BotThinkingSticker
-                      botName={segment.author?.name}
-                      glyph={segment.author?.glyph}
-                      avatarUrl={segment.author?.avatarUrl}
-                      mode="thinking"
-                    />
-                  </div>
-                ) : (
-                  <Parts
-                    parts={segment.parts}
-                    streaming={streaming && i === parts.length - 1}
-                    awaiting={awaiting && i === parts.length - 1}
-                  />
-                )}
+                <Parts
+                  parts={segment.parts}
+                  streaming={streaming && i === parts.length - 1}
+                  awaiting={awaiting && i === parts.length - 1}
+                />
               </div>
             </div>
           ))}
-          {streaming && !working && (
-            <div
-              data-testid="bot-thinking"
-              className={cn("flex", showAuthor && "pl-[30px]")}
-            >
-              <BotThinkingSticker
-                botName={activeAuthor?.name}
-                glyph={activeAuthor?.glyph}
-                avatarUrl={activeAuthor?.avatarUrl}
-                mode="typing"
-              />
-            </div>
-          )}
         </div>
       </div>
+      {indicator}
       {!streaming && <CopyReplyButton message={message} />}
     </div>
   )
