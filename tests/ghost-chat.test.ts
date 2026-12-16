@@ -35,6 +35,7 @@ import {
   ChatFileCard,
   fileCardDetail,
   formatChatTimestamp,
+  hasVisibleContent,
   MESSAGE_BUBBLE_CLASS,
   formatVoiceDuration,
   humanizeToolName,
@@ -848,6 +849,76 @@ describe("bot reply bubble", () => {
     const out = render([{ type: "step-start" }], { streaming: true })
     expect(count(out)).toBe(1)
     expect(bubbleOf(out)).toContain('data-testid="bot-thinking"')
+  })
+
+  const toolPart = {
+    type: "tool-web_search",
+    toolCallId: "t1",
+    state: "output-available",
+    input: { query: "btc" },
+    output: "ok",
+  }
+  const filePart = { type: "file", mediaType: "image/png", url: "/api/media/cat.png" }
+  const visible = (parts: unknown[]) =>
+    hasVisibleContent({ id: "b1", role: "assistant", parts } as never)
+
+  it.each([
+    ["no parts", []],
+    ["only step-start", [{ type: "step-start" }]],
+    ["whitespace-only text", [{ type: "step-start" }, { type: "text", text: "  \n " }]],
+  ])("renders nothing for a finished reply with %s", (_, parts) => {
+    const out = render(parts)
+    expect(out).toBe("")
+    expect(count(out)).toBe(0)
+    expect(out).not.toContain("bot-bubble")
+    expect(out).not.toContain("message-copy")
+  })
+
+  it("keeps one bubble with its text for a reply stopped after some text", () => {
+    const out = render([{ type: "step-start" }, { type: "text", text: "Partial" }])
+    expect(count(out)).toBe(1)
+    expect(bubbleOf(out)).toContain("Partial")
+    expect(out.indexOf('data-testid="message-copy"')).toBeGreaterThan(
+      out.indexOf('data-testid="bot-bubble"')
+    )
+  })
+
+  it("keeps the bubble for a finished tool-only or picture-only reply", () => {
+    const tool = render([{ type: "step-start" }, toolPart])
+    expect(count(tool)).toBe(1)
+    expect(bubbleOf(tool)).toContain("Details")
+    const file = render([filePart])
+    expect(count(file)).toBe(1)
+    expect(bubbleOf(file)).toContain('src="/api/media/cat.png"')
+  })
+
+  it("still shows the thinking sticker in the bubble while an empty reply streams", () => {
+    const out = render([], { streaming: true })
+    expect(count(out)).toBe(1)
+    expect(bubbleOf(out)).toContain('data-testid="bot-thinking"')
+  })
+
+  it("hasVisibleContent tells a reply with output from one without", () => {
+    expect(visible([])).toBe(false)
+    expect(visible([{ type: "step-start" }])).toBe(false)
+    expect(visible([{ type: "text", text: "   " }])).toBe(false)
+    expect(visible([{ type: "reasoning", text: " " }])).toBe(false)
+    expect(
+      visible([
+        { type: "data-image-forming", data: { status: "forming", prompt: "cat" } },
+      ])
+    ).toBe(false)
+    expect(visible([{ type: "step-start" }, { type: "text", text: "Partial" }])).toBe(
+      true
+    )
+    expect(visible([toolPart])).toBe(true)
+    expect(visible([filePart])).toBe(true)
+    expect(visible([{ type: "reasoning", text: "Hmm" }])).toBe(true)
+    expect(
+      visible([
+        { type: "data-image-forming", data: { status: "done", url: "/api/media/c.png" } },
+      ])
+    ).toBe(true)
   })
 
   it("keeps the typing sticker inside the bubble while text streams", () => {

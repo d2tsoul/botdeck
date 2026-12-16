@@ -234,7 +234,10 @@ describe("scripts/walkthrough.mjs", () => {
 
   it("checks in stop that the send slot holds only Stop while busy and saves stop-busy.png", () => {
     const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
-    const step = script.slice(script.indexOf('name: "stop"'), script.indexOf('name: "issues"'))
+    const step = script.slice(
+      script.indexOf('name: "stop"'),
+      script.indexOf('name: "issues"')
+    )
     expect(step).toContain("stop-busy.png")
     expect(step).toContain('expectOneSendSlotButton("Stop the agent")')
     expect(step.indexOf('expectOneSendSlotButton("Stop the agent")')).toBeLessThan(
@@ -245,6 +248,19 @@ describe("scripts/walkthrough.mjs", () => {
     )
     expect(script).toContain(`page.locator('[data-testid="composer-send"] button')`)
     expect(script).toMatch(/\(await buttons\.count\(\)\) === 1/)
+  })
+
+  it("checks in stop, after Send is back, that no empty bot bubble is left", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const step = script.slice(
+      script.indexOf('name: "stop"'),
+      script.indexOf('name: "issues"')
+    )
+    const check = step.indexOf(`document.querySelectorAll('[data-testid="bot-bubble"]')`)
+    expect(check).toBeGreaterThan(step.lastIndexOf('expectOneSendSlotButton("Send")'))
+    expect(step).toContain('el.innerText.trim() !== ""')
+    expect(step).toContain('el.querySelector("img")')
+    expect(step).toContain("an empty bot bubble is left after Stop")
   })
 
   it("checks in milestone-filter, right after move-issue, that the label fits or ellipsizes", () => {
