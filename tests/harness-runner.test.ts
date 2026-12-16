@@ -216,6 +216,40 @@ describe("buildHarnessArgs", () => {
       })
     ).not.toContain("--fork-session")
   })
+
+  it("places memory system prompt after --append-system-prompt for claude", () => {
+    const memorySystem = [
+      "You are Nova, Helper.",
+      "# Memory\n## Your memory (private to you, shared across all your threads)\n- [m1] Prefers answers in Russian",
+    ].join("\n\n")
+    const args = buildHarnessArgs({
+      harness: "claude",
+      prompt: "Hello",
+      systemPrompt: memorySystem,
+    })
+    const flagIdx = args.indexOf("--append-system-prompt")
+    expect(flagIdx).toBeGreaterThan(-1)
+    expect(args[flagIdx + 1]).toContain("Prefers answers in Russian")
+    expect(args[flagIdx + 1]).toBe(memorySystem)
+  })
+
+  it("places memory system prompt inside the leading <system> block of -p for agy", () => {
+    const memorySystem = [
+      "You are Nova, Helper.",
+      "# Memory\n## Your memory (private to you, shared across all your threads)\n- [m1] Prefers answers in Russian",
+    ].join("\n\n")
+    const args = buildHarnessArgs({
+      harness: "agy",
+      prompt: "Hello",
+      systemPrompt: memorySystem,
+    })
+    const pIdx = args.indexOf("-p")
+    expect(pIdx).toBeGreaterThan(-1)
+    const promptValue = args[pIdx + 1]
+    expect(promptValue).toMatch(
+      /^<system>\n[\s\S]*Prefers answers in Russian[\s\S]*\n<\/system>\n\nHello$/
+    )
+  })
 })
 
 describe("buildHarnessArgs permission mode", () => {

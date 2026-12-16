@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm"
+import { and, asc, eq, sql, type SQL } from "drizzle-orm"
 
 import { db, type DB } from "@/db"
 import {
@@ -13,8 +13,7 @@ import {
 // The system prompt is assembled fresh for every turn (and again when a
 // squad delegates), so edits to an agent and new memories apply at once.
 
-const MEMORY_BUDGET = 12_000
-const SHARED_MEMORY_BUDGET = 6_000
+export const MEMORY_TOKEN_BUDGET = 1_500
 
 export type Capabilities = {
   workstation: boolean
@@ -27,57 +26,136 @@ export type Capabilities = {
   sight?: boolean
 }
 
-// Level 1: one bot's private notes, shared across all of its threads
-export function listBotMemories(agentId: string, database: DB = db): Memory[] {
+function listMemoriesWithRowId(
+  where: SQL | undefined,
+  database: DB
+): Array<{ note: Memory; rowid: number }> {
   return database
-    .select()
+    .select({ note: memories, rowid: sql<number>`rowid` })
     .from(memories)
-    .where(and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)))
+    .where(where)
     .orderBy(asc(memories.createdAt), asc(sql`rowid`))
     .all()
+}
+
+// Level 1: one bot's private notes, shared across all of its threads
+export function listBotMemories(agentId: string, database: DB = db): Memory[] {
+  return listMemoriesWithRowId(
+    and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)),
+    database
+  ).map((row) => row.note)
 }
 
 // Level 2: notes every bot in this app sees
 export function listSharedMemories(database: DB = db): Memory[] {
-  return database
-    .select()
-    .from(memories)
-    .where(eq(memories.scope, "shared"))
-    .orderBy(asc(memories.createdAt), asc(sql`rowid`))
-    .all()
+  return listMemoriesWithRowId(eq(memories.scope, "shared"), database).map(
+    (row) => row.note
+  )
 }
 
-// Newest notes win when the budget runs out
-function notesBlock(notes: Memory[], budget: number, empty: string) {
-  if (notes.length === 0) return empty
-  const lines: string[] = []
-  let used = 0
-  for (const note of [...notes].reverse()) {
-    const line = `- [${note.id}] ${note.content}`
-    if (used + line.length > budget) break
-    lines.unshift(line)
-    used += line.length
+function extractWords(text: string): Set<string> {
+  const words = new Set<string>()
+  const matches = text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)
+  if (!matches) return words
+  for (const word of matches) words.add(word)
+  return words
+}
+
+function formatMemoryLine(note: Memory): string {
+  return `- [${note.id}] ${note.content}`
+}
+
+function estimateMemoryTokens(line: string): number {
+  return Math.ceil(line.length / 4)
+}
+
+// Merges bot and shared memories, ranks by relevance to `query` then recency,
+// and greedily packs them into MEMORY_TOKEN_BUDGET.
+export function selectMemories(
+  agentId: string | null,
+  database: DB = db,
+  options?: { query?: string }
+): { selected: Memory[]; dropped: number } {
+  const botRows = agentId
+    ? listMemoriesWithRowId(
+        and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)),
+        database
+      )
+    : []
+  const sharedRows = listMemoriesWithRowId(eq(memories.scope, "shared"), database)
+  const combined = [...botRows, ...sharedRows]
+
+  const queryWords = options?.query ? extractWords(options.query) : new Set<string>()
+
+  const ranked = combined
+    .map(({ note, rowid }) => {
+      let score = 0
+      if (queryWords.size > 0) {
+        const noteWords = extractWords(note.content)
+        for (const word of noteWords) {
+          if (queryWords.has(word)) score += 1
+        }
+      }
+      const line = formatMemoryLine(note)
+      return {
+        note,
+        rowid,
+        score,
+        tokens: estimateMemoryTokens(line),
+      }
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      const timeDiff = b.note.createdAt.getTime() - a.note.createdAt.getTime()
+      if (timeDiff !== 0) return timeDiff
+      return b.rowid - a.rowid
+    })
+
+  const selected: Memory[] = []
+  let usedTokens = 0
+  for (const item of ranked) {
+    if (usedTokens + item.tokens > MEMORY_TOKEN_BUDGET) continue
+    selected.push(item.note)
+    usedTokens += item.tokens
   }
-  const dropped = notes.length - lines.length
-  return [
-    dropped > 0 ? `(${dropped} older notes are not shown.)` : null,
-    lines.join("\n"),
-  ]
-    .filter(Boolean)
-    .join("\n")
+
+  return { selected, dropped: ranked.length - selected.length }
 }
 
 // Both memory levels, for SDK and CLI harness turns alike. Kept only in
-// Xiryn's database, never in ~/.claude or ~/.gemini.
-export function memoryPrompt(agentId: string, database: DB = db) {
-  return `# Memory
+// Ghost's database, never in ~/.claude or ~/.gemini.
+export function memoryPrompt(
+  agentId: string,
+  database: DB = db,
+  options?: { query?: string }
+) {
+  const { selected, dropped } = selectMemories(agentId, database, options)
+  const botLines = selected.filter((note) => note.scope === "bot").map(formatMemoryLine)
+  const sharedLines = selected
+    .filter((note) => note.scope === "shared")
+    .map(formatMemoryLine)
+
+  const botBlock =
+    botLines.length > 0
+      ? botLines.join("\n")
+      : "Your memory is empty. Nothing has been saved yet."
+  const sharedBlock =
+    sharedLines.length > 0 ? sharedLines.join("\n") : "Shared memory is empty."
+
+  return [
+    `# Memory
 These are the notes saved so far. They are already loaded — no tool call needed to read them.
+Apply them naturally in your answers. Do not list, quote, or mention these notes (or their ids) unless the owner asks about your memory.
 
 ## Your memory (private to you, shared across all your threads)
-${notesBlock(listBotMemories(agentId, database), MEMORY_BUDGET, "Your memory is empty. Nothing has been saved yet.")}
+${botBlock}
 
 ## Shared memory (seen by every bot in this app)
-${notesBlock(listSharedMemories(database), SHARED_MEMORY_BUDGET, "Shared memory is empty.")}`
+${sharedBlock}`,
+    dropped > 0 ? `(${dropped} less relevant notes are not shown.)` : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
 // The first message a new bot sends, so it starts by asking what to do

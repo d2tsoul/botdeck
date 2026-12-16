@@ -31,6 +31,7 @@ import {
   STUB_FINAL_TEXT,
   STUB_LEARNED_MEMORY,
   STUB_MODEL,
+  STUB_RECALL_REPLY,
   startStubModel,
 } from "./walkthrough-stub-model.mjs"
 
@@ -1443,6 +1444,77 @@ function buildSteps(ctx) {
           `expected focused memory item to include "${STUB_LEARNED_MEMORY}", got "${itemText}"`
         )
         await captureWindow(electronApp, path.join(ctx.outDir, "memory-learn.png"))
+      },
+    },
+    {
+      name: "memory-recall",
+      run: async () => {
+        const startNewChat = async () => {
+          await page.goto(`${baseUrl}/settings`)
+          await page.waitForLoadState("domcontentloaded")
+          await page
+            .getByText("Clear all threads", { exact: true })
+            .waitFor({ timeout: 10_000 })
+          const clearRow = page
+            .locator("div")
+            .filter({
+              has: page.getByText("Clear all threads", { exact: true }),
+              hasText: "Deletes every conversation with every bot.",
+            })
+            .last()
+          await clearRow.getByRole("button", { name: "Clear" }).click()
+          const dialog = page.getByRole("alertdialog").first()
+          await dialog.getByRole("button", { name: "Clear all threads" }).click()
+          await dialog.waitFor({ state: "hidden", timeout: 10_000 })
+          await page.goto(`${baseUrl}/a/${ctx.agentId}`)
+          await testId(page, "composer-input").waitFor({ timeout: 15_000 })
+        }
+
+        // Start a fresh chat: the learned Russian preference shapes the reply quietly
+        await startNewChat()
+        await send("Hello", { viaEnter: true })
+        await page
+          .getByText(STUB_RECALL_REPLY, { exact: true })
+          .waitFor({ timeout: 30_000 })
+        await expectOneSendSlotButton("Send")
+        // Give any stray memory-saved event time to arrive, then assert none appeared
+        await sleep(800)
+        const savedLineCount = await testId(page, "memory-saved-line").count()
+        assert(
+          savedLineCount === 0,
+          `expected no memory-saved-line on recall turn, found ${savedLineCount}`
+        )
+
+        // Delete the memory in the Memory panel
+        const panel = page.locator('[data-slot="persistent-right-panel"]')
+        await panel.waitFor()
+        await panel.getByRole("button", { name: "Memory" }).click()
+        await testId(page, "memory-panel").waitFor({ timeout: 10_000 })
+        const learnedItem = testId(page, "memory-item")
+          .filter({ hasText: STUB_LEARNED_MEMORY })
+          .first()
+        await learnedItem.waitFor({ timeout: 10_000 })
+        await learnedItem.hover()
+        await learnedItem.getByTestId("memory-delete").click()
+        await waitFor(
+          async () =>
+            (await testId(page, "memory-item")
+              .filter({ hasText: STUB_LEARNED_MEMORY })
+              .count()) === 0,
+          { timeoutMs: 5_000, what: "learned memory to disappear after delete" }
+        )
+
+        // Start another fresh chat: the reply no longer uses the deleted preference
+        await startNewChat()
+        await send("Hello", { viaEnter: true })
+        await page.getByText(STUB_FINAL_TEXT).first().waitFor({ timeout: 30_000 })
+        await expectOneSendSlotButton("Send")
+        const recallCount = await page.getByText(STUB_RECALL_REPLY).count()
+        assert(
+          recallCount === 0,
+          `expected reply after deleting memory not to contain "${STUB_RECALL_REPLY}"`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "memory-recall.png"))
       },
     },
     {
