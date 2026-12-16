@@ -15,6 +15,7 @@ import {
   isEffortLevel,
   labelForModelSpec,
   resolveAgyModelForEffort,
+  type EffortLevel,
 } from "@/lib/harnesses/models"
 import {
   buildHarnessArgs,
@@ -842,18 +843,59 @@ function flag(args: string[], name: string) {
 
 describe("model & effort catalog", () => {
   it("lists effort levels and their options", () => {
-    expect(EFFORT_LEVELS).toEqual(["low", "medium", "high", "max"])
+    expect(EFFORT_LEVELS).toEqual(["low", "medium", "high", "xhigh", "max"])
     expect(EFFORT_OPTIONS.map((o) => o.id)).toEqual([...EFFORT_LEVELS])
+    expect(EFFORT_OPTIONS.map((o) => o.label)).toEqual([
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+      "Max",
+    ])
     expect(isEffortLevel("max")).toBe(true)
-    expect(isEffortLevel("xhigh")).toBe(false)
+    expect(isEffortLevel("xhigh")).toBe(true)
+    expect(isEffortLevel("extreme")).toBe(false)
     expect(isEffortLevel(3)).toBe(false)
   })
 
   it("lists curated models whose specs parse to their harness", () => {
-    expect(COMPOSER_HARNESS_MODELS).toHaveLength(6)
+    expect(COMPOSER_HARNESS_MODELS).toHaveLength(7)
     for (const model of COMPOSER_HARNESS_MODELS) {
       expect(parseHarnessSpec(model.spec)?.harness).toBe(model.harness)
     }
+  })
+
+  it("puts Claude Fable 5.2 first, ahead of Opus, Sonnet and Haiku 5.5", () => {
+    expect(COMPOSER_HARNESS_MODELS[0]).toEqual({
+      spec: "harness:claude/claude-fable-5-2",
+      label: "Claude Fable 5.2",
+      shortLabel: "Fable 5.2",
+      harness: "claude",
+      group: "Claude Code",
+    })
+    expect(COMPOSER_HARNESS_MODELS.slice(1, 4).map((m) => m.spec)).toEqual([
+      "harness:claude/claude-opus-5-5",
+      "harness:claude/claude-sonnet-5-5",
+      "harness:claude/claude-haiku-5-5",
+    ])
+  })
+
+  it("maps xhigh onto agy suffixes each model accepts", () => {
+    expect(resolveAgyModelForEffort("gemini-4-neon-medium", "xhigh")).toBe(
+      "gemini-4-neon-xhigh"
+    )
+    expect(resolveAgyModelForEffort("gemini-4-hydrogen-low", "xhigh")).toBe(
+      "gemini-4-hydrogen-xhigh"
+    )
+    expect(resolveAgyModelForEffort("gemini-4-carbon-medium", "xhigh")).toBe(
+      "gemini-4-carbon-high"
+    )
+    expect(resolveAgyModelForEffort("claude-opus-5-5-low", "xhigh")).toBe(
+      "claude-opus-5-5-high"
+    )
+    expect(resolveAgyModelForEffort("claude-sonnet-5-5", "xhigh")).toBe(
+      "claude-sonnet-5-5-high"
+    )
   })
 
   it("maps agy effort onto each model's suffixes", () => {
@@ -881,6 +923,7 @@ describe("model & effort catalog", () => {
   })
 
   it("labels model specs", () => {
+    expect(labelForModelSpec("harness:claude/claude-fable-5-2")).toBe("Fable 5.2")
     expect(labelForModelSpec("harness:claude/claude-opus-5-5")).toBe("Opus 5.5")
     expect(labelForModelSpec("harness:agy/gemini-4-neon-medium")).toBe("Gemini 4 Neon")
     expect(labelForModelSpec("harness:claude")).toBe("Claude Code")
@@ -907,8 +950,26 @@ describe("buildHarnessArgs effort", () => {
     )
   })
 
+  it("runs claude-fable-5-2 at every effort level unchanged, keeping Opus as default", () => {
+    expect(EFFORT_LEVELS).toHaveLength(5)
+    for (const effort of EFFORT_LEVELS) {
+      const args = buildHarnessArgs({
+        harness: "claude",
+        prompt: "hi",
+        model: "claude-fable-5-2",
+        effort,
+      })
+      expect(flag(args, "--model")).toBe("claude-fable-5-2")
+      expect(flag(args, "--effort")).toBe(effort)
+    }
+    expect(DEFAULT_HARNESS_MODELS.claude).toBe("claude-opus-5-5")
+    expect(flag(buildHarnessArgs({ harness: "claude", prompt: "hi" }), "--model")).toBe(
+      "claude-opus-5-5"
+    )
+  })
+
   it("maps effort onto agy model suffixes", () => {
-    const model = (m: string | null, effort: "low" | "medium" | "high" | "max") =>
+    const model = (m: string | null, effort: EffortLevel) =>
       flag(
         buildHarnessArgs({ harness: "agy", prompt: "hi", model: m, effort }),
         "--model"
@@ -916,7 +977,9 @@ describe("buildHarnessArgs effort", () => {
     expect(model(null, "low")).toBe("gemini-4-neon-low")
     expect(model(null, "medium")).toBe("gemini-4-neon-medium")
     expect(model(null, "high")).toBe("gemini-4-neon-high")
+    expect(model(null, "xhigh")).toBe("gemini-4-neon-xhigh")
     expect(model(null, "max")).toBe("gemini-4-neon-xhigh")
+    expect(model("gemini-4-carbon-medium", "xhigh")).toBe("gemini-4-carbon-high")
     expect(model("gemini-4-carbon-medium", "max")).toBe("gemini-4-carbon-high")
     expect(model("gemini-3-pro", "max")).toBe("gemini-3-pro")
   })

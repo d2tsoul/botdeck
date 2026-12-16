@@ -920,15 +920,19 @@ export function effortProviderOptions(
   if (parsed.provider === "openai" && /^(o\d|gpt-[5-9])/i.test(parsed.model)) {
     return {
       providerOptions: {
-        openai: { reasoningEffort: effort === "max" ? "high" : effort },
+        openai: {
+          reasoningEffort: effort === "max" || effort === "xhigh" ? "high" : effort,
+        },
       },
     }
   }
   if (
     parsed.provider === "anthropic" &&
-    /claude-(opus|sonnet|haiku)-[5-9]|opus-4-[5-9]/i.test(parsed.model)
+    /claude-(fable|opus|sonnet|haiku)-[5-9]|opus-4-[5-9]/i.test(parsed.model)
   ) {
-    return { providerOptions: { anthropic: { effort } } }
+    return {
+      providerOptions: { anthropic: { effort: effort === "xhigh" ? "high" : effort } },
+    }
   }
   return {}
 }

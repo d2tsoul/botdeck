@@ -3,7 +3,7 @@ import type { HarnessId } from "@/db/schema"
 // The models and effort levels the composer offers for the native CLI
 // harnesses, and how to install each CLI. Client-safe: no Node-only imports.
 
-export const EFFORT_LEVELS = ["low", "medium", "high", "max"] as const
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 export const DEFAULT_EFFORT: EffortLevel = "medium"
 
@@ -15,6 +15,7 @@ export const EFFORT_OPTIONS: { id: EffortLevel; label: string }[] = [
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },
   { id: "high", label: "High" },
+  { id: "xhigh", label: "Extra high" },
   { id: "max", label: "Max" },
 ]
 
@@ -27,6 +28,13 @@ export type ComposerHarnessModel = {
 }
 
 export const COMPOSER_HARNESS_MODELS: ComposerHarnessModel[] = [
+  {
+    spec: "harness:claude/claude-fable-5-2",
+    label: "Claude Fable 5.2",
+    shortLabel: "Fable 5.2",
+    harness: "claude",
+    group: "Claude Code",
+  },
   {
     spec: "harness:claude/claude-opus-5-5",
     label: "Claude Opus 5.5",
@@ -71,7 +79,8 @@ export const COMPOSER_HARNESS_MODELS: ComposerHarnessModel[] = [
   },
 ]
 
-// agy models encode effort in a suffix; "max" maps to each model's top tier
+// agy models encode effort in a suffix; "max" (and "xhigh" where there is no
+// xhigh tier) maps to each model's top tier
 const XHIGH_MODELS = new Set(["gemini-4-neon", "gemini-4-hydrogen"])
 const HIGH_MODELS = new Set(["gemini-4-carbon", "claude-opus-5-5", "claude-sonnet-5-5"])
 const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/
@@ -84,7 +93,8 @@ export function resolveAgyModelForEffort(
   if (!effort) return model
   const base = model.replace(EFFORT_SUFFIX, "")
   if (XHIGH_MODELS.has(base)) return `${base}-${effort === "max" ? "xhigh" : effort}`
-  if (HIGH_MODELS.has(base)) return `${base}-${effort === "max" ? "high" : effort}`
+  if (HIGH_MODELS.has(base))
+    return `${base}-${effort === "max" || effort === "xhigh" ? "high" : effort}`
   return model
 }
 

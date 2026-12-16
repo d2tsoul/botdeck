@@ -35,7 +35,10 @@ const { HarnessInstallCard, readableInstallError } =
 const { Composer, composerModelGroups } = await import("@/components/thread/composer")
 const { effortProviderOptions } = await import("@/lib/agent/runtime")
 const { POST } = await import("@/app/api/threads/[threadId]/turn/route")
-const { HARNESS_INSTALL_INFO } = await import("@/lib/harnesses/models")
+const { DEFAULT_EFFORT, HARNESS_INSTALL_INFO, isEffortLevel } =
+  await import("@/lib/harnesses/models")
+const { getProviderMeta } = await import("@/lib/providers/catalog")
+const { findPrice } = await import("@/lib/providers/pricing")
 
 const root = path.resolve(import.meta.dirname, "..")
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
@@ -97,6 +100,25 @@ describe("Composer model & effort selectors", () => {
     expect(html).toContain("Effort: High")
   })
 
+  it("shows Extra high on the effort chip for xhigh", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(Composer, {
+        placeholder: "Message Scout",
+        busy: false,
+        onSend: () => {},
+        onStop: () => {},
+        draftKey: "t1",
+        selectedModel: "harness:claude/claude-fable-5-2",
+        onModelChange: () => {},
+        effort: "xhigh",
+        onEffortChange: () => {},
+        harnesses: { claude: true, agy: true },
+      })
+    )
+    expect(html).toContain("Fable 5.2")
+    expect(html).toContain("Effort: Extra high")
+  })
+
   it("hides the selectors when the caller doesn't handle them", () => {
     const html = renderToStaticMarkup(
       React.createElement(Composer, {
@@ -155,6 +177,12 @@ describe("Composer model & effort selectors", () => {
     expect(groups[2].items.map((item) => item.spec)).toEqual(["openai/gpt-6-luna"])
     expect(composerModelGroups()).toHaveLength(2)
   })
+
+  it("starts the Claude Code group with Claude Fable 5.2", () => {
+    const [claude] = composerModelGroups({ claude: true, agy: true })
+    expect(claude.label).toBe("Claude Code")
+    expect(claude.items[0].spec).toBe("harness:claude/claude-fable-5-2")
+  })
 })
 
 describe("effortProviderOptions", () => {
@@ -168,6 +196,21 @@ describe("effortProviderOptions", () => {
     expect(effortProviderOptions("openai/gpt-4o", "high")).toEqual({})
     expect(effortProviderOptions("groq/llama-3", "high")).toEqual({})
     expect(effortProviderOptions("openai/gpt-6-luna", null)).toEqual({})
+  })
+
+  it("maps xhigh to high for providers without an xhigh setting", () => {
+    expect(effortProviderOptions("openai/gpt-6-luna", "xhigh")).toEqual({
+      providerOptions: { openai: { reasoningEffort: "high" } },
+    })
+    expect(effortProviderOptions("anthropic/claude-opus-5-5", "xhigh")).toEqual({
+      providerOptions: { anthropic: { effort: "high" } },
+    })
+  })
+
+  it("sends effort to Claude Fable 5.2 on the Anthropic API", () => {
+    expect(effortProviderOptions("anthropic/claude-fable-5-2", "low")).toEqual({
+      providerOptions: { anthropic: { effort: "low" } },
+    })
   })
 })
 
@@ -222,6 +265,16 @@ describe("POST /api/threads/[threadId]/turn", () => {
     })
   }
 
+  it("accepts the xhigh effort level", async () => {
+    // Past validation: the simulated missing CLI answers, not a 400
+    const response = await turn({
+      model: "harness:claude/claude-fable-5-2",
+      effort: "xhigh",
+    })
+    expect(response.status).toBe(428)
+    expect((await response.json()).missingHarness).toBe("claude")
+  })
+
   it("rejects an unknown effort level", async () => {
     const response = await turn({ model: "harness:claude", effort: "extreme" })
     expect(response.status).toBe(400)
@@ -239,6 +292,13 @@ describe("ThreadView wiring", () => {
     expect(source).toContain("`ghost:effort:${choiceKey}`")
   })
 
+  it("restores a saved xhigh effort and falls back to medium for unknown values", () => {
+    expect(source).toContain("isEffortLevel(savedEffort) ? savedEffort : DEFAULT_EFFORT")
+    expect(isEffortLevel("xhigh")).toBe(true)
+    expect(isEffortLevel("extreme")).toBe(false)
+    expect(DEFAULT_EFFORT).toBe("medium")
+  })
+
   it("shows the install card for a missing CLI and opens Issues from task cards", () => {
     expect(source).toContain("<HarnessInstallCard")
     expect(source).toContain('fetch("/api/harnesses")')
@@ -250,5 +310,20 @@ describe("tsconfig", () => {
   it("leaves build output out of the typecheck", () => {
     const exclude = JSON.parse(read("tsconfig.json")).exclude as string[]
     expect(exclude).toEqual(expect.arrayContaining(["dist", "build"]))
+  })
+})
+
+describe("Claude Fable 5.2 on the Anthropic API", () => {
+  it("is first in the Anthropic suggested models", () => {
+    expect(getProviderMeta("anthropic")?.suggested).toEqual([
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+    ])
+  })
+
+  it("has no price yet, rather than borrowing an older Fable's", () => {
+    expect(findPrice("anthropic/claude-fable-5-2")).toBeNull()
   })
 })

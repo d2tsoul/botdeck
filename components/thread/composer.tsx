@@ -693,7 +693,9 @@ function SendSlotLayer({
       className={cn("absolute inset-0 inline-flex", !present && "pointer-events-none")}
       initial={reduce ? false : { opacity: 0, scale: 0.8 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.8 }}
+      exit={
+        reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.8 }
+      }
       transition={{ duration: reduce ? 0 : 0.15, ease: "easeOut" }}
     >
       {children}
