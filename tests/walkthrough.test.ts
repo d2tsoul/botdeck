@@ -780,11 +780,13 @@ describe("walkthrough steps match the app", () => {
     }
   })
 
-  it("includes memory-panel step opening Memory tab, adding, editing, deleting with Undo toast, and saving memory-panel.png", () => {
+  it("includes memory-panel step opening Memory tab, hiding Orchestrator, adding, editing, deleting with Undo toast, and saving memory-panel.png", () => {
     const idx = script.indexOf('name: "memory-panel"')
     expect(idx).toBeGreaterThan(-1)
-    const step = script.slice(idx, script.indexOf('name: "update-check"'))
+    const step = script.slice(idx, script.indexOf('name: "memory-learn"'))
     expect(step).toContain('getByRole("button", { name: "Memory" })')
+    expect(step).toContain('getByRole("region", { name: "Orchestrator" })')
+    expect(step).toContain("Orchestrator section should not be visible on the Memory tab")
     expect(step).toContain('testId(page, "memory-add-input")')
     expect(step).toContain('testId(page, "memory-edit-input")')
     expect(step).toContain('getByTestId("memory-delete")')
@@ -792,13 +794,15 @@ describe("walkthrough steps match the app", () => {
     expect(step).toContain("memory-panel.png")
   })
 
-  it("includes memory-learn step sending the Russian preference, clicking Remembered, and focusing the Memory item", () => {
+  it("includes memory-learn step sending the Russian preference, clicking Remembered, hiding Orchestrator, and focusing the Memory item", () => {
     const idx = script.indexOf('name: "memory-learn"')
     expect(idx).toBeGreaterThan(-1)
-    const step = script.slice(idx, script.indexOf('name: "update-check"'))
+    const step = script.slice(idx, script.indexOf('name: "memory-recall"'))
     expect(step).toContain("I prefer answers in Russian")
     expect(step).toContain('testId(page, "memory-saved-line")')
     expect(step).toContain("Remembered:")
+    expect(step).toContain('getByRole("region", { name: "Orchestrator" })')
+    expect(step).toContain("Orchestrator section should not be visible on the Memory tab")
     expect(step).toContain('data-memory-id="${memoryId}"')
     expect(step).toContain("memory-learn.png")
   })

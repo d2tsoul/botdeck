@@ -123,7 +123,8 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
         <div
           className={cn(
             "min-h-0 min-w-0 shrink-0 overflow-x-hidden overflow-y-auto",
-            route ? "max-h-[45%]" : "flex-1 pt-3"
+            route ? "max-h-[45%]" : "flex-1 pt-3",
+            route && rightPanelTab !== "activity" && "hidden"
           )}
         >
           {orchestrator}
