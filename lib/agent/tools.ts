@@ -998,6 +998,8 @@ export type XirynMetadata = {
   sideReply?: boolean
   // Owner emoji reactions, hydrated from message_reactions by loadMessages
   reactions?: string[]
+  // Passage quoted from an earlier message via "Add to chat"
+  quote?: string
 }
 
 export type SideReplyData = {

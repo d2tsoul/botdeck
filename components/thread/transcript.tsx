@@ -48,6 +48,7 @@ import {
 } from "@/components/ghost/task-card"
 import { TodoList, type TodoStep } from "@/components/ghost/todo-list"
 import { Glyph } from "@/components/glyph"
+import { AddToChat } from "@/components/thread/add-to-chat"
 import { Markdown } from "@/components/thread/markdown"
 import { ToolCall, toolName, type ToolPart } from "@/components/thread/tool-call"
 import {
@@ -64,6 +65,7 @@ import {
   type MarketSnapshot,
   type MarketWindow,
 } from "@/lib/market"
+import { quoteOf } from "@/lib/quote"
 import { cn } from "@/lib/utils"
 
 export type AgentLite = {
@@ -1060,6 +1062,7 @@ export function UserMessage({
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
   const files = message.parts.flatMap((part) => (part.type === "file" ? [part] : []))
+  const quote = quoteOf(message)
   const { openSrc, viewer } = useMessageViewer(messageImages(files, new Set()))
 
   // Handing the desktop back reads as an event, not a chat bubble
@@ -1142,13 +1145,22 @@ export function UserMessage({
       {files.map((part, i) => (
         <FilePart key={i} part={part} onOpen={openSrc} />
       ))}
-      {text && (
+      {(text || quote) && (
         <MessageContent
           className={cn(
             "block gap-0 overflow-visible group-[.is-user]:rounded-[22px] group-[.is-user]:bg-[#303034] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-[#F2F2F3]",
             USER_BUBBLE_CLASS
           )}
         >
+          {quote && (
+            <div
+              data-testid="user-message-quote"
+              title={quote}
+              className="mb-1.5 max-w-full truncate border-l-2 border-[var(--ink-faint)] pl-2 text-[12.5px] leading-snug text-[#B4B4BA]"
+            >
+              {quote}
+            </div>
+          )}
           {text}
         </MessageContent>
       )}
@@ -1581,6 +1593,7 @@ export function Transcript({
       <React.Suspense fallback={null}>
         <MessageJump messageCount={shown.length} onHighlight={setHighlightedId} />
       </React.Suspense>
+      <AddToChat />
       <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}

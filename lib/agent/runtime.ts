@@ -84,6 +84,7 @@ import {
 } from "@/lib/harnesses/runner"
 import { isUploadedPicturePart, uploadedPictureName } from "@/lib/attachments"
 import { createModel, resolveModelSpec } from "@/lib/providers/registry"
+import { frameQuote, quoteOf } from "@/lib/quote"
 import { budgetBlock, getCustomPrices } from "@/lib/spend"
 import { finishWorker, getWorkerByThreadId, updateWorker } from "@/lib/workers"
 import { closeTakeoverLink, isWorkstationConfigured } from "@/lib/workstation"
@@ -1184,6 +1185,12 @@ function textOf(message: XirynMessage) {
     .trim()
 }
 
+function promptTextOf(message: XirynMessage) {
+  const text = textOf(message)
+  const quote = quoteOf(message)
+  return quote ? frameQuote(text, quote) : text
+}
+
 // The file under data/uploads/ for a picture the person attached, if it's there
 function uploadedPicturePath(url: string): string | null {
   const name = uploadedPictureName(url)
@@ -1358,6 +1365,28 @@ ${part.text}`,
           : part
       ),
     } as XirynMessage
+  })
+}
+
+// A message carrying a quoted passage stays plain in the database and UI,
+// while the model reads the quote right before the person's text
+export function frameQuotes(history: XirynMessage[]): XirynMessage[] {
+  return history.map((message) => {
+    if (message.role !== "user") return message
+    const quote = quoteOf(message)
+    if (!quote) return message
+    let framed = false
+    const parts = message.parts.map((part) => {
+      if (!framed && part.type === "text") {
+        framed = true
+        return { ...part, text: frameQuote(part.text, quote) }
+      }
+      return part
+    })
+    if (!framed) {
+      parts.unshift({ type: "text" as const, text: frameQuote("", quote) })
+    }
+    return { ...message, parts } as XirynMessage
   })
 }
 
@@ -1662,7 +1691,7 @@ function collapseBatchForModel(
 ): XirynMessage[] {
   if (batch.length < 2) return history
   const batchIds = new Set(batch.map((m) => m.id))
-  const prompt = batchPrompt(batch.map(textOf).filter(Boolean))
+  const prompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
   const images = batch.flatMap((m) => m.parts.filter((part) => part.type === "file"))
   const combined: XirynMessage = {
     id: batch[batch.length - 1].id,
@@ -1721,6 +1750,7 @@ export async function startTurn({
     const existingPending = pendingBatches().get(threadId)
     const active = getActiveRun(threadId)
     if ((existingPending && !existingPending.cancelled) || canPreTextBatch(active)) {
+      const quote = quoteOf(message)
       const userMessage: XirynMessage = {
         ...message,
         role: "user",
@@ -1729,6 +1759,7 @@ export async function startTurn({
           ...(routine && { routine }),
           ...(message.metadata?.handback && { handback: message.metadata.handback }),
           ...(message.metadata?.vault && { vault: message.metadata.vault }),
+          ...(quote && { quote }),
         },
       }
       const batch = enqueuePreTextBatch(threadId, userMessage)
@@ -1765,6 +1796,7 @@ export async function startTurn({
   }
 
   // The person's message is on disk before the agent starts
+  const quote = quoteOf(message)
   const userMessage: XirynMessage = {
     ...message,
     role: "user",
@@ -1774,6 +1806,7 @@ export async function startTurn({
       ...(routine && { routine }),
       ...(message.metadata?.handback && { handback: message.metadata.handback }),
       ...(message.metadata?.vault && { vault: message.metadata.vault }),
+      ...(quote && { quote }),
     },
   }
   const currentBatch = () =>
@@ -1847,7 +1880,7 @@ export async function startTurn({
     const savedHarness = resolveHarness(first)?.harness
     const sameHarness = !requestedModel || savedHarness === harness.harness
     const batch = currentBatch()
-    const harnessPrompt = batchPrompt(batch.map(textOf).filter(Boolean))
+    const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
     const harnessImages = batch.flatMap(attachedPictures)
     const sessionId =
       overrideExternalSessionId !== undefined
@@ -2051,7 +2084,9 @@ export async function startTurn({
     const modelHistory = collapseBatchForModel(history, batch)
     const initialMessages = await convertToModelMessages(
       inlineUploads(
-        splitSteers(pruneScreens(frameRoutineRuns(modelHistory.filter(isModelInput))))
+        splitSteers(
+          pruneScreens(frameQuotes(frameRoutineRuns(modelHistory.filter(isModelInput))))
+        )
       ),
       { tools, ignoreIncompleteToolCalls: true }
     )
