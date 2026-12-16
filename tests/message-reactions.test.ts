@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
@@ -311,5 +312,47 @@ describe("Transcript reaction rendering", () => {
       })
     )
     expect(dividerHtml).not.toContain('data-testid="message-react"')
+  })
+})
+
+describe("migration 0020_message_reactions", () => {
+  it("applies cleanly when upgrading a database already migrated through 0019_memory_source", () => {
+    const migrationsFolder = path.resolve(import.meta.dirname, "../db/migrations")
+    const journal = JSON.parse(
+      fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8")
+    ) as { entries: Array<{ tag: string; when: number }> }
+
+    const prev = journal.entries.find((e) => e.tag === "0019_memory_source")
+    const next = journal.entries.find((e) => e.tag === "0020_message_reactions")
+    expect(prev).toBeDefined()
+    expect(next).toBeDefined()
+    expect(next!.when).toBeGreaterThan(prev!.when)
+
+    // Simulate an existing DB that has already recorded 0019_memory_source
+    const sqlite = new Database(":memory:")
+    try {
+      sqlite.exec(`
+        CREATE TABLE __drizzle_migrations (
+          id SERIAL PRIMARY KEY,
+          hash text NOT NULL,
+          created_at numeric
+        );
+      `)
+      sqlite
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run("0019_memory_source", prev!.when)
+
+      const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+      migrate(db, { migrationsFolder })
+
+      const table = sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'message_reactions'"
+        )
+        .get() as { name: string } | undefined
+      expect(table?.name).toBe("message_reactions")
+    } finally {
+      sqlite.close()
+    }
   })
 })
