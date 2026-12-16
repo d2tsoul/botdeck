@@ -15,6 +15,8 @@ import {
   indexWorkersByIssue,
   isWorkerOwnedByAgent,
   partitionWorkers,
+  upsertWorkerView,
+  workerDisplayState,
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
@@ -318,5 +320,48 @@ describe("Ghost Activity panel", () => {
     expect(formatRelativeTime(at(new Date(2026, 11, 10, 20, 0)), now)).toBe("Yesterday")
     expect(formatRelativeTime(at(new Date(2026, 11, 8, 12, 0)), now)).toBe("3d")
     expect(formatRelativeTime("not a date", now)).toBe("")
+  })
+})
+
+describe("workerDisplayState", () => {
+  it("returns working, finished and failed from status when not lost", () => {
+    expect(workerDisplayState({ status: "working", lost: false })).toBe("working")
+    expect(workerDisplayState({ status: "finished", lost: false })).toBe("finished")
+    expect(workerDisplayState({ status: "failed" })).toBe("failed")
+  })
+
+  it("returns lost whatever the status, matching partitionWorkers", () => {
+    for (const status of ["working", "finished", "failed"] as const) {
+      const worker = { status, lost: true }
+      expect(workerDisplayState(worker)).toBe("lost")
+      expect(partitionWorkers([worker]).finished).toEqual([worker])
+    }
+  })
+})
+
+describe("upsertWorkerView", () => {
+  const a = { id: "a", status: "working" as const }
+  const b = { id: "b", status: "working" as const }
+  const c = { id: "c", status: "failed" as const }
+
+  it("replaces a worker by id and keeps the order", () => {
+    const list = [a, b, c]
+    const finishedB = { id: "b", status: "finished" as const }
+    const next = upsertWorkerView<{ id: string; status: string }>(list, finishedB)
+    expect(next).toEqual([a, finishedB, c])
+    expect(next[1]).toBe(finishedB)
+    expect(list).toEqual([a, b, c])
+  })
+
+  it("prepends a worker that is not in the list", () => {
+    expect(upsertWorkerView<{ id: string }>([a, b], c)).toEqual([c, a, b])
+    expect(upsertWorkerView([], a)).toEqual([a])
+  })
+
+  it("returns a new array", () => {
+    const list = [a, b]
+    const next = upsertWorkerView(list, a)
+    expect(next).not.toBe(list)
+    expect(next).toEqual(list)
   })
 })

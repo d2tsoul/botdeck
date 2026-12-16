@@ -73,10 +73,31 @@ export function partitionWorkers<
   const working: T[] = []
   const finished: T[] = []
   for (const worker of workers) {
-    if (worker.status === "working" && !worker.lost) working.push(worker)
+    if (workerDisplayState(worker) === "working") working.push(worker)
     else finished.push(worker)
   }
   return { working, finished }
+}
+
+export type WorkerDisplayState = "working" | "finished" | "failed" | "lost"
+
+// The one state every surface shows (header, panel row, page text).
+// Lost wins over status, matching partitionWorkers.
+export function workerDisplayState(
+  worker: Pick<WorkerView, "status"> & Partial<Pick<WorkerView, "lost">>
+): WorkerDisplayState {
+  if (worker.lost) return "lost"
+  return worker.status
+}
+
+// Replaces a worker by id (keeping order) or prepends it; always a new array
+export function upsertWorkerView<T extends Pick<WorkerView, "id">>(
+  workers: readonly T[],
+  worker: T
+): T[] {
+  return workers.some((w) => w.id === worker.id)
+    ? workers.map((w) => (w.id === worker.id ? worker : w))
+    : [worker, ...workers]
 }
 
 // Formats a harness id or model spec into a crisp human-readable badge label
@@ -181,19 +202,22 @@ function WorkerRow({
   active: boolean
   onSelect: (worker: WorkerView) => void
 }) {
+  const state = workerDisplayState(worker)
   return (
     <button
       type="button"
+      data-testid="activity-worker-row"
+      data-worker-id={worker.id}
       onClick={() => onSelect(worker)}
       aria-current={active ? "true" : undefined}
       className={cn(ROW, active && "bg-[#222226]")}
     >
-      {worker.lost ? (
+      {state === "lost" ? (
         <CircleDashedIcon
           aria-label="Lost"
           className="size-[18px] shrink-0 text-[var(--ink-faint)]"
         />
-      ) : worker.status === "working" ? (
+      ) : state === "working" ? (
         <svg
           aria-label="Working"
           viewBox="0 0 18 18"
@@ -208,7 +232,7 @@ function WorkerRow({
             strokeLinecap="round"
           />
         </svg>
-      ) : worker.status === "failed" ? (
+      ) : state === "failed" ? (
         <AlertCircleIcon
           aria-label="Failed"
           className="size-[18px] shrink-0 text-[var(--down)]"
@@ -229,7 +253,7 @@ function WorkerRow({
           {worker.source === "orchestrator" ? "Orchestrator · " : ""}
           {formatHarnessBadge(worker.harness)}
           {worker.issueIdentifier ? ` · ${worker.issueIdentifier}` : ""}
-          {worker.lost ? " · Lost" : ""}
+          {state === "lost" ? " · Lost" : ""}
         </span>
       </span>
       <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
@@ -245,7 +269,7 @@ export function workersCacheKey(agentId: string): string {
 
 const NO_WORKERS: WorkerView[] = []
 
-async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> {
+export async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> {
   const res = await fetch(`/api/workers?agentId=${encodeURIComponent(agentId)}`, {
     cache: "no-store",
   })

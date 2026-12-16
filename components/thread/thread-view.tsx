@@ -42,9 +42,13 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
+  fetchAgentWorkers,
   formatHarnessBadge,
   isWorkerOwnedByAgent,
   SPAWN_WORKER_EVENT,
+  upsertWorkerView,
+  workerDisplayState,
+  workersCacheKey,
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
@@ -60,7 +64,13 @@ import {
   labelForModelSpec,
   type EffortLevel,
 } from "@/lib/harnesses/models"
-import { getCached, setCached, useStableValue } from "@/lib/client-cache"
+import {
+  getCached,
+  invalidateCache,
+  setCached,
+  useCachedFetch,
+  useStableValue,
+} from "@/lib/client-cache"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
 import { runOptimistic } from "@/lib/optimistic"
 import { cn } from "@/lib/utils"
@@ -210,6 +220,7 @@ function ThreadHeader({
   const { kind, owner, title } = props
   const router = useRouter()
   const { openPlansDialog } = useWorkspace()
+  const workerState = activeWorker ? workerDisplayState(activeWorker) : null
   const exportTitle = activeWorker ? activeWorker.title : title
 
   const markdown = () =>
@@ -265,17 +276,18 @@ function ThreadHeader({
           <div
             data-testid="worker-status"
             data-status={activeWorker.status}
+            data-state={workerState}
             className="flex min-w-0 items-center gap-1.5 px-1.5 text-[12.5px]"
           >
             <span
               aria-hidden="true"
               className={cn(
                 "size-1.5 shrink-0 rounded-full",
-                activeWorker.status === "working"
+                workerState === "working"
                   ? "animate-pulse-dot bg-emerald-400 text-emerald-400"
-                  : activeWorker.status === "failed"
+                  : workerState === "failed"
                     ? "bg-destructive"
-                    : "bg-emerald-500"
+                    : "bg-[var(--ink-faint)]"
               )}
             />
             <span className="max-w-52 truncate font-medium text-foreground">
@@ -287,23 +299,22 @@ function ThreadHeader({
               </span>
             )}
           </div>
-          {activeWorker.status === "working" &&
-            activeWorker.source !== "orchestrator" && (
-              <button
-                type="button"
-                data-testid="worker-finish"
-                disabled={finishingWorker}
-                onClick={onMarkFinished}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
-              >
-                {finishingWorker ? (
-                  <Spinner className="size-3" />
-                ) : (
-                  <CheckIcon className="size-3" />
-                )}
-                Mark finished
-              </button>
-            )}
+          {workerState === "working" && activeWorker.source !== "orchestrator" && (
+            <button
+              type="button"
+              data-testid="worker-finish"
+              disabled={finishingWorker}
+              onClick={onMarkFinished}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              {finishingWorker ? (
+                <Spinner className="size-3" />
+              ) : (
+                <CheckIcon className="size-3" />
+              )}
+              Mark finished
+            </button>
+          )}
         </div>
       ) : (
         <span aria-hidden="true" />
@@ -368,6 +379,7 @@ function EmptyThread({
   const { status } = useWorkspace()
 
   if (activeWorker) {
+    const workerState = workerDisplayState(activeWorker)
     return (
       <div className="flex flex-col items-center gap-4 pt-[10vh] text-center">
         <Glyph seed={props.owner.glyphs[0]} className="size-14 rounded-2xl" />
@@ -382,9 +394,9 @@ function EmptyThread({
         <p className="max-w-md text-[13px] text-muted-foreground">
           {activeWorker.source === "orchestrator"
             ? "Run by the orchestrator. Its output shows here as it arrives."
-            : activeWorker.status === "working"
+            : workerState === "working"
               ? "Send instructions to guide this worker live."
-              : "This worker is finished. Send a message to continue it via --resume."}
+              : "This worker is done. Send a message to pick it up again."}
         </p>
       </div>
     )
@@ -950,8 +962,24 @@ export function ThreadView(props: ThreadViewProps) {
   // Right Panel can highlight it and navigation stays shareable.
   const workerParam = kind === "agent" ? searchParams.get("worker") : null
   const [loadedWorker, setActiveWorker] = React.useState<WorkerView | null>(null)
+  // Read-only view of the Activity panel's worker list, so a worker that ends
+  // in the background (turn end, reconcile, orchestrator) updates this page too
+  const workersKey = kind === "agent" ? workersCacheKey(props.owner.id) : null
+  const { data: cachedWorkers } = useCachedFetch<WorkerView[]>(
+    workersKey,
+    () => fetchAgentWorkers(props.owner.id),
+    { enabled: false }
+  )
+  const cachedWorker = loadedWorker
+    ? cachedWorkers?.find((w) => w.id === loadedWorker.id)
+    : undefined
+  // Newest wins: the panel list or the worker this page loaded or wrote
+  const currentWorker =
+    cachedWorker && loadedWorker && cachedWorker.updatedAt >= loadedWorker.updatedAt
+      ? cachedWorker
+      : loadedWorker
   const activeWorker =
-    loadedWorker && loadedWorker.id === workerParam ? loadedWorker : null
+    currentWorker && currentWorker.id === workerParam ? currentWorker : null
   const workerPending = Boolean(workerParam) && !activeWorker
   const [workerMessages, setWorkerMessages] = React.useState<XirynMessage[] | null>(null)
   const [loadingWorker, setLoadingWorker] = React.useState(false)
@@ -1057,19 +1085,30 @@ export function ThreadView(props: ThreadViewProps) {
     return () => controller.abort()
   }, [workerParam, activeWorkerId, props.owner.id, openWorkerInPlace, pathname, router])
 
+  // Writes a worker to this page and the Activity panel in one render.
+  // Invalidating first drops any in-flight poll that started before the
+  // change, so its stale row can't land after this write.
+  const writeWorker = (worker: WorkerView) => {
+    setActiveWorker(worker)
+    if (!workersKey) return
+    const list = getCached<WorkerView[]>(workersKey)
+    invalidateCache(workersKey)
+    if (list) setCached(workersKey, upsertWorkerView(list, worker))
+  }
+
   const markWorkerFinished = async () => {
     if (!activeWorker || finishingWorker) return
     const previous = activeWorker
     setFinishingWorker(true)
     const res = await runOptimistic({
-      apply: () => setActiveWorker({ ...previous, status: "finished" }),
+      apply: () => writeWorker({ ...previous, status: "finished" }),
       request: () =>
         fetch(`/api/workers/${encodeURIComponent(previous.id)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: "finished" }),
         }),
-      revert: () => setActiveWorker(previous),
+      revert: () => writeWorker(previous),
       onError: (error) =>
         toast.add({
           type: "error",
@@ -1080,7 +1119,7 @@ export function ThreadView(props: ThreadViewProps) {
     setFinishingWorker(false)
     if (!res) return
     const data = (await res.json().catch(() => ({}))) as { worker?: WorkerView }
-    if (data.worker) setActiveWorker(data.worker)
+    if (data.worker) writeWorker(data.worker)
     bumpWorkersRefresh()
   }
 
