@@ -25,7 +25,7 @@ export const CARD_ICON_BUTTON_CLASS =
 export const TABLE_CARD_CLASS = "w-full max-w-[540px] text-[#F2F2F3]"
 export const CODE_CARD_CLASS = "w-full max-w-full overflow-hidden text-[#F2F2F3]"
 export const TABLE_CLASS =
-  "w-full border-collapse text-[length:var(--message-text)] tabular-nums"
+  "w-full border-collapse text-[length:var(--message-text)] leading-[var(--message-leading)] tabular-nums"
 export const TH_CLASS =
   "h-8 border-b border-[#2B2B2E] px-2 text-left text-[length:var(--message-text)] font-normal text-[#9A9AA0] first:pl-0 last:pr-0"
 export const TD_CLASS =
@@ -376,7 +376,7 @@ function useHighlightedLines(code: string, language: string): Token[][] | null {
 function CodeBody({ code, language }: { code: string; language: string }) {
   const lines = useHighlightedLines(code, language)
   return (
-    <pre className="overflow-x-auto font-mono text-[length:var(--message-text)] leading-[1.55] text-[#ADBAC7]">
+    <pre className="overflow-x-auto font-mono text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#ADBAC7]">
       <code>
         {lines
           ? lines.map((line, i) => (

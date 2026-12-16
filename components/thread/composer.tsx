@@ -566,7 +566,7 @@ export function Composer({
             rows={1}
             placeholder={placeholder}
             disabled={disabled}
-            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
+            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
           />
         </div>
         <div className="flex w-full items-center gap-1">

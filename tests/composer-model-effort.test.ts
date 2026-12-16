@@ -183,6 +183,17 @@ describe("Composer model & effort selectors", () => {
     expect(claude.label).toBe("Claude Code")
     expect(claude.items[0].spec).toBe("harness:claude/claude-fable-5-2")
   })
+
+  it("keeps the model and effort pill classes unchanged", () => {
+    const source = read("components/thread/composer.tsx")
+    expect(source).toContain(
+      'const TOOLBAR_PILL =\n  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#222226] px-2.5 text-[12px] transition-colors hover:bg-[#272729]"'
+    )
+    expect(source).toContain('className={cn(TOOLBAR_PILL, "max-w-48 text-[#F2F2F3]")}')
+    expect(source).toContain(
+      'className={cn(TOOLBAR_PILL, "text-[#9A9AA0] hover:text-[#F2F2F3]")}'
+    )
+  })
 })
 
 describe("effortProviderOptions", () => {
