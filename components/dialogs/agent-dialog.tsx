@@ -2,13 +2,20 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import { nanoid } from "nanoid"
 
 import { createAgent, deleteAgent, updateAgent } from "@/actions/agents"
 import { Confirm } from "@/components/confirm"
-import { botAvatarSource } from "@/components/glyph"
+import { botAvatarSource, BotProfileAvatar } from "@/components/glyph"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
@@ -98,9 +105,7 @@ async function uploadPicture(file: File): Promise<string> {
 /* ───────────────────────────── pieces ───────────────────────────── */
 
 // Ghost Dropdown field: 40px, #1A1A1D, 10px corners, chevron-down
-const DROPDOWN = "gh-field gh-dropdown truncate pr-9"
-const CHEVRON =
-  "pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
+const DROPDOWN = "gh-field gh-dropdown h-10 data-[size=default]:h-10 w-full border-0"
 const PILL =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
 
@@ -153,15 +158,13 @@ function PicturePicker({
       >
         {uploading ? (
           <Spinner className="size-4" />
-        ) : source?.kind === "image" ? (
-          // eslint-disable-next-line @next/next/no-img-element -- local upload
-          <img
-            src={source.src}
-            alt=""
-            className="size-full rounded-[16px] object-cover"
-          />
         ) : source ? (
-          <span className="text-[24px] font-medium">{source.letter}</span>
+          <BotProfileAvatar
+            name={name}
+            glyph={glyph}
+            avatarUrl={avatarUrl}
+            className="size-full rounded-[16px] bg-transparent text-[24px] text-[var(--ink)]"
+          />
         ) : (
           <PlusIcon aria-hidden className="size-4" />
         )}
@@ -270,63 +273,76 @@ function BotForm({ agent }: { agent?: NavAgent }) {
       <div className="grid grid-cols-2 gap-3">
         <label className="flex min-w-0 flex-col gap-1.5">
           <span className="gh-label">Model</span>
-          <span className="relative">
-            <select
-              aria-label="Model"
-              value={draft.model}
-              onChange={(event) => set("model", event.target.value as BotModelId)}
-              className={DROPDOWN}
-            >
+          <Select
+            value={draft.model}
+            items={BOT_MODEL_OPTIONS.map((option) => ({
+              value: option.id,
+              label: option.label,
+            }))}
+            onValueChange={(next) => {
+              if (next !== null) set("model", next as BotModelId)
+            }}
+          >
+            <SelectTrigger aria-label="Model" className={DROPDOWN}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
               {BOT_MODEL_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
+                <SelectItem key={option.id} value={option.id}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDownIcon aria-hidden className={CHEVRON} />
-          </span>
+            </SelectContent>
+          </Select>
         </label>
 
         <label className="flex min-w-0 flex-col gap-1.5">
           <span className="gh-label">Voice</span>
-          <span className="relative">
-            <select
-              aria-label="Voice"
-              value={draft.voice}
-              onChange={(event) => set("voice", event.target.value)}
-              className={DROPDOWN}
-            >
+          <Select
+            value={draft.voice}
+            items={voices.map((voice) => ({ value: voice, label: voice }))}
+            onValueChange={(next) => {
+              if (next !== null) set("voice", next)
+            }}
+          >
+            <SelectTrigger aria-label="Voice" className={DROPDOWN}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
               {voices.map((voice) => (
-                <option key={voice} value={voice}>
+                <SelectItem key={voice} value={voice}>
                   {voice}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDownIcon aria-hidden className={CHEVRON} />
-          </span>
+            </SelectContent>
+          </Select>
         </label>
       </div>
 
       {draft.model === "claude" && (
         <label className="flex min-w-0 flex-col gap-1.5">
           <span className="gh-label">Permissions</span>
-          <span className="relative">
-            <select
-              aria-label="Permissions"
-              value={draft.permissionMode}
-              onChange={(event) =>
-                set("permissionMode", event.target.value as ClaudePermissionMode)
-              }
-              className={DROPDOWN}
-            >
+          <Select
+            value={draft.permissionMode}
+            items={BOT_PERMISSION_OPTIONS.map((option) => ({
+              value: option.id,
+              label: option.label,
+            }))}
+            onValueChange={(next) => {
+              if (next !== null) set("permissionMode", next as ClaudePermissionMode)
+            }}
+          >
+            <SelectTrigger aria-label="Permissions" className={DROPDOWN}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
               {BOT_PERMISSION_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
+                <SelectItem key={option.id} value={option.id}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDownIcon aria-hidden className={CHEVRON} />
-          </span>
+            </SelectContent>
+          </Select>
         </label>
       )}
 

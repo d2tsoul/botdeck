@@ -1,11 +1,18 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDownIcon, XIcon } from "lucide-react"
+import { XIcon } from "lucide-react"
 
 import { Confirm } from "@/components/confirm"
 import { IssueComments } from "@/components/issues/issue-comments"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { toast } from "@/components/ui/toast"
 import type { Issue, IssuePriority, IssueStatus } from "@/lib/issues"
 import { runOptimistic } from "@/lib/optimistic"
@@ -252,46 +259,58 @@ function IssueForm({
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1.5">
           <span className="gh-label">Status</span>
-          <span className="relative">
-            <select
+          <Select
+            value={status}
+            items={STATUS_OPTIONS.map((option) => ({
+              value: option.value,
+              label: option.label,
+            }))}
+            onValueChange={(next) => {
+              if (next !== null) setStatus(next as IssueStatus)
+            }}
+          >
+            <SelectTrigger
               aria-label="Status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as IssueStatus)}
-              className="gh-field gh-dropdown pr-9"
+              className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
             >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
               {STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
+                <SelectItem key={option.value} value={option.value}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDownIcon
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
-            />
-          </span>
+            </SelectContent>
+          </Select>
         </label>
 
         <label className="flex flex-col gap-1.5">
           <span className="gh-label">Priority</span>
-          <span className="relative">
-            <select
+          <Select
+            value={priority}
+            items={PRIORITY_OPTIONS.map((option) => ({
+              value: option.value,
+              label: option.label,
+            }))}
+            onValueChange={(next) => {
+              if (next !== null) setPriority(next as IssuePriority)
+            }}
+          >
+            <SelectTrigger
               aria-label="Priority"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as IssuePriority)}
-              className="gh-field gh-dropdown pr-9"
+              className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
             >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
               {PRIORITY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
+                <SelectItem key={option.value} value={option.value}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDownIcon
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
-            />
-          </span>
+            </SelectContent>
+          </Select>
         </label>
       </div>
 
@@ -308,48 +327,63 @@ function IssueForm({
 
       <label className="flex flex-col gap-1.5">
         <span className="gh-label">Bot</span>
-        <span className="relative">
-          <select
+        <Select
+          value={agentId}
+          items={[
+            { value: "", label: "Unassigned" },
+            ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
+          ]}
+          onValueChange={(next) => {
+            if (next !== null) setAgentId(next)
+          }}
+        >
+          <SelectTrigger
             aria-label="Bot"
-            value={agentId}
-            onChange={(e) => setAgentId(e.target.value)}
-            className="gh-field gh-dropdown pr-9"
+            className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
           >
-            <option value="">Unassigned</option>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectItem value="">Unassigned</SelectItem>
             {agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
+              <SelectItem key={agent.id} value={agent.id}>
                 {agent.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
-          <ChevronDownIcon
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
-          />
-        </span>
+          </SelectContent>
+        </Select>
       </label>
 
       <label className="flex flex-col gap-1.5">
         <span className="gh-label">Milestone</span>
-        <span className="relative">
-          <select
+        <Select
+          value={milestoneId}
+          items={[
+            { value: "", label: "No milestone" },
+            ...milestones.map((milestone) => ({
+              value: milestone.id,
+              label: milestone.name,
+            })),
+          ]}
+          onValueChange={(next) => {
+            if (next !== null) setMilestoneId(next)
+          }}
+        >
+          <SelectTrigger
             aria-label="Milestone"
-            value={milestoneId}
-            onChange={(e) => setMilestoneId(e.target.value)}
-            className="gh-field gh-dropdown pr-9"
+            className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
           >
-            <option value="">No milestone</option>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectItem value="">No milestone</SelectItem>
             {milestones.map((milestone) => (
-              <option key={milestone.id} value={milestone.id}>
+              <SelectItem key={milestone.id} value={milestone.id}>
                 {milestone.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
-          <ChevronDownIcon
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[var(--ink-muted)]"
-          />
-        </span>
+          </SelectContent>
+        </Select>
       </label>
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">

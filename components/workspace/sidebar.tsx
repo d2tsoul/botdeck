@@ -9,7 +9,7 @@ import { Wordmark } from "@/components/brand"
 import { ContextMeter } from "@/components/ghost/context-meter"
 import { NowPlaying } from "@/components/ghost/now-playing"
 import { SearchButton } from "@/components/ghost/search-button"
-import { BotAvatar } from "@/components/glyph"
+import { BotProfileAvatar } from "@/components/glyph"
 import { useWorkspace } from "@/components/workspace/context"
 import { toast } from "@/components/ui/toast"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
@@ -191,7 +191,11 @@ const BotRow = React.memo(function BotRow({
       data-testid="bot-item"
       className="gh-row transition-colors duration-150 motion-reduce:transition-none"
     >
-      <BotAvatar name={agent.name} glyph={agent.glyph} avatarUrl={agent.avatarUrl} />
+      <BotProfileAvatar
+        name={agent.name}
+        glyph={agent.glyph}
+        avatarUrl={agent.avatarUrl}
+      />
       <span className="gh-row-text flex-1">
         <span className="gh-row-title truncate">{agent.name}</span>
         <span className="gh-row-sub truncate">{botSubtitle(agent)}</span>
@@ -239,7 +243,11 @@ const RailBot = React.memo(function RailBot({
         active && "bg-[#222226]"
       )}
     >
-      <BotAvatar name={agent.name} glyph={agent.glyph} avatarUrl={agent.avatarUrl} />
+      <BotProfileAvatar
+        name={agent.name}
+        glyph={agent.glyph}
+        avatarUrl={agent.avatarUrl}
+      />
       {busy && (
         <span
           aria-hidden
@@ -628,9 +636,10 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => openAgentDialog()}
               className="gh-row text-[var(--ink-muted)]"
             >
-              <span className="gh-avatar">
-                <PlusIcon aria-hidden className="size-4" />
-              </span>
+              <BotProfileAvatar
+                name=""
+                fallback={<PlusIcon aria-hidden className="size-4" />}
+              />
               New bot
             </button>
           ) : results.agents.length === 0 ? (

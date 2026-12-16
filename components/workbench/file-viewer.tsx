@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { createPortal } from "react-dom"
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -19,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useCachedFetch } from "@/lib/client-cache"
@@ -603,8 +603,6 @@ export function previewBreadcrumb(target: FilePreviewTarget): string[] {
 const PILL =
   "rounded-full bg-[#222226] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)] uppercase"
 
-const subscribeNoop = () => () => {}
-
 const SECTION_HEAD =
   "flex h-9 shrink-0 items-center justify-between px-2.5 text-[12px] text-[var(--ink-muted)]"
 
@@ -677,12 +675,6 @@ export const FileViewer = React.memo(function FileViewer({
   )
   const selectedPath = preview?.kind === "workspace" ? preview.path : null
   const closeRef = React.useRef<HTMLButtonElement>(null)
-  // The modal portals into document.body, which only exists after hydration
-  const mounted = React.useSyncExternalStore(
-    subscribeNoop,
-    () => true,
-    () => false
-  )
   const [copied, setCopied] = React.useState<boolean>(false)
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -735,18 +727,6 @@ export const FileViewer = React.memo(function FileViewer({
     setPreview(null)
     setCopied(false)
   }, [])
-
-  // Escape closes; focus starts on the top-right Close button
-  const previewOpen = preview !== null && mounted
-  React.useEffect(() => {
-    if (!previewOpen) return
-    closeRef.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (isPreviewCloseKey(event.key)) closePreview()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [previewOpen, closePreview])
 
   const handleRefresh = React.useCallback(() => {
     void refreshTree()
@@ -985,22 +965,20 @@ export const FileViewer = React.memo(function FileViewer({
         </div>
       </section>
 
-      {preview &&
-        mounted &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-[2px]"
-            onMouseDown={(event) => {
-              // Only a press on the scrim itself closes, not one inside the dialog
-              if (event.target === event.currentTarget) closePreview()
-            }}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Preview ${previewName}`}
-              className="flex max-h-[84vh] w-[90vw] max-w-[920px] animate-panel-enter flex-col overflow-hidden rounded-[24px] bg-[#141416] shadow-[var(--shadow-pop)]"
-            >
+      <Dialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open) closePreview()
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          initialFocus={closeRef}
+          aria-label={`Preview ${previewName}`}
+          className="flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[24px] bg-[#141416] p-0 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[920px]"
+        >
+          {preview && (
+            <>
               {/* Header: breadcrumb + metadata, Copy, and the top-right Close */}
               <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -1199,10 +1177,10 @@ export const FileViewer = React.memo(function FileViewer({
                   </pre>
                 ) : null}
               </div>
-            </div>
-          </div>,
-          document.body
-        )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 })

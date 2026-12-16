@@ -1,3 +1,6 @@
+import type * as React from "react"
+
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { glyphSpec } from "@/lib/glyph"
 import { cn } from "@/lib/utils"
 
@@ -119,6 +122,49 @@ export function BotAvatar({
     <span data-slot="bot-avatar" aria-hidden className={cn("gh-avatar", className)}>
       {source.letter}
     </span>
+  )
+}
+
+// Shadcn Avatar version of the Ghost bot avatar tile for UI chrome outside chat.
+// Shows the uploaded picture and falls back to the bot's letter (or custom icon)
+// if there is no picture or the URL fails to load.
+export function BotProfileAvatar({
+  name,
+  glyph,
+  avatarUrl,
+  fallback,
+  className,
+}: {
+  name: string
+  glyph?: string | null
+  avatarUrl?: string | null
+  fallback?: React.ReactNode
+  className?: string
+}) {
+  const source = botAvatarSource({ name, glyph, avatarUrl })
+  const letterSource =
+    source.kind === "letter" ? source : botAvatarSource({ name, glyph })
+  const fallbackContent =
+    fallback ?? (letterSource.kind === "letter" ? letterSource.letter : "?")
+
+  return (
+    <Avatar
+      data-slot="bot-profile-avatar"
+      aria-hidden
+      className={cn("gh-avatar rounded-[var(--radius-sm)] after:hidden", className)}
+    >
+      {source.kind === "image" && (
+        <AvatarImage
+          src={source.src}
+          alt=""
+          draggable={false}
+          className="rounded-[inherit] object-cover"
+        />
+      )}
+      <AvatarFallback className="rounded-[inherit] bg-transparent font-[inherit] text-[inherit]">
+        {fallbackContent}
+      </AvatarFallback>
+    </Avatar>
   )
 }
 

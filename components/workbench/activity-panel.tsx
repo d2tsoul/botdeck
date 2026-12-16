@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useCachedFetch } from "@/lib/client-cache"
 import { useWorkspace } from "@/components/workspace/context"
 import { cn } from "@/lib/utils"
@@ -424,19 +425,29 @@ export const ActivityPanel = React.memo(function ActivityPanel({
               className="h-8 rounded-[8px] text-[12.5px]"
             />
             <div className="flex items-center justify-between gap-2">
-              <div role="radiogroup" aria-label="Worker harness" className="gh-switch">
+              <ToggleGroup
+                multiple={false}
+                spacing={0}
+                aria-label="Worker harness"
+                value={[spawnHarness]}
+                onValueChange={(next) => {
+                  const picked = next[0]
+                  if (picked === "claude" || picked === "agy") {
+                    setSpawnHarness(picked)
+                  }
+                }}
+                className="gh-switch"
+              >
                 {(["claude", "agy"] as const).map((harness) => (
-                  <button
+                  <ToggleGroupItem
                     key={harness}
-                    type="button"
-                    role="radio"
-                    aria-checked={spawnHarness === harness}
-                    onClick={() => setSpawnHarness(harness)}
+                    value={harness}
+                    className="h-7 rounded-full px-3.5 text-[12px] hover:bg-transparent aria-pressed:bg-[var(--fill-active)]"
                   >
                     {formatHarnessBadge(harness)}
-                  </button>
+                  </ToggleGroupItem>
                 ))}
-              </div>
+              </ToggleGroup>
               <button
                 type="submit"
                 disabled={spawning || !spawnTitle.trim()}

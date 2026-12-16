@@ -26,6 +26,15 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
@@ -173,33 +182,48 @@ function RoutineDialog({
 
           <label className="flex flex-col gap-1.5">
             <span className="label-mono">Who does it</span>
-            <select
-              value={draft.owner}
-              onChange={(event) => set("owner", event.target.value)}
-              className={selectClass}
+            <Select
+              value={draft.owner || null}
+              items={[
+                ...nav.agents.map((agent) => ({
+                  value: `agent:${agent.id}`,
+                  label: `${agent.name} — ${agent.role}`,
+                })),
+                ...nav.squads.map((squad) => ({
+                  value: `squad:${squad.id}`,
+                  label: squad.name,
+                })),
+              ]}
+              onValueChange={(next) => {
+                if (next !== null) set("owner", next)
+              }}
             >
-              <option value="" disabled>
-                Pick an agent or a squad
-              </option>
-              {nav.agents.length > 0 && (
-                <optgroup label="Agents">
-                  {nav.agents.map((agent) => (
-                    <option key={agent.id} value={`agent:${agent.id}`}>
-                      {agent.name} — {agent.role}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {nav.squads.length > 0 && (
-                <optgroup label="Squads">
-                  {nav.squads.map((squad) => (
-                    <option key={squad.id} value={`squad:${squad.id}`}>
-                      {squad.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              <SelectTrigger aria-label="Who does it" className={selectClass}>
+                <SelectValue placeholder="Pick an agent or a squad" />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {nav.agents.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Agents</SelectLabel>
+                    {nav.agents.map((agent) => (
+                      <SelectItem key={agent.id} value={`agent:${agent.id}`}>
+                        {agent.name} — {agent.role}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {nav.squads.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Squads</SelectLabel>
+                    {nav.squads.map((squad) => (
+                      <SelectItem key={squad.id} value={`squad:${squad.id}`}>
+                        {squad.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+              </SelectContent>
+            </Select>
           </label>
 
           <label className="flex flex-col gap-1.5">
@@ -216,17 +240,30 @@ function RoutineDialog({
           <div className="grid gap-3 sm:grid-cols-[1fr_1fr]">
             <label className="flex flex-col gap-1.5">
               <span className="label-mono">When</span>
-              <select
+              <Select
                 value={draft.kind}
-                onChange={(event) => set("kind", event.target.value as Draft["kind"])}
-                className={selectClass}
+                items={[
+                  { value: "daily", label: "Every day" },
+                  { value: "weekdays", label: "Weekdays" },
+                  { value: "weekly", label: "Once a week" },
+                  { value: "hourly", label: "Every few hours" },
+                  { value: "once", label: "Just once" },
+                ]}
+                onValueChange={(next) => {
+                  if (next !== null) set("kind", next as Draft["kind"])
+                }}
               >
-                <option value="daily">Every day</option>
-                <option value="weekdays">Weekdays</option>
-                <option value="weekly">Once a week</option>
-                <option value="hourly">Every few hours</option>
-                <option value="once">Just once</option>
-              </select>
+                <SelectTrigger aria-label="When" className={selectClass}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="daily">Every day</SelectItem>
+                  <SelectItem value="weekdays">Weekdays</SelectItem>
+                  <SelectItem value="weekly">Once a week</SelectItem>
+                  <SelectItem value="hourly">Every few hours</SelectItem>
+                  <SelectItem value="once">Just once</SelectItem>
+                </SelectContent>
+              </Select>
             </label>
             {draft.kind === "once" ? (
               <label className="flex flex-col gap-1.5">
@@ -241,34 +278,54 @@ function RoutineDialog({
             ) : draft.kind === "hourly" ? (
               <label className="flex flex-col gap-1.5">
                 <span className="label-mono">Every</span>
-                <select
-                  value={draft.every}
-                  onChange={(event) => set("every", Number(event.target.value))}
-                  className={selectClass}
+                <Select
+                  value={String(draft.every)}
+                  items={[1, 2, 3, 4, 6, 8, 12, 24].map((hours) => ({
+                    value: String(hours),
+                    label: hours === 1 ? "hour" : `${hours} hours`,
+                  }))}
+                  onValueChange={(next) => {
+                    if (next !== null) set("every", Number(next))
+                  }}
                 >
-                  {[1, 2, 3, 4, 6, 8, 12, 24].map((hours) => (
-                    <option key={hours} value={hours}>
-                      {hours === 1 ? "hour" : `${hours} hours`}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger aria-label="Every" className={selectClass}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {[1, 2, 3, 4, 6, 8, 12, 24].map((hours) => (
+                      <SelectItem key={hours} value={String(hours)}>
+                        {hours === 1 ? "hour" : `${hours} hours`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
             ) : (
               <div className="flex gap-2">
                 {draft.kind === "weekly" && (
                   <label className="flex flex-1 flex-col gap-1.5">
                     <span className="label-mono">Day</span>
-                    <select
-                      value={draft.day}
-                      onChange={(event) => set("day", Number(event.target.value))}
-                      className={selectClass}
+                    <Select
+                      value={String(draft.day)}
+                      items={WEEKDAYS.map((day, index) => ({
+                        value: String(index),
+                        label: day,
+                      }))}
+                      onValueChange={(next) => {
+                        if (next !== null) set("day", Number(next))
+                      }}
                     >
-                      {WEEKDAYS.map((day, index) => (
-                        <option key={day} value={index}>
-                          {day}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger aria-label="Day" className={selectClass}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {WEEKDAYS.map((day, index) => (
+                          <SelectItem key={day} value={String(index)}>
+                            {day}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </label>
                 )}
                 <label className="flex flex-1 flex-col gap-1.5">

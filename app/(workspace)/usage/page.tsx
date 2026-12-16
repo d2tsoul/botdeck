@@ -3,6 +3,14 @@ import Link from "next/link"
 import { format, formatDistanceToNowStrict, subDays } from "date-fns"
 
 import { Glyph } from "@/components/glyph"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { BudgetCard, PriceButton } from "@/components/usage/spend-controls"
 import { formatUsd } from "@/lib/providers/pricing"
 import { cn } from "@/lib/utils"
@@ -202,10 +210,10 @@ export default function Page() {
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">recent turns</h2>
-          <div className="overflow-x-auto rounded-xl border bg-surface/50">
-            <table className="w-full font-mono text-[11.5px]">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
+          <div className="rounded-xl border bg-surface/50">
+            <Table className="font-mono text-[11.5px]">
+              <TableHeader>
+                <TableRow className="text-left text-muted-foreground hover:bg-transparent">
                   {[
                     "when",
                     "agent",
@@ -217,30 +225,33 @@ export default function Page() {
                     "steps",
                     "time",
                   ].map((h) => (
-                    <th key={h} className="px-3 py-2 font-normal">
+                    <TableHead
+                      key={h}
+                      className="h-auto px-3 py-2 font-normal text-muted-foreground"
+                    >
                       {h}
-                    </th>
+                    </TableHead>
                   ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+                </TableRow>
+              </TableHeader>
+              <TableBody className="divide-y">
                 {usage.recent.length === 0 && (
-                  <tr>
-                    <td colSpan={9} className="px-3 py-4 text-muted-foreground">
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={9} className="px-3 py-4 text-muted-foreground">
                       Nothing yet. Talk to an agent and its turns land here.
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 )}
                 {usage.recent.map((turn) => (
-                  <tr
+                  <TableRow
                     key={turn.id}
                     className="hover:bg-accent/30"
                     title={turn.error ?? undefined}
                   >
-                    <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                    <TableCell className="px-3 py-2 whitespace-nowrap text-muted-foreground">
                       {formatDistanceToNowStrict(turn.createdAt, { addSuffix: true })}
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 whitespace-nowrap">
                       <span className="flex items-center gap-2">
                         {turn.agentGlyph && (
                           <Glyph
@@ -250,9 +261,11 @@ export default function Page() {
                         )}
                         {turn.agentName ?? "—"}
                       </span>
-                    </td>
-                    <td className="max-w-48 truncate px-3 py-2">{turn.model}</td>
-                    <td className="px-3 py-2">
+                    </TableCell>
+                    <TableCell className="max-w-48 truncate px-3 py-2">
+                      {turn.model}
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
                       <span
                         className={cn(
                           turn.status === "completed"
@@ -264,24 +277,24 @@ export default function Page() {
                       >
                         {turn.status}
                       </span>
-                    </td>
-                    <td className="px-3 py-2 tabular-nums">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 tabular-nums">
                       {compact.format(turn.input)}
-                    </td>
-                    <td className="px-3 py-2 tabular-nums">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 tabular-nums">
                       {compact.format(turn.output)}
-                    </td>
-                    <td className="px-3 py-2 tabular-nums">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 tabular-nums">
                       {turn.cost === null ? "—" : formatUsd(turn.cost)}
-                    </td>
-                    <td className="px-3 py-2 tabular-nums">{turn.steps}</td>
-                    <td className="px-3 py-2 tabular-nums">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 tabular-nums">{turn.steps}</TableCell>
+                    <TableCell className="px-3 py-2 tabular-nums">
                       {(turn.durationMs / 1000).toFixed(1)}s
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
           <p className="font-mono text-[10.5px] text-faint">
             Costs use each provider&apos;s published prices as of {usage.pricesAsOf}, or
