@@ -242,10 +242,13 @@ describe("Ghost Issues view & dialog markup", () => {
   })
 
   it("renders 3 equal #141416 board columns with #1A1A1D cards and 44px list rows", () => {
+    expect(view).toContain("<Card")
     expect(view).toContain("h-[44px]")
     expect(view).toContain("rounded-[10px]")
-    expect(view).toContain("rounded-[20px] bg-[#141416]")
-    expect(view).toContain("rounded-[12px] bg-[#1A1A1D]")
+    expect(view).toContain("#141416")
+    expect(view).toContain("rounded-[20px]")
+    expect(view).toContain("#1A1A1D")
+    expect(view).toContain("rounded-[12px]")
     expect(view).toContain("bg-[#272729]")
   })
 

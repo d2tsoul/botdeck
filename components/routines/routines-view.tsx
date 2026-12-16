@@ -23,6 +23,7 @@ import {
 import { Confirm } from "@/components/confirm"
 import { Glyph, SquadGlyph } from "@/components/glyph"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -503,9 +504,9 @@ function RoutineCard({ routine }: { routine: RoutineView }) {
   }
 
   return (
-    <div
+    <Card
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-surface/50 p-4",
+        "gap-3 rounded-xl border bg-surface/50 p-4 text-inherit ring-0",
         !routine.enabled && "opacity-70"
       )}
     >
@@ -631,7 +632,7 @@ function RoutineCard({ routine }: { routine: RoutineView }) {
           router.refresh()
         }}
       />
-    </div>
+    </Card>
   )
 }
 
@@ -702,12 +703,16 @@ export function RoutinesView({ routines }: { routines: RoutineView[] }) {
           {routineTemplates.map((template) => {
             const preset = getAgentTemplate(template.agent)
             return (
-              <button
+              <Card
                 key={template.id}
-                type="button"
-                disabled={nav.agents.length === 0}
-                onClick={() => fromTemplate(template)}
-                className="flex flex-col gap-1.5 rounded-xl border bg-surface/50 p-3.5 text-left transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
+                render={
+                  <button
+                    type="button"
+                    disabled={nav.agents.length === 0}
+                    onClick={() => fromTemplate(template)}
+                  />
+                }
+                className="gap-1.5 rounded-xl border bg-surface/50 p-3.5 text-left text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
               >
                 <span className="flex items-center gap-2 text-[13.5px] font-medium">
                   {preset && (
@@ -721,7 +726,7 @@ export function RoutinesView({ routines }: { routines: RoutineView[] }) {
                 <span className="line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
                   {template.prompt}
                 </span>
-              </button>
+              </Card>
             )
           })}
         </div>

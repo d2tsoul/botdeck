@@ -11,6 +11,7 @@ import {
 
 import { Glyph } from "@/components/glyph"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import type { BotInfo, IssueCounts, IssueStatus } from "@/lib/bot-info"
 import { cn } from "@/lib/utils"
@@ -273,7 +274,10 @@ export function BotInfoPanel({
       </header>
 
       {/* Issues Card */}
-      <section className="flex flex-col gap-2.5 rounded-2xl border border-border/60 bg-elevated/70 p-3.5">
+      <Card
+        render={<section />}
+        className="gap-2.5 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-inherit ring-0"
+      >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[12.5px] font-medium text-foreground">Issues</h3>
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -282,9 +286,10 @@ export function BotInfoPanel({
         </div>
         <ul className="grid grid-cols-2 gap-1.5">
           {issueRows.map((row) => (
-            <li
+            <Card
               key={row.status}
-              className="flex items-center justify-between rounded-xl border border-border/50 bg-surface/65 px-2.5 py-1.5 text-[12px]"
+              render={<li />}
+              className="flex-row items-center justify-between gap-0 rounded-xl border border-border/50 bg-surface/65 px-2.5 py-1.5 text-[12px] text-inherit ring-0"
             >
               <span className="truncate text-muted-foreground">{row.label}</span>
               <span
@@ -295,7 +300,7 @@ export function BotInfoPanel({
               >
                 {row.count}
               </span>
-            </li>
+            </Card>
           ))}
         </ul>
         {onOpenIssues && (
@@ -310,25 +315,27 @@ export function BotInfoPanel({
             View issues
           </Button>
         )}
-      </section>
+      </Card>
 
       {/* Bot's Computer Card */}
       {onOpenComputer ? (
-        <button
-          type="button"
-          onClick={onOpenComputer}
-          className="group/computer flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-left transition-[background-color,border-color,transform,box-shadow] duration-180 hover:border-foreground/15 hover:bg-elevated active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+        <Card
+          render={<button type="button" onClick={onOpenComputer} />}
+          className="group/computer w-full cursor-pointer flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-left text-inherit ring-0 transition-[background-color,border-color,transform,box-shadow] duration-180 hover:border-foreground/15 hover:bg-elevated active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
         >
           {computerContent}
-        </button>
+        </Card>
       ) : (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5">
+        <Card className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-inherit ring-0">
           {computerContent}
-        </div>
+        </Card>
       )}
 
       {/* Instructions & Memories Card */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5">
+      <Card
+        render={<section />}
+        className="gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-inherit ring-0"
+      >
         <div className="flex flex-col gap-1.5">
           <h3 className="text-[12.5px] font-medium text-foreground">Instructions</h3>
           <p
@@ -380,9 +387,10 @@ export function BotInfoPanel({
           ) : (
             <ul className="flex flex-col gap-1.5">
               {info.recentMemories.map((memory) => (
-                <li
+                <Card
                   key={memory.id}
-                  className="flex flex-col gap-0.5 rounded-xl bg-surface/55 px-2.5 py-2"
+                  render={<li />}
+                  className="gap-0.5 rounded-xl bg-surface/55 px-2.5 py-2 text-inherit ring-0"
                 >
                   <p className="text-[12px] leading-snug text-foreground/90">
                     {formatMemorySnippet(memory.content)}
@@ -392,15 +400,18 @@ export function BotInfoPanel({
                       addSuffix: true,
                     })}
                   </span>
-                </li>
+                </Card>
               ))}
             </ul>
           )}
         </div>
-      </section>
+      </Card>
 
       {/* Model Card */}
-      <section className="flex items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 px-3.5 py-2.5">
+      <Card
+        render={<section />}
+        className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 px-3.5 py-2.5 text-inherit ring-0"
+      >
         <span className="shrink-0 text-[12.5px] font-medium text-muted-foreground">
           Model
         </span>
@@ -413,7 +424,7 @@ export function BotInfoPanel({
             {memoryLabel}
           </span>
         </div>
-      </section>
+      </Card>
     </div>
   )
 }

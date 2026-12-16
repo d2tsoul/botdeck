@@ -29,6 +29,7 @@ import { clearAllThreads } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
 import { BotProfileAvatar } from "@/components/glyph"
 import { CodingAgentsSection } from "@/components/settings/coding-agents"
+import { Card } from "@/components/ui/card"
 import {
   Select,
   SelectContent,
@@ -135,9 +136,9 @@ function SettingsGroup({
       <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
         {title}
       </h2>
-      <div className="flex flex-col gap-[2px] overflow-hidden rounded-[16px]">
+      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-inherit ring-0">
         {children}
-      </div>
+      </Card>
     </section>
   )
 }

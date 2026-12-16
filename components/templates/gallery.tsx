@@ -6,7 +6,9 @@ import { UsersIcon } from "lucide-react"
 
 import { createSquadFromTemplate } from "@/actions/templates"
 import { Glyph, SquadGlyph } from "@/components/glyph"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
@@ -34,10 +36,9 @@ function AgentCard({ template }: { template: AgentTemplate }) {
     (agent) => agent.name === template.name && agent.role === template.role
   )
   return (
-    <button
-      type="button"
-      onClick={() => openAgentDialog({ template })}
-      className="group flex flex-col gap-3 rounded-xl border bg-surface/50 p-4 text-left transition-colors hover:border-input hover:bg-surface"
+    <Card
+      render={<button type="button" onClick={() => openAgentDialog({ template })} />}
+      className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
     >
       <div className="flex items-center gap-2.5">
         <Glyph seed={template.glyph} className="size-9" />
@@ -48,9 +49,12 @@ function AgentCard({ template }: { template: AgentTemplate }) {
           </span>
         </div>
         {made && (
-          <span className="shrink-0 rounded-sm border border-ok/30 px-1.5 py-px font-mono text-[10px] text-ok">
+          <Badge
+            variant="outline"
+            className="h-auto rounded-sm border-ok/30 px-1.5 py-px font-mono text-[10px] font-normal text-ok"
+          >
             in use
-          </span>
+          </Badge>
         )}
       </div>
       <p className="text-[12.5px] leading-relaxed text-muted-foreground">
@@ -58,18 +62,19 @@ function AgentCard({ template }: { template: AgentTemplate }) {
       </p>
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
         {template.uses.map((use) => (
-          <span
+          <Badge
             key={use}
-            className="rounded-sm bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground"
+            variant="secondary"
+            className="h-auto rounded-sm border-0 bg-muted px-1.5 py-px font-mono text-[10px] font-normal text-muted-foreground"
           >
             {useLabels[use]}
-          </span>
+          </Badge>
         ))}
         <span className="ml-auto font-mono text-[11px] text-rigel opacity-70 transition-opacity group-hover:opacity-100">
           deploy →
         </span>
       </div>
-    </button>
+    </Card>
   )
 }
 
@@ -81,7 +86,7 @@ function SquadCard({ template }: { template: SquadTemplate }) {
     return preset ? [preset] : []
   })
   return (
-    <div className="flex flex-col gap-3 rounded-xl border bg-surface/50 p-4">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
       <div className="flex items-center gap-3">
         <SquadGlyph seeds={members.map((m) => m.glyph)} className="size-10" />
         <div className="flex min-w-0 flex-col leading-tight">
@@ -123,7 +128,7 @@ function SquadCard({ template }: { template: SquadTemplate }) {
         )}
         Create squad
       </Button>
-    </div>
+    </Card>
   )
 }
 

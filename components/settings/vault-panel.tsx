@@ -14,6 +14,7 @@ import {
 import { removeFromVault, saveToVault, vaultOverview } from "@/actions/vault"
 import { Confirm } from "@/components/confirm"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -68,7 +69,7 @@ export function VaultPanel() {
   const items: Item[] = overview?.ok ? overview.items : []
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-surface/50 p-4">
+    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
       <div className="flex items-start gap-3">
         <LockIcon className="mt-0.5 size-4 shrink-0 text-rigel" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -115,7 +116,10 @@ export function VaultPanel() {
           sign in without asking you each time.
         </p>
       ) : (
-        <ul className="divide-y overflow-hidden rounded-lg border">
+        <Card
+          render={<ul />}
+          className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-inherit ring-0"
+        >
           {items.map((item) => {
             const Icon = ICONS[item.kind]
             return (
@@ -152,7 +156,7 @@ export function VaultPanel() {
               </li>
             )
           })}
-        </ul>
+        </Card>
       )}
 
       <Dialog open={!!adding} onOpenChange={(open) => !open && setAdding(null)}>
@@ -182,6 +186,6 @@ export function VaultPanel() {
           )}
         </DialogContent>
       </Dialog>
-    </div>
+    </Card>
   )
 }

@@ -7,6 +7,7 @@ import { PlusIcon, SparklesIcon, UsersIcon } from "lucide-react"
 import { createSquadFromTemplate } from "@/actions/templates"
 import { Glyph } from "@/components/glyph"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { agentTemplates, useWorkspace } from "@/components/workspace/context"
@@ -14,16 +15,15 @@ import { agentTemplates, useWorkspace } from "@/components/workspace/context"
 export function NewAgentCard() {
   const { openAgentDialog } = useWorkspace()
   return (
-    <button
-      type="button"
-      onClick={() => openAgentDialog()}
-      className="group flex min-h-[132px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-muted-foreground transition-colors hover:border-input hover:bg-surface/60 hover:text-foreground"
+    <Card
+      render={<button type="button" onClick={() => openAgentDialog()} />}
+      className="group min-h-[132px] items-center justify-center gap-2 rounded-xl border border-dashed bg-transparent py-0 text-muted-foreground ring-0 transition-colors hover:border-input hover:bg-surface/60 hover:text-foreground"
     >
       <span className="grid size-8 place-items-center rounded-lg border bg-background transition-transform group-hover:scale-105">
         <PlusIcon className="size-4" />
       </span>
       <span className="text-[13px] font-medium">New agent</span>
-    </button>
+    </Card>
   )
 }
 
@@ -50,11 +50,10 @@ export function TemplateGrid({ ids }: { ids?: string[] }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {shown.map((template) => (
-        <button
+        <Card
           key={template.id}
-          type="button"
-          onClick={() => openAgentDialog({ template })}
-          className="group flex flex-col gap-3 rounded-xl border bg-surface/50 p-4 text-left transition-colors hover:border-input hover:bg-surface"
+          render={<button type="button" onClick={() => openAgentDialog({ template })} />}
+          className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
         >
           <div className="flex items-center gap-2.5">
             <Glyph seed={template.glyph} className="size-9" />
@@ -71,7 +70,7 @@ export function TemplateGrid({ ids }: { ids?: string[] }) {
           <span className="mt-auto font-mono text-[11px] text-rigel opacity-70 transition-opacity group-hover:opacity-100">
             deploy →
           </span>
-        </button>
+        </Card>
       ))}
     </div>
   )

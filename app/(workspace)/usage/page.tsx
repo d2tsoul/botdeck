@@ -3,6 +3,7 @@ import Link from "next/link"
 import { format, formatDistanceToNowStrict, subDays } from "date-fns"
 
 import { Glyph } from "@/components/glyph"
+import { Card } from "@/components/ui/card"
 import {
   Table,
   TableBody,
@@ -67,7 +68,7 @@ export default function Page() {
           </p>
         </header>
 
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-5">
+        <Card className="grid grid-cols-2 gap-px rounded-xl border bg-border py-0 text-inherit ring-0 sm:grid-cols-3 lg:grid-cols-5">
           <Stat
             label="spent"
             value={formatUsd(usage.spend.total)}
@@ -109,13 +110,13 @@ export default function Page() {
                 : undefined
             }
           />
-        </div>
+        </Card>
 
         <BudgetCard spent={usage.spend.month} budget={usage.budget} />
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">tokens per day</h2>
-          <div className="rounded-xl border bg-surface/50 p-4">
+          <Card className="gap-0 overflow-visible rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
             <div className="flex h-40 items-end gap-[3px]">
               {days.map((day) => (
                 <div
@@ -144,13 +145,13 @@ export default function Page() {
               <span>{format(days[0].date, "MMM d")}</span>
               <span>today</span>
             </div>
-          </div>
+          </Card>
         </section>
 
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="flex flex-col gap-3">
             <h2 className="label-mono">by model</h2>
-            <div className="divide-y rounded-xl border bg-surface/50 font-mono text-[12px]">
+            <Card className="gap-0 divide-y rounded-xl border bg-surface/50 py-0 font-mono text-[12px] text-inherit ring-0">
               {usage.byModel.length === 0 && (
                 <p className="px-4 py-3 text-muted-foreground">No turns yet.</p>
               )}
@@ -179,11 +180,11 @@ export default function Page() {
                   </span>
                 </div>
               ))}
-            </div>
+            </Card>
           </section>
           <section className="flex flex-col gap-3">
             <h2 className="label-mono">by agent</h2>
-            <div className="divide-y rounded-xl border bg-surface/50 text-[12px]">
+            <Card className="gap-0 divide-y rounded-xl border bg-surface/50 py-0 text-[12px] text-inherit ring-0">
               {usage.byAgent.length === 0 && (
                 <p className="px-4 py-3 font-mono text-muted-foreground">No turns yet.</p>
               )}
@@ -204,13 +205,13 @@ export default function Page() {
                   </span>
                 </div>
               ))}
-            </div>
+            </Card>
           </section>
         </div>
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">recent turns</h2>
-          <div className="rounded-xl border bg-surface/50">
+          <Card className="gap-0 rounded-xl border bg-surface/50 py-0 text-inherit ring-0">
             <Table className="font-mono text-[11.5px]">
               <TableHeader>
                 <TableRow className="text-left text-muted-foreground hover:bg-transparent">
@@ -295,7 +296,7 @@ export default function Page() {
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </Card>
           <p className="font-mono text-[10.5px] text-faint">
             Costs use each provider&apos;s published prices as of {usage.pricesAsOf}, or
             the prices you set. Your provider&apos;s bill is the final word.{" "}
