@@ -238,6 +238,7 @@ function EffortSelect({
 
 export function Composer({
   placeholder,
+  autoFocus = false,
   busy,
   disabled,
   onSend,
@@ -258,6 +259,7 @@ export function Composer({
   providerOptions,
 }: {
   placeholder: string
+  autoFocus?: boolean
   busy: boolean
   disabled?: boolean
   // Returning false keeps the draft (e.g. a CLI must be installed first)
@@ -288,6 +290,10 @@ export function Composer({
 }) {
   const [text, setText] = React.useState("")
   const ref = React.useRef<HTMLTextAreaElement>(null)
+
+  React.useEffect(() => {
+    if (autoFocus) ref.current?.focus()
+  }, [autoFocus])
 
   // Unsent drafts survive navigation between threads
   React.useEffect(() => {
@@ -562,6 +568,7 @@ export function Composer({
               }
             }}
             rows={1}
+            autoFocus={autoFocus}
             placeholder={placeholder}
             disabled={disabled}
             className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"

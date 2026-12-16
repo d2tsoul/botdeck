@@ -486,6 +486,7 @@ function ChatSession({
   initialMessages,
   props,
   activeWorker,
+  welcome = false,
   onMessagesChange,
   onTurnFinished,
   onCreate,
@@ -494,6 +495,7 @@ function ChatSession({
   initialMessages: XirynMessage[]
   props: ThreadViewProps
   activeWorker: WorkerView | null
+  welcome?: boolean
   onMessagesChange: (messages: XirynMessage[]) => void
   onTurnFinished: () => void
   onCreate: (action: CreateActionId) => void
@@ -1035,6 +1037,7 @@ function ChatSession({
         />
         <Composer
           draftKey={threadId}
+          autoFocus={welcome}
           disabled={activeWorker?.source === "orchestrator"}
           placeholder={
             activeWorker?.source === "orchestrator"
@@ -1043,7 +1046,9 @@ function ChatSession({
                 ? `Message worker "${activeWorker.title}"…`
                 : kind === "squad"
                   ? `Message ${addressee?.name ?? "the squad"}…`
-                  : `Message ${props.owner.name}`
+                  : welcome
+                    ? `Say hi to ${props.owner.name}`
+                    : `Message ${props.owner.name}`
           }
           agentId={targetAgentId ?? null}
           threadId={threadId}
@@ -1101,6 +1106,25 @@ export function ThreadView(props: ThreadViewProps) {
     setModeThreadId(threadId)
     setMode("chat")
   }
+
+  // First-run handoff (?welcome=1): keep the "Say hi" hint for this visit and
+  // strip the query param from the URL without reloading.
+  const welcomeParam = kind === "agent" && searchParams.get("welcome") === "1"
+  const [welcomeThreadId, setWelcomeThreadId] = React.useState<string | null>(
+    welcomeParam ? threadId : null
+  )
+  if (welcomeParam && welcomeThreadId !== threadId) {
+    setWelcomeThreadId(threadId)
+  }
+  React.useEffect(() => {
+    if (!welcomeParam) return
+    const next = new URLSearchParams(searchParams.toString())
+    next.delete("welcome")
+    const query = next.toString()
+    React.startTransition(() =>
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+    )
+  }, [welcomeParam, searchParams, pathname, router])
 
   // Active spawned/attached worker opened in the middle screen (null = main
   // session). The URL (?worker=<id>) is the source of truth, so the persistent
@@ -1336,6 +1360,7 @@ export function ThreadView(props: ThreadViewProps) {
         initialMessages={initialMessages}
         props={props}
         activeWorker={null}
+        welcome={kind === "agent" && welcomeThreadId === threadId}
         onMessagesChange={setVisibleMessages}
         onTurnFinished={handleTurnFinished}
         onCreate={handleCreate}

@@ -644,19 +644,29 @@ describe("walkthrough steps match the app", () => {
     expect(seed).not.toContain('source: "ghost"')
   })
 
-  it("captures first-run-setup.png before seed() and checks it in the first-run-setup step", () => {
+  it("captures first-run-setup.png, first-run-signin.png and first-run-bot.png before seed() and checks them in the first-run-setup step", () => {
     const waitSetup = script.indexOf(
       `page.locator('[data-slot="first-run-setup"]').waitFor(`
     )
     const saveShot = script.indexOf(`path.join(outDir, "first-run-setup.png")`)
+    const signInNav = script.indexOf("/?simulateHarnesses=signed-out")
+    const signInShot = script.indexOf(`path.join(outDir, "first-run-signin.png")`)
+    const botNav = script.indexOf("/?simulateHarnesses=ready")
+    const botShot = script.indexOf(`path.join(outDir, "first-run-bot.png")`)
     const seedCall = script.indexOf("await seed(")
     expect(waitSetup).toBeGreaterThan(-1)
     expect(saveShot).toBeGreaterThan(waitSetup)
-    expect(seedCall).toBeGreaterThan(saveShot)
+    expect(signInNav).toBeGreaterThan(saveShot)
+    expect(signInShot).toBeGreaterThan(signInNav)
+    expect(botNav).toBeGreaterThan(signInShot)
+    expect(botShot).toBeGreaterThan(botNav)
+    expect(seedCall).toBeGreaterThan(botShot)
     const stepIdx = script.indexOf('name: "first-run-setup"')
     expect(stepIdx).toBeGreaterThan(-1)
     const step = script.slice(stepIdx, script.indexOf('name: "sidebar-bots"'))
     expect(step).toContain("first-run-setup.png")
+    expect(step).toContain("first-run-signin.png")
+    expect(step).toContain("first-run-bot.png")
     expect(step).toContain('[data-slot="first-run-setup"]')
   })
 

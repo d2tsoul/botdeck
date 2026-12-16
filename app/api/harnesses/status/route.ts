@@ -31,12 +31,12 @@ export async function GET(request: Request) {
   const detected = await detectInstalledHarnesses()
   const harnesses: HarnessStatusEntry[] = await Promise.all(
     detected.map(async (entry) => {
-      if (simulate === "signed-out") {
+      if (simulate === "signed-out" || simulate === "ready") {
         return {
           id: entry.id,
           installed: true,
           version: entry.version,
-          signedIn: false,
+          signedIn: simulate === "ready",
           plan: null,
         }
       }
