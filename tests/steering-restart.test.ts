@@ -453,4 +453,30 @@ describe("steering persistence across restarts", () => {
     expect(saved[0].role).toBe("user")
     expect(saved[0].parts).toEqual([{ type: "text", text: "first note\n\nsecond note" }])
   })
+
+  it("applies 0017_pending_steers when upgrading a database already at 0016_turn_context", () => {
+    const sqlite = new Database(":memory:")
+    try {
+      sqlite.exec(
+        "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)"
+      )
+      sqlite
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run("0016_turn_context", 1797900000000)
+
+      const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+      migrate(db, {
+        migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations"),
+      })
+
+      const table = sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pending_steers'"
+        )
+        .get() as { name: string } | undefined
+      expect(table?.name).toBe("pending_steers")
+    } finally {
+      sqlite.close()
+    }
+  })
 })
