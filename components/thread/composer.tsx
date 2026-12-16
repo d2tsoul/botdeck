@@ -3,7 +3,13 @@
 import * as React from "react"
 import type { FileUIPart } from "ai"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion"
-import { CheckIcon, ChevronDownIcon, MicIcon, XIcon } from "lucide-react"
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CornerDownRightIcon,
+  MicIcon,
+  XIcon,
+} from "lucide-react"
 
 import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { useImageViewer } from "@/components/ghost/image-viewer"
@@ -30,17 +36,24 @@ import {
   type EffortLevel,
 } from "@/lib/harnesses/models"
 import { acceptComposerImages, clipboardImageFiles } from "@/lib/attachments"
+import { normalizeQuote, shortenQuote } from "@/lib/quote"
 import { cn } from "@/lib/utils"
 
 export const COMPOSER_HINT = "Return to send · Shift + Return for a new line"
 export const VOICE_CALL_EVENT = "ghost:start-voice-call"
+export const ADD_TO_CHAT_EVENT = "ghost:add-to-chat"
 export const GENERATE_PROMPT_PREFIX = "Generate a picture of "
 
 export type VoiceCallDetail = { agentId: string | null; threadId: string | null }
+export type AddToChatDetail = { text: string }
 
 // Wave 13's floating voice call bar listens for this on window
 export function startVoiceCall(detail: VoiceCallDetail, target: EventTarget = window) {
   target.dispatchEvent(new CustomEvent<VoiceCallDetail>(VOICE_CALL_EVENT, { detail }))
+}
+
+export function addToChat(detail: AddToChatDetail, target: EventTarget = window) {
+  target.dispatchEvent(new CustomEvent<AddToChatDetail>(ADD_TO_CHAT_EVENT, { detail }))
 }
 
 type Picture = { id: string; file: File; preview: string }
@@ -263,7 +276,7 @@ export function Composer({
   busy: boolean
   disabled?: boolean
   // Returning false keeps the draft (e.g. a CLI must be installed first)
-  onSend: (text: string, files?: FileUIPart[]) => boolean | void
+  onSend: (text: string, files?: FileUIPart[], quote?: string) => boolean | void
   onStop: () => void
   // While busy, Return sends here instead: a message (text, pictures or both)
   // the bot reads at its next step. Resolving false gives the text and
@@ -289,21 +302,36 @@ export function Composer({
   providerOptions?: ComposerProviderOption[]
 }) {
   const [text, setText] = React.useState("")
+  const [quote, setQuote] = React.useState<string | null>(null)
   const ref = React.useRef<HTMLTextAreaElement>(null)
 
   React.useEffect(() => {
     if (autoFocus) ref.current?.focus()
   }, [autoFocus])
 
-  // Unsent drafts survive navigation between threads
+  // Unsent drafts survive navigation between threads; quotes stay scoped to one thread
   React.useEffect(() => {
     try {
       // Restoring from browser storage is exactly what effects are for
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setText(sessionStorage.getItem(`xiryn:draft:${draftKey}`) ?? "")
     } catch {}
+    setQuote(null)
     ref.current?.focus()
   }, [draftKey])
+
+  React.useEffect(() => {
+    const onAdd = (event: Event) => {
+      const raw = (event as CustomEvent<AddToChatDetail>).detail?.text
+      if (typeof raw !== "string") return
+      const next = normalizeQuote(raw)
+      if (!next) return
+      setQuote(next)
+      ref.current?.focus()
+    }
+    window.addEventListener(ADD_TO_CHAT_EVENT, onAdd)
+    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd)
+  }, [])
 
   React.useEffect(() => {
     try {
@@ -413,12 +441,14 @@ export function Composer({
         .finally(() => setUploading(false))
       return
     } else if (pictures.length > 0) {
-      // The draft and thumbnails stay until every picture is saved
+      // The draft, quote and thumbnails stay until every picture is saved
+      const activeQuote = quote ?? undefined
       setUploading(true)
       void Promise.all(pictures.map((picture) => uploadPicture(picture.file)))
         .then((files) => {
-          if (onSend(value, files) === false) return
+          if (onSend(value, files, activeQuote) === false) return
           setText("")
+          setQuote(null)
           clearPictures()
         })
         .catch((error: unknown) =>
@@ -430,8 +460,9 @@ export function Composer({
         )
         .finally(() => setUploading(false))
       return
-    } else if (onSend(value) === false) return
+    } else if (onSend(value, undefined, quote ?? undefined) === false) return
     setText("")
+    setQuote(null)
   }
 
   const leadingControl =
@@ -496,6 +527,30 @@ export function Composer({
       >
         {busy && (
           <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-[var(--ink-faint)] to-transparent" />
+        )}
+        {quote && (
+          <div className="flex w-full pt-1">
+            <div
+              data-testid="composer-quote"
+              title={quote}
+              className="flex max-w-full min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[#222226] py-1.5 pr-1.5 pl-2.5 text-[12.5px] text-[#D4D4D8]"
+            >
+              <CornerDownRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-[#9A9AA0]"
+              />
+              <span className="min-w-0 truncate">{shortenQuote(quote)}</span>
+              <button
+                type="button"
+                aria-label="Remove quote"
+                title="Remove quote"
+                onClick={() => setQuote(null)}
+                className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#9A9AA0] transition-colors hover:bg-[var(--fill-strong)] hover:text-[#F2F2F3]"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+          </div>
         )}
         {pictures.length > 0 && (
           <div className="flex w-full flex-wrap gap-2 pt-1">

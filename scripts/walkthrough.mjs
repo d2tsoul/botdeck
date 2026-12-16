@@ -839,6 +839,70 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "add-to-chat",
+      run: async () => {
+        // Drop any picture the paste step left so this turn is text + quote only
+        const remove = page.getByRole("button", { name: "Remove picture" })
+        while ((await remove.count()) > 0) await remove.first().click()
+        const passage = await page.evaluate(() => {
+          const bubble = [...document.querySelectorAll('[data-testid="bot-bubble"]')].at(
+            -1
+          )
+          if (!bubble) throw new Error("no bot-bubble found")
+          const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT)
+          let node = null
+          while ((node = walker.nextNode())) {
+            if ((node.textContent ?? "").trim().length >= 8) break
+          }
+          if (!node) throw new Error("no text node in bot-bubble")
+          const raw = node.textContent ?? ""
+          const start = raw.search(/\S/)
+          const end = Math.min(raw.length, start + Math.min(24, raw.trim().length))
+          const range = document.createRange()
+          range.setStart(node, start)
+          range.setEnd(node, end)
+          const selection = window.getSelection()
+          selection?.removeAllRanges()
+          selection?.addRange(range)
+          document.dispatchEvent(new Event("selectionchange"))
+          return selection?.toString().replace(/\s+/g, " ").trim() ?? ""
+        })
+        assert(passage.length > 0, "expected a non-empty selected passage")
+        const addBtn = testId(page, "add-to-chat")
+        await addBtn.waitFor({ state: "visible", timeout: 5_000 })
+        await addBtn.click()
+        const chip = testId(page, "composer-quote")
+        await chip.waitFor({ state: "visible", timeout: 5_000 })
+        const chipText = (await chip.textContent()) ?? ""
+        assert(
+          chipText.includes(passage),
+          `composer-quote did not contain "${passage}": "${chipText}"`
+        )
+        await send("Can you explain this part?")
+        const userQuote = testId(page, "user-message-quote").last()
+        await userQuote.waitFor({ state: "visible", timeout: 5_000 })
+        const quoteText = (await userQuote.textContent()) ?? ""
+        assert(
+          quoteText.includes(passage),
+          `user-message-quote did not contain "${passage}": "${quoteText}"`
+        )
+        await testId(page, "composer-stop").waitFor({
+          state: "detached",
+          timeout: 15_000,
+        })
+        await page.reload({ waitUntil: "domcontentloaded" })
+        const reloadedQuote = testId(page, "user-message-quote").last()
+        await reloadedQuote.waitFor({ state: "visible", timeout: 10_000 })
+        const reloadedText = (await reloadedQuote.textContent()) ?? ""
+        assert(
+          reloadedText.includes(passage),
+          `reloaded user-message-quote did not contain "${passage}": "${reloadedText}"`
+        )
+        await reloadedQuote.scrollIntoViewIfNeeded()
+        await page.screenshot({ path: path.join(ctx.outDir, "add-to-chat.png") })
+      },
+    },
+    {
       name: "stop",
       run: async () => {
         // Drop the picture the paste step left, so this turn is text only

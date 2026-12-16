@@ -77,6 +77,7 @@ import {
 } from "@/lib/client-cache"
 import { exportFilename, threadToMarkdown } from "@/lib/export"
 import { runOptimistic } from "@/lib/optimistic"
+import { normalizeQuote } from "@/lib/quote"
 import { cn } from "@/lib/utils"
 import type { VaultMarker } from "@/lib/vault-requests"
 
@@ -858,11 +859,18 @@ function ChatSession({
   }
 
   // Returns false (keeping the draft) when the model's CLI must be installed first
-  const send = (text: string, files: FileUIPart[] = []) => {
+  const send = (text: string, files: FileUIPart[] = [], quote?: string) => {
     if (proposeInstallFor(selectedModel)) return false
     setSignInProposal(null)
     clearError()
-    const metadata = kind === "squad" ? { agentId: addressee.id } : undefined
+    const normalizedQuote = quote ? normalizeQuote(quote) : null
+    const metadata =
+      kind === "squad" || normalizedQuote
+        ? {
+            ...(kind === "squad" && { agentId: addressee.id }),
+            ...(normalizedQuote && { quote: normalizedQuote }),
+          }
+        : undefined
     // A message can be pictures alone, with no text part
     sendMessage(text ? { text, files, metadata } : { files, metadata }, {
       body: turnBody,

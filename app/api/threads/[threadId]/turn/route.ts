@@ -13,6 +13,7 @@ import {
 import type { XirynMessage } from "@/lib/agent/tools"
 import { isUploadedPicturePart, MAX_PICTURES } from "@/lib/attachments"
 import { EFFORT_LEVELS } from "@/lib/harnesses/models"
+import { MAX_QUOTE_LENGTH } from "@/lib/quote"
 
 const bodySchema = z.object({
   message: z.object({
@@ -34,6 +35,7 @@ const bodySchema = z.object({
             summary: z.string().max(300),
           })
           .optional(),
+        quote: z.string().max(MAX_QUOTE_LENGTH).optional(),
       })
       .optional(),
   }),
