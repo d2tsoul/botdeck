@@ -1,3 +1,6 @@
+import fs from "node:fs"
+import path from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import {
@@ -234,5 +237,48 @@ describe("needsPngReencode / stepIndex", () => {
     expect(stepIndex(0, 1, 3)).toBe(1)
     expect(stepIndex(2, 1, 3)).toBe(2)
     expect(stepIndex(0, -1, 3)).toBe(0)
+  })
+})
+
+describe("ImageViewer chrome", () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, "..", "components/ghost/image-viewer.tsx"),
+    "utf8"
+  )
+  const classNameAfter = (marker: string) => {
+    const at = source.indexOf(marker)
+    expect(at).toBeGreaterThanOrEqual(0)
+    const match = /className=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(source.slice(at))
+    return match?.[1] ?? match?.[2] ?? ""
+  }
+
+  it("gives the toolbar a solid surface with a hairline under it", () => {
+    const toolbar = classNameAfter('role="toolbar"')
+    expect(toolbar).toContain("bg-[var(--surface)]")
+    expect(toolbar).toContain("border-b")
+    expect(toolbar).toContain("border-[var(--line)]")
+    expect(toolbar).not.toMatch(/bg-transparent|backdrop-blur|opacity-|\/\d+/)
+  })
+
+  it("makes the backdrop and popup fully opaque without the default blur", () => {
+    const overlay = classNameAfter("<DialogOverlay")
+    expect(overlay).toMatch(/\bbg-\S+/)
+    expect(overlay.match(/\bbg-\S+/)?.[0]).not.toContain("/")
+    expect(overlay).toContain("supports-backdrop-filter:backdrop-blur-none")
+    const popup = classNameAfter('data-testid="image-viewer"')
+    expect(popup).toContain(overlay.match(/\bbg-\S+/)?.[0])
+  })
+
+  it("uses no white/ or black/ alpha utilities", () => {
+    expect(source).not.toMatch(/\b(?:bg|text|border)-(?:white|black)\/\d+/)
+  })
+
+  it("styles tool buttons with theme tokens", () => {
+    const toolButton = /const TOOL_BUTTON =\s*"([^"]*)"/.exec(source)?.[1] ?? ""
+    expect(toolButton).toContain("text-[var(--ink-2)]")
+    expect(toolButton).toContain("hover:bg-[var(--fill)]")
+    expect(toolButton).toContain("hover:text-[var(--ink)]")
+    expect(toolButton).toContain("disabled:opacity-35")
+    expect(toolButton).toContain("disabled:hover:bg-transparent")
   })
 })
