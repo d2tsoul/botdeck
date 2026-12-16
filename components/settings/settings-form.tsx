@@ -28,10 +28,12 @@ import {
 import { clearAllThreads } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
 import { BotAvatar } from "@/components/glyph"
+import { CodingAgentsSection } from "@/components/settings/coding-agents"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
 import { useMacElectron } from "@/components/workspace/sidebar"
+import type { HarnessSimulationMode } from "@/lib/harnesses/models"
 import { cn } from "@/lib/utils"
 import type { SettingsData } from "@/queries/workspace"
 
@@ -302,16 +304,17 @@ function LocalApiTokenRow({ initial }: { initial: LocalApiTokenView }) {
 function GeneralSection({
   ghost,
   apiToken,
+  simulateHarnesses,
   onUpdate,
   savingKey,
 }: {
   ghost: GhostSettings
   apiToken: LocalApiTokenView
+  simulateHarnesses: HarnessSimulationMode | null
   onUpdate: (patch: Record<string, string | null>, message?: string) => Promise<boolean>
   savingKey: string | null
 }) {
   const router = useRouter()
-  const { status } = useWorkspace()
   const [clearing, setClearing] = React.useState(false)
 
   const handleToggle = (key: string, next: boolean) => {
@@ -376,47 +379,9 @@ function GeneralSection({
         </SettingsRow>
       </SettingsGroup>
 
+      <CodingAgentsSection simulateHarnesses={simulateHarnesses} />
+
       <SettingsGroup title="Connections">
-        <SettingsRow
-          title="Claude Code"
-          subtitle={status.harnesses.claude ? "Connected" : "Not connected"}
-        >
-          <button
-            type="button"
-            className={ACTION_BTN}
-            onClick={() => {
-              router.refresh()
-              toast.add({
-                type: "info",
-                title: status.harnesses.claude
-                  ? "Claude Code CLI is connected"
-                  : "Install or sign in to the claude CLI",
-              })
-            }}
-          >
-            Reconnect
-          </button>
-        </SettingsRow>
-        <SettingsRow
-          title="Antigravity (Gemini)"
-          subtitle={status.harnesses.agy ? "Connected" : "Not connected"}
-        >
-          <button
-            type="button"
-            className={ACTION_BTN}
-            onClick={() => {
-              router.refresh()
-              toast.add({
-                type: "info",
-                title: status.harnesses.agy
-                  ? "Antigravity CLI is connected"
-                  : "Install or sign in to the agy CLI",
-              })
-            }}
-          >
-            Reconnect
-          </button>
-        </SettingsRow>
         <SpotifyConnectionRow initialConnected={ghost.music.spotifyConnected} />
         <LocalApiTokenRow initial={apiToken} />
       </SettingsGroup>
@@ -1203,10 +1168,12 @@ export function SettingsForm({
   data,
   ghost: initialGhost,
   apiToken,
+  simulateHarnesses = null,
 }: {
   data: SettingsData
   ghost: GhostSettings
   apiToken: LocalApiTokenView
+  simulateHarnesses?: HarnessSimulationMode | null
 }) {
   const router = useRouter()
   const { status } = useWorkspace()
@@ -1353,6 +1320,7 @@ export function SettingsForm({
               <GeneralSection
                 ghost={ghost}
                 apiToken={apiToken}
+                simulateHarnesses={simulateHarnesses}
                 onUpdate={updateSettings}
                 savingKey={savingKey}
               />

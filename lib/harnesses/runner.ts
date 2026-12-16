@@ -480,12 +480,20 @@ export function clearHarnessBinaryCache(): void {
   binaryCache.clear()
 }
 
+function isHarnessInEnvList(envValue: string | undefined, harness: HarnessId): boolean {
+  return (envValue ?? "").split(",").some((id) => id.trim().toLowerCase() === harness)
+}
+
 // Harness ids listed in GHOST_SIMULATE_MISSING_HARNESSES ("agy", "claude,agy")
 // are reported as not installed, to test the missing-CLI flow
 export function isHarnessSimulatedMissing(harness: HarnessId): boolean {
-  return (process.env.GHOST_SIMULATE_MISSING_HARNESSES ?? "")
-    .split(",")
-    .some((id) => id.trim().toLowerCase() === harness)
+  return isHarnessInEnvList(process.env.GHOST_SIMULATE_MISSING_HARNESSES, harness)
+}
+
+// Harness ids listed in GHOST_SIMULATE_SIGNED_OUT_HARNESSES ("claude", "claude,agy")
+// are reported as signed out, to test the sign-in flow
+export function isHarnessSimulatedSignedOut(harness: HarnessId): boolean {
+  return isHarnessInEnvList(process.env.GHOST_SIMULATE_SIGNED_OUT_HARNESSES, harness)
 }
 
 function isExecutable(file: string) {
