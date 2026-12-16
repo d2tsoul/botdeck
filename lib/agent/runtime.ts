@@ -2339,11 +2339,11 @@ export function permissionFallbackNote(agent: Pick<Agent, "id" | "name">) {
   return `This version of Claude Code doesn't support auto permissions, so ${agent.name} is running in Ask mode. Update Claude Code to fix this.`
 }
 
-export function harnessSystemPrompt(agent: Agent) {
+export function harnessSystemPrompt(agent: Agent, query?: string) {
   return [
     `You are ${agent.name}, ${agent.role}.`,
     agent.instructions?.trim(),
-    memoryPrompt(agent.id),
+    memoryPrompt(agent.id, undefined, query ? { query } : undefined),
     ghostFormattingPrompt(),
   ]
     .filter(Boolean)
@@ -2609,7 +2609,11 @@ function startHarnessRun({
             model: harness.model,
             prompt: steer.text,
             images: steerHarnessImages(steer.images ?? []),
-            systemPrompt: [harnessSystemPrompt(agent), SIDE_REPLY_SYSTEM_NOTE, turnNote]
+            systemPrompt: [
+              harnessSystemPrompt(agent, steer.text),
+              SIDE_REPLY_SYSTEM_NOTE,
+              turnNote,
+            ]
               .filter(Boolean)
               .join("\n\n"),
             externalSessionId: sessionId,
@@ -2859,7 +2863,7 @@ function startHarnessRun({
         model: harness.model,
         prompt,
         images,
-        systemPrompt: harnessSystemPrompt(agent),
+        systemPrompt: harnessSystemPrompt(agent, prompt),
         externalSessionId,
         effort,
         permissionMode: agent.permissionMode,

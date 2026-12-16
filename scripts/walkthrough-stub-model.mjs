@@ -13,6 +13,7 @@ export const STUB_MODEL = "walkthrough-stub"
 export const STUB_FINAL_TEXT = "Walkthrough reply done."
 export const STUB_MEMORY_EXTRACT_MARKER = "XIRYN_MEMORY_EXTRACT"
 export const STUB_LEARNED_MEMORY = "Prefers answers in Russian"
+export const STUB_RECALL_REPLY = "Привет! Чем я могу тебе помочь сегодня?"
 export const STUB_LIST_MARKDOWN = [
   "- **First check:** issues are loaded",
   "- Second item with no bullet marker",
@@ -51,6 +52,13 @@ function messageText(message) {
 export function isMemoryExtractRequest(messages = []) {
   return messages.some((message) =>
     messageText(message).includes(STUB_MEMORY_EXTRACT_MARKER)
+  )
+}
+
+export function systemHasLearnedMemory(messages = []) {
+  return messages.some(
+    (message) =>
+      message?.role === "system" && messageText(message).includes(STUB_LEARNED_MEMORY)
   )
 }
 
@@ -96,6 +104,14 @@ export function stubReply(body) {
     return [
       chunk({ role: "assistant", content: "" }),
       chunk({ content: stubMemoryExtractContent(messages) }),
+      chunk({}, "stop"),
+      usage,
+    ]
+  }
+  if (systemHasLearnedMemory(messages)) {
+    return [
+      chunk({ role: "assistant", content: "" }),
+      chunk({ content: STUB_RECALL_REPLY }),
       chunk({}, "stop"),
       usage,
     ]
@@ -210,7 +226,10 @@ export async function startStubModel({ chunkDelayMs = STUB_CHUNK_DELAY_MS } = {}
     let closed = false
     res.on("close", () => (closed = true))
     const payloads = stubReply(body)
-    const pacedStep = !isMemoryExtractRequest(messages) && !turnHasToolResult(messages)
+    const pacedStep =
+      !isMemoryExtractRequest(messages) &&
+      !systemHasLearnedMemory(messages) &&
+      !turnHasToolResult(messages)
     for (const [index, payload] of payloads.entries()) {
       if (closed) return
       // Pace the step-one text and the tool call so a steer can land mid-stream

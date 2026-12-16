@@ -13,7 +13,7 @@ import {
   type Agent,
   type MessageRow,
 } from "@/db/schema"
-import { listBotMemories, listSharedMemories } from "@/lib/agent/instructions"
+import { selectMemories } from "@/lib/agent/instructions"
 import { isCompacted, isThreadDivider } from "@/lib/one-chat"
 
 export const CONTEXT_LIMIT = 200_000
@@ -197,13 +197,9 @@ export function computeThreadContext(
       estimateTokens(agent.instructions)
   }
 
-  // 2-level Ghost memories (private bot memories + workspace shared memories)
-  const botNotes = agent ? listBotMemories(agent.id, database) : []
-  const sharedNotes = listSharedMemories(database)
-  for (const note of botNotes) {
-    breakdown.memory += estimateTokens(note.content) + 6
-  }
-  for (const note of sharedNotes) {
+  // 2-level Ghost memories (only the notes that fit the prompt budget)
+  const { selected: selectedNotes } = selectMemories(agent?.id ?? null, database)
+  for (const note of selectedNotes) {
     breakdown.memory += estimateTokens(note.content) + 6
   }
 
