@@ -152,7 +152,10 @@ const patchSteer = (body: unknown) =>
 
 const allPendingSteers = () => current.conn!.db.select().from(schema.pendingSteers).all()
 
+const batchMsBefore = process.env.XIRYN_STEER_BATCH_MS
+
 beforeEach(() => {
+  process.env.XIRYN_STEER_BATCH_MS = "0"
   current.failCreateModel = false
   current.conn = openTestDb()
   const agent = current.conn.db
@@ -181,6 +184,8 @@ afterEach(async () => {
   for (const file of tempFiles.splice(0)) {
     fs.rmSync(file, { force: true })
   }
+  if (batchMsBefore === undefined) delete process.env.XIRYN_STEER_BATCH_MS
+  else process.env.XIRYN_STEER_BATCH_MS = batchMsBefore
 })
 
 describe("steering persistence across restarts", () => {
@@ -199,6 +204,7 @@ describe("steering persistence across restarts", () => {
       effort: "high",
     })
     await model.calls[0]
+    run.hasText = true
 
     const response = await patchSteer({
       id: "steer-a1",
@@ -246,8 +252,9 @@ describe("steering persistence across restarts", () => {
       { parts: reply("handled after restart") },
     ])
 
-    await startTurn({ threadId, message: userMessage("u1", "start") })
+    const run = await startTurn({ threadId, message: userMessage("u1", "start") })
     await model.calls[0]
+    run.hasText = true
 
     const response = await patchSteer({
       id: "steer-b1",
@@ -309,6 +316,7 @@ describe("steering persistence across restarts", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     await model.calls[0]
+    run.hasText = true
 
     expect((await patchSteer({ id: "steer-c1", text: "check the logs" })).status).toBe(
       202
@@ -340,8 +348,9 @@ describe("steering persistence across restarts", () => {
       { parts: reply("never saved"), gate: holdStep2.opened },
     ])
 
-    await startTurn({ threadId, message: userMessage("u1", "build it") })
+    const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     await model.calls[0]
+    run.hasText = true
 
     expect(
       (
@@ -386,6 +395,7 @@ describe("steering persistence across restarts", () => {
     const model = scriptedModel([{ parts: reply("ok"), gate: hold.opened }])
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     await model.calls[0]
+    run.hasText = true
 
     // Force inserts into pending_steers to throw
     const spy = vi.spyOn(current.conn!.db, "insert").mockImplementationOnce(() => {

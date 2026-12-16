@@ -4,9 +4,10 @@ import * as React from "react"
 import { motion, useReducedMotion } from "framer-motion"
 
 import { BotAvatar } from "@/components/glyph"
+import { batchStatusLabel } from "@/lib/agent/batch"
 
-// Ghost bot working indicator: the bot's picture and three dots, outside any
-// bubble, no pill and no visible text. Monochrome, no blue, no emoji.
+// Ghost bot working indicator: the bot's picture, three dots, and the current
+// batch status label, outside any bubble, no pill. Monochrome, no blue, no emoji.
 
 export type BotThinkingMode = "thinking" | "typing"
 
@@ -46,14 +47,17 @@ function Dots({ reduce }: { reduce: boolean }) {
 export function BotThinkingSticker({
   botName,
   avatarUrl,
+  batchSize = 1,
 }: {
   botName?: string
   glyph?: string | null
   avatarUrl?: string | null
   mode?: BotThinkingMode
+  batchSize?: number
 }) {
   const reduce = useReducedMotion() ?? false
   const name = botName?.trim() || "Ghost"
+  const label = batchStatusLabel(batchSize)
 
   return (
     <motion.div
@@ -68,6 +72,9 @@ export function BotThinkingSticker({
     >
       <BotAvatar name={name} avatarUrl={avatarUrl} className="size-9 shrink-0" />
       <Dots reduce={reduce} />
+      <span data-slot="batch-label" className="text-[13px] text-[#9A9AA0]">
+        {label}
+      </span>
     </motion.div>
   )
 }

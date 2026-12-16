@@ -153,9 +153,11 @@ const promptText = (message: { content: unknown }) =>
 let threadId: string
 // Claude Code bots run through the runtime close stdin this soon once idle
 const idleBefore = process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
+const batchMsBefore = process.env.XIRYN_STEER_BATCH_MS
 
 beforeEach(() => {
   process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = "50"
+  process.env.XIRYN_STEER_BATCH_MS = "0"
   current.conn = openTestDb()
   const agent = current.conn.db
     .insert(schema.agents)
@@ -179,6 +181,8 @@ afterEach(async () => {
   current.conn = null
   if (idleBefore === undefined) delete process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
   else process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = idleBefore
+  if (batchMsBefore === undefined) delete process.env.XIRYN_STEER_BATCH_MS
+  else process.env.XIRYN_STEER_BATCH_MS = batchMsBefore
 })
 
 describe("PATCH /api/threads/[threadId]/turn", () => {
@@ -199,6 +203,7 @@ describe("PATCH /api/threads/[threadId]/turn", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     await model.calls[0]
+    run.hasText = true
     const response = await patch({ text: "  also check the logs  " })
     expect(response.status).toBe(202)
     const body = await response.json()
@@ -216,6 +221,24 @@ describe("PATCH /api/threads/[threadId]/turn", () => {
     hold.open()
     await run.ended
     // Never read in that one-step answer: it became the next turn
+    await model.calls[1]
+    await getActiveRun(threadId)?.ended
+  })
+
+  it("returns 202 with batched: true when no assistant text has streamed yet", async () => {
+    const hold = gate()
+    const model = scriptedModel([
+      { parts: reply("aborted"), gate: hold.opened },
+      { parts: reply("batched answer") },
+    ])
+    const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
+    await model.calls[0]
+    const responsePromise = patch({ id: "b2", text: "also check the logs" })
+    hold.open()
+    const response = await responsePromise
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ queued: true, id: "b2", batched: true })
+    await run.ended
     await model.calls[1]
     await getActiveRun(threadId)?.ended
   })
@@ -279,6 +302,7 @@ describe("steering an API bot", () => {
     const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     const chunks = drain(runtime.subscribe(run))
     await model.calls[0]
+    run.hasText = true
     expect(steerRun(threadId, "check the logs", "s1")).toEqual({
       id: "s1",
       text: "check the logs",
@@ -356,6 +380,7 @@ describe("steering an API bot", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     await model.calls[0]
+    run.hasText = true
     steerRun(threadId, "one more thing")
     steerRun(threadId, "and another")
     hold.open()
@@ -392,6 +417,7 @@ describe("steering an API bot", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     await model.calls[0]
+    run.hasText = true
     steerRun(threadId, "change of plan")
     runtime.stopRun(threadId)
     hold.open()
@@ -1020,6 +1046,7 @@ else require(${JSON.stringify(path.join(dir, "claude-real.js"))})
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     // claude isn't spawned yet: there's no push to write it with
+    run.hasText = true
     expect(run.pushSteer).toBeUndefined()
     expect(steerRun(threadId, "check the logs", "e1")).toEqual({
       id: "e1",
@@ -1113,6 +1140,7 @@ describe("steering with pictures", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
     await model.calls[0]
+    run.hasText = true
     const image = upload()
     const foreign = { ...image, url: "https://example.com/cat.png" }
     expect((await patch({ text: "", images: [foreign] })).status).toBe(400)
@@ -1136,6 +1164,7 @@ describe("steering with pictures", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     await model.calls[0]
+    run.hasText = true
     const image = upload()
     steerRun(threadId, "like this", "s1", [image])
     hold.open()
@@ -1161,6 +1190,7 @@ describe("steering with pictures", () => {
     ])
     const run = await startTurn({ threadId, message: userMessage("u1", "build it") })
     await model.calls[0]
+    run.hasText = true
     const image = upload()
     steerRun(threadId, "", "s1", [image])
     hold.open()
@@ -1305,6 +1335,7 @@ check()
           .map((line) => JSON.parse(line) as string[])
       const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
       await waitFor(() => calls().length === 1, "agy to start")
+      run.hasText = true
       // agy can't take it mid-answer: held until this answer ends
       expect(steerRun(threadId, "see this", "s1", [image])?.held).toBe(true)
       expect(run.steers).toEqual([{ id: "s1", text: "see this", images: [image] }])

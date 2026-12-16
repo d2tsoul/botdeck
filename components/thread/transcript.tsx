@@ -1164,6 +1164,26 @@ export function workingIndicatorProps(
   return { author, mode: hasOutput ? "typing" : "thinking" }
 }
 
+// How many consecutive user messages are waiting for a reply before any text
+// has streamed; returns 1 once the assistant starts streaming visible output.
+export function workingBatchSize(
+  shown: readonly XirynMessage[],
+  pendingCount = 0
+): number {
+  const latest = shown.at(-1)
+  if (latest?.role === "assistant" && hasVisibleContent(latest, true)) return 1
+  let i = shown.length - 1
+  while (i >= 0 && shown[i].role === "assistant" && !hasVisibleContent(shown[i], true)) {
+    i--
+  }
+  let trailingUsers = 0
+  while (i >= 0 && shown[i].role === "user") {
+    trailingUsers++
+    i--
+  }
+  return Math.max(1, trailingUsers + pendingCount)
+}
+
 export function AgentMessage({
   message,
   members,
@@ -1260,10 +1280,12 @@ function CopyReplyButton({ message }: { message: XirynMessage }) {
 function WorkingIndicator({
   author,
   mode,
+  batchSize,
   scrollKey,
 }: {
   author?: AgentLite
   mode: "thinking" | "typing"
+  batchSize: number
   scrollKey: string
 }) {
   const ref = React.useRef<HTMLDivElement>(null)
@@ -1293,6 +1315,7 @@ function WorkingIndicator({
         glyph={author?.glyph}
         avatarUrl={author?.avatarUrl}
         mode={mode}
+        batchSize={batchSize}
       />
     </div>
   )
@@ -1305,6 +1328,7 @@ export function Transcript({
   isSquad,
   empty,
   footer,
+  pendingCount = 0,
   onLoadOlder,
 }: {
   messages: XirynMessage[]
@@ -1313,6 +1337,7 @@ export function Transcript({
   isSquad: boolean
   empty: React.ReactNode
   footer?: React.ReactNode
+  pendingCount?: number
   // Set while older messages are left to load
   onLoadOlder?: () => Promise<unknown>
 }) {
@@ -1321,6 +1346,7 @@ export function Transcript({
   const last = shown[shown.length - 1]
   const dividers = timeDividers(shown)
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
+  const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
 
   return (
     <Conversation className="relative min-h-0 flex-1" resize="smooth" initial="instant">
@@ -1367,7 +1393,8 @@ export function Transcript({
           <WorkingIndicator
             author={indicator.author}
             mode={indicator.mode}
-            scrollKey={`${shown.length}:${footer ? 1 : 0}`}
+            batchSize={batchSize}
+            scrollKey={`${shown.length}:${footer ? 1 : 0}:${batchSize}`}
           />
         )}
       </ConversationContent>

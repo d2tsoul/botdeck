@@ -50,6 +50,7 @@ import {
   type ToolEnv,
 } from "@/lib/agent/tools"
 import { autoCompactThread, isModelInput } from "@/lib/agent/context"
+import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
 import { HARNESS_INSTALL_INFO, type EffortLevel } from "@/lib/harnesses/models"
@@ -111,6 +112,22 @@ type Run = {
   onSteerPushed?: (steer: Steer) => void
   // Set once the run stops taking steering: what's left goes to the next turn
   closing: boolean
+  // True once any assistant text-delta has streamed for this run
+  hasText: boolean
+  // User messages in this batch, in send order (length 1 for a normal turn)
+  batch: XirynMessage[]
+  // Set when aborted to restart with a larger pre-text batch: saves no reply
+  batchReplaced: boolean
+  // Channel and routine of this run, preserved across a pre-text batch restart
+  channel: "web" | "telegram"
+  routine?: { id: string; name: string }
+  // Session id the run started with, preserved across a pre-text batch restart
+  initialExternalSessionId: string | null
+  // Post-text steers waiting in the debounce window before going out as one
+  steerBuffer: Steer[]
+  steerTimer: ReturnType<typeof setTimeout> | null
+  // Claude Code only: maps primary steer id -> all steers pushed in that batch
+  sentBatches: Map<string, Steer[]>
   // The CLI answering this run, or null for an API model
   harness: string | null
   // Who answers and on what, for a turn started from leftover steering
@@ -327,12 +344,36 @@ export function placeSteers(
   return out
 }
 
-const globalForRuns = globalThis as unknown as { __xirynRuns?: Map<string, Run> }
+type PendingBatch = {
+  messages: XirynMessage[]
+  next: Run["next"]
+  channel: "web" | "telegram"
+  routine?: { id: string; name: string }
+  externalSessionId: string | null
+  cancelled: boolean
+  started: Promise<Run | null>
+}
+
+const globalForRuns = globalThis as unknown as {
+  __xirynRuns?: Map<string, Run>
+  __xirynPendingBatches?: Map<string, PendingBatch>
+}
 const runs = () => (globalForRuns.__xirynRuns ??= new Map<string, Run>())
+const pendingBatches = () =>
+  (globalForRuns.__xirynPendingBatches ??= new Map<string, PendingBatch>())
 
 export function getActiveRun(threadId: string) {
   const run = runs().get(threadId)
   return run && !run.done ? run : undefined
+}
+
+export async function waitForPendingBatch(threadId: string): Promise<Run | null> {
+  while (true) {
+    const pending = pendingBatches().get(threadId)
+    if (!pending) return getActiveRun(threadId) ?? null
+    const run = await pending.started.catch(() => null)
+    if (!pendingBatches().has(threadId)) return run ?? getActiveRun(threadId) ?? null
+  }
 }
 
 export function activeThreadIds() {
@@ -385,20 +426,162 @@ function pushSteer(run: Run, steer: Steer): HeldReason | null {
   return run.pushSteer(steer) ? null : "stdin-closed"
 }
 
+function saveBatchUserMessage(threadId: string, userMessage: XirynMessage) {
+  const prompt = textOf(userMessage)
+  db.transaction((tx) => {
+    saveMessage(threadId, userMessage, new Date(), tx)
+    tx.update(threads)
+      .set({
+        preview: prompt.slice(0, 140),
+        activeAt: new Date(),
+      })
+      .where(eq(threads.id, threadId))
+      .run()
+  })
+}
+
+function canPreTextBatch(run: Run | undefined): run is Run {
+  return Boolean(
+    run && !run.done && !run.hasText && !run.closing && !run.controller.signal.aborted
+  )
+}
+
+function enqueuePreTextBatch(
+  threadId: string,
+  userMessage: XirynMessage
+): PendingBatch | null {
+  const existing = pendingBatches().get(threadId)
+  if (existing && !existing.cancelled) {
+    if (!existing.messages.some((m) => m.id === userMessage.id)) {
+      saveBatchUserMessage(threadId, userMessage)
+      existing.messages.push(userMessage)
+    }
+    return existing
+  }
+  const run = getActiveRun(threadId)
+  if (!canPreTextBatch(run)) return null
+  if (run.batch.some((m) => m.id === userMessage.id)) return null
+
+  saveBatchUserMessage(threadId, userMessage)
+  run.batchReplaced = true
+  run.closing = true
+  if (run.steerTimer) {
+    clearTimeout(run.steerTimer)
+    run.steerTimer = null
+  }
+  run.controller.abort()
+
+  const pending: PendingBatch = {
+    messages: [...run.batch, userMessage],
+    next: run.next,
+    channel: run.channel,
+    routine: run.routine,
+    externalSessionId: run.initialExternalSessionId,
+    cancelled: false,
+    started: Promise.resolve(null),
+  }
+  pendingBatches().set(threadId, pending)
+  pending.started = (async () => {
+    await run.ended
+    if (pending.cancelled) {
+      if (pendingBatches().get(threadId) === pending) {
+        pendingBatches().delete(threadId)
+      }
+      return null
+    }
+    try {
+      return await startTurn({
+        threadId,
+        message: pending.messages[pending.messages.length - 1],
+        ...pending.next,
+        channel: pending.channel,
+        routine: pending.routine,
+        batchMessages: pending.messages,
+        overrideExternalSessionId: pending.externalSessionId,
+        pendingBatch: pending,
+      })
+    } catch (error) {
+      console.error("[xiryn] batch: restarted turn failed:", error)
+      return null
+    } finally {
+      if (pendingBatches().get(threadId) === pending) {
+        pendingBatches().delete(threadId)
+      }
+    }
+  })()
+  void pending.started.catch(() => {})
+  return pending
+}
+
+function flushSteerBuffer(run: Run) {
+  if (run.steerTimer) {
+    clearTimeout(run.steerTimer)
+    run.steerTimer = null
+  }
+  const batch = run.steerBuffer.splice(0)
+  if (batch.length === 0) return
+  if (run.closing || run.controller.signal.aborted || run.done) {
+    run.steers.push(...batch)
+    return
+  }
+  if (run.harness === "claude") {
+    const primaryId = batch[0].id
+    const combinedText = batchPrompt(batch.map((s) => s.text).filter(Boolean))
+    const combinedImages = batch.flatMap((s) => s.images ?? [])
+    const combined: Steer =
+      combinedImages.length > 0
+        ? { id: primaryId, text: combinedText, images: combinedImages }
+        : { id: primaryId, text: combinedText }
+    const reason = pushSteer(run, combined)
+    if (reason === null) {
+      run.sent.push(...batch)
+      run.sentBatches.set(primaryId, batch)
+      logSteer(run, "pushed", batch.map((s) => s.id).join(","))
+      run.onSteerPushed?.(combined)
+    } else {
+      run.steers.push(...batch)
+      logSteer(run, "held", batch.map((s) => s.id).join(","), ` reason=${reason}`)
+    }
+    return
+  }
+  run.steers.push(...batch)
+}
+
 // Queues a message for the running turn. Null when no turn can take it any
 // more; the caller then sends it as a normal message. `held`: it won't reach
-// the bot until this answer ends. A Claude Code steer that comes before its
-// push is ready isn't held: it's written the moment the push is.
+// the bot until this answer ends. When no assistant text has streamed yet,
+// aborts the run and restarts it with the full batch (`batched: true`).
 export function steerRun(
   threadId: string,
   text: string,
   id = nanoid(),
   images: SteerImage[] = []
-): (Steer & { held: boolean }) | null {
+): (Steer & { held: boolean; batched?: boolean }) | null {
+  const steer: Steer = images.length > 0 ? { id, text, images } : { id, text }
+
+  const pending = pendingBatches().get(threadId)
   const run = getActiveRun(threadId)
+
+  // Pre-text batching: abort the run and restart with every message in the batch
+  if ((pending && !pending.cancelled) || canPreTextBatch(run)) {
+    const userMessage: XirynMessage = {
+      id,
+      role: "user",
+      parts: [...(text ? [{ type: "text" as const, text }] : []), ...images],
+    }
+    const existing =
+      pending?.messages.some((m) => m.id === id) || run?.batch.some((m) => m.id === id)
+    if (existing) return { ...steer, held: false, batched: true }
+    if (enqueuePreTextBatch(threadId, userMessage)) {
+      return { ...steer, held: false, batched: true }
+    }
+  }
+
   if (!run || run.done) return null
   // A retried PATCH gets the same answer, and nothing is queued twice
-  const queued = [...run.sent, ...run.steers].find((steer) => steer.id === id)
+  const queued = [...run.sent, ...run.steers, ...run.steerBuffer].find(
+    (item) => item.id === id
+  )
   if (queued) {
     // Still queued: held, unless it only waits for claude's push to be ready
     const waitsForPush =
@@ -411,7 +594,6 @@ export function steerRun(
       held: run.harness !== null && run.steers.includes(queued) && !waitsForPush,
     }
   }
-  const steer: Steer = images.length > 0 ? { id, text, images } : { id, text }
   // Persist before queuing in memory so a restart before the bot reads it
   // never drops the message. If this throws, nothing is queued in memory.
   const inserted = db
@@ -431,16 +613,36 @@ export function steerRun(
     return { ...steer, held: false }
   }
   logSteer(run, "queued", id, ` harness=${run.harness ?? "api"}`)
-  const reason = pushSteer(run, steer)
-  if (reason === null && run.harness === "claude") {
-    run.sent.push(steer)
-    logSteer(run, "pushed", id)
-    run.onSteerPushed?.(steer)
-  } else {
+
+  // agy, closing, or aborted runs hold steers immediately without debouncing
+  if (
+    run.closing ||
+    run.controller.signal.aborted ||
+    (run.harness !== null && run.harness !== "claude")
+  ) {
+    const reason: HeldReason = run.closing
+      ? "closing"
+      : run.controller.signal.aborted
+        ? "aborted"
+        : "not-claude"
     run.steers.push(steer)
-    if (reason) logSteer(run, "held", id, ` reason=${reason}`)
+    logSteer(run, "held", id, ` reason=${reason}`)
+    return { ...steer, held: true }
   }
-  return { ...steer, held: reason !== null && reason !== "no-push-yet" }
+
+  const delay = steerBatchMs()
+  if (delay === 0) {
+    run.steerBuffer.push(steer)
+    flushSteerBuffer(run)
+    const held =
+      run.harness === "claude" && run.steers.includes(steer) && Boolean(run.pushSteer)
+    return { ...steer, held }
+  }
+
+  run.steerBuffer.push(steer)
+  if (run.steerTimer) clearTimeout(run.steerTimer)
+  run.steerTimer = setTimeout(() => flushSteerBuffer(run), delay)
+  return { ...steer, held: false }
 }
 
 function markSteersRead(steers: readonly Steer[]) {
@@ -500,13 +702,29 @@ async function dispatchSteersToNextTurn({
 // Steering nobody read is never lost: it becomes the next turn's message.
 export function settleSteers(run: Run) {
   run.closing = true
+  if (run.steerTimer) {
+    clearTimeout(run.steerTimer)
+    run.steerTimer = null
+  }
   run.pushSteer = undefined
   run.pushAnsweredNote = undefined
   run.onSteerPushed = undefined
+  if (run.batchReplaced) {
+    run.sent.splice(0)
+    run.steers.splice(0)
+    run.steerBuffer.splice(0)
+    run.sentBatches.clear()
+    return
+  }
   // Once finish() has freed the thread for the new turn; steering that
   // came in meanwhile goes along
   setTimeout(() => {
-    const left = [...run.sent.splice(0), ...run.steers.splice(0)]
+    const left = [
+      ...run.sent.splice(0),
+      ...run.steers.splice(0),
+      ...run.steerBuffer.splice(0),
+    ]
+    run.sentBatches.clear()
     if (left.length === 0) return
     logSteer(run, "settled", left.map((steer) => steer.id).join(","), " into=next-turn")
     void dispatchSteersToNextTurn({
@@ -633,8 +851,10 @@ export async function recoverSteers(): Promise<void> {
 }
 
 export function stopRun(threadId: string) {
+  const pending = pendingBatches().get(threadId)
+  if (pending) pending.cancelled = true
   const run = getActiveRun(threadId)
-  if (!run) return false
+  if (!run) return Boolean(pending)
   run.controller.abort()
   return true
 }
@@ -642,18 +862,27 @@ export function stopRun(threadId: string) {
 // Stops a run and waits until it has written its last row, so nothing lands
 // in a thread that's about to be deleted
 export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
+  const pending = pendingBatches().get(threadId)
+  if (pending) pending.cancelled = true
   const run = getActiveRun(threadId)
-  if (!run) return
-  run.controller.abort()
-  let timer: NodeJS.Timeout | undefined
-  await Promise.race([
-    run.ended,
-    new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
-  ])
-  clearTimeout(timer)
+  if (run) {
+    run.controller.abort()
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      run.ended,
+      new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
+    ])
+    clearTimeout(timer)
+  }
+  if (pending) {
+    await pending.started.catch(() => null)
+  }
 }
 
 function publish(run: Run, chunk: UIMessageChunk) {
+  if (chunk.type === "text-delta" && chunk.delta.length > 0) {
+    run.hasText = true
+  }
   run.chunks.push(chunk)
   for (const listener of run.listeners) {
     try {
@@ -1316,12 +1545,30 @@ export function resolveHarness(agent: Pick<Agent, "model">): HarnessSpec | null 
   return installed ? { harness: installed } : null
 }
 
-function createRun(threadId: string, next: Run["next"]): Run {
+function createRun(
+  threadId: string,
+  next: Run["next"],
+  opts: {
+    batch: XirynMessage[]
+    channel: "web" | "telegram"
+    routine?: { id: string; name: string }
+    initialExternalSessionId?: string | null
+  }
+): Run {
   let end = () => {}
   const run: Run = {
     steers: [],
     sent: [],
     closing: false,
+    hasText: false,
+    batch: opts.batch,
+    batchReplaced: false,
+    channel: opts.channel,
+    routine: opts.routine,
+    initialExternalSessionId: opts.initialExternalSessionId ?? null,
+    steerBuffer: [],
+    steerTimer: null,
+    sentBatches: new Map(),
     harness: null,
     next,
     id: nanoid(),
@@ -1338,6 +1585,37 @@ function createRun(threadId: string, next: Run["next"]): Run {
   return run
 }
 
+// For API models: when a turn was restarted with a batch of consecutive user
+// messages, keep them as separate rows in the DB but show them to the model
+// as one user message formatted with batchPrompt().
+function collapseBatchForModel(
+  history: XirynMessage[],
+  batch: readonly XirynMessage[]
+): XirynMessage[] {
+  if (batch.length < 2) return history
+  const batchIds = new Set(batch.map((m) => m.id))
+  const prompt = batchPrompt(batch.map(textOf).filter(Boolean))
+  const images = batch.flatMap((m) => m.parts.filter((part) => part.type === "file"))
+  const combined: XirynMessage = {
+    id: batch[batch.length - 1].id,
+    role: "user",
+    parts: [...(prompt ? [{ type: "text" as const, text: prompt }] : []), ...images],
+  }
+  const out: XirynMessage[] = []
+  let inserted = false
+  for (const msg of history) {
+    if (batchIds.has(msg.id)) {
+      if (!inserted) {
+        out.push(combined)
+        inserted = true
+      }
+      continue
+    }
+    out.push(msg)
+  }
+  return out
+}
+
 export async function startTurn({
   threadId,
   message,
@@ -1347,6 +1625,9 @@ export async function startTurn({
   model,
   effort,
   settledSteerIds,
+  batchMessages,
+  overrideExternalSessionId,
+  pendingBatch,
 }: {
   threadId: string
   message: XirynMessage
@@ -1358,13 +1639,46 @@ export async function startTurn({
   effort?: EffortLevel | null
   // Pending steer rows settled into this user message, deleted in the same tx
   settledSteerIds?: string[]
+  // Internal: consecutive user messages already saved for a pre-text batch restart
+  batchMessages?: XirynMessage[]
+  overrideExternalSessionId?: string | null
+  pendingBatch?: PendingBatch
 }) {
   if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
     throw new TurnError("This worker runs outside Ghost.", 409)
   }
+  // A new POST while a run is active before any assistant text has streamed
+  // aborts that run and restarts it with the full batch.
+  if (!pendingBatch) {
+    const existingPending = pendingBatches().get(threadId)
+    const active = getActiveRun(threadId)
+    if ((existingPending && !existingPending.cancelled) || canPreTextBatch(active)) {
+      const userMessage: XirynMessage = {
+        ...message,
+        role: "user",
+        metadata: {
+          ...(channel === "telegram" && { via: "telegram" as const }),
+          ...(routine && { routine }),
+          ...(message.metadata?.handback && { handback: message.metadata.handback }),
+          ...(message.metadata?.vault && { vault: message.metadata.vault }),
+        },
+      }
+      const batch = enqueuePreTextBatch(threadId, userMessage)
+      if (batch) {
+        const restarted = await batch.started
+        if (!restarted) {
+          throw new TurnError("Could not start the turn.", 500)
+        }
+        return restarted
+      }
+    }
+  }
   // Asked first: from the check below until the run is registered nothing
   // may wait, or two messages at once could both start a turn
   const sight = await sightOf(loadMembers(loadThread(threadId)))
+  if (pendingBatch?.cancelled) {
+    throw new TurnError("Turn was stopped.", 409)
+  }
   if (getActiveRun(threadId)) {
     throw new TurnError("An agent is already working in this thread.", 409)
   }
@@ -1394,8 +1708,15 @@ export async function startTurn({
       ...(message.metadata?.vault && { vault: message.metadata.vault }),
     },
   }
+  const currentBatch = () =>
+    pendingBatch
+      ? [...pendingBatch.messages]
+      : batchMessages
+        ? [...batchMessages]
+        : [userMessage]
   const prompt = textOf(userMessage)
   const saveUserMessage = () => {
+    if (batchMessages) return
     db.transaction((tx) => {
       saveMessage(threadId, userMessage, new Date(), tx)
       if (settledSteerIds && settledSteerIds.length > 0) {
@@ -1451,21 +1772,38 @@ export async function startTurn({
         harness.harness
       )
     }
+    if (pendingBatch?.cancelled) {
+      throw new TurnError("Turn was stopped.", 409)
+    }
     // Claude Code and Antigravity can't resume each other's sessions
     const savedHarness = resolveHarness(first)?.harness
     const sameHarness = !requestedModel || savedHarness === harness.harness
+    const batch = currentBatch()
+    const harnessPrompt = batchPrompt(batch.map(textOf).filter(Boolean))
+    const harnessImages = batch.flatMap(attachedPictures)
+    const sessionId =
+      overrideExternalSessionId !== undefined
+        ? overrideExternalSessionId
+        : sameHarness
+          ? thread.externalSessionId
+          : null
     saveUserMessage()
+    if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
+      pendingBatches().delete(threadId)
+    }
     return startHarnessRun({
       threadId,
       agent: first,
       harness,
-      prompt,
-      images: attachedPictures(userMessage),
-      externalSessionId: sameHarness ? thread.externalSessionId : null,
+      prompt: harnessPrompt,
+      images: harnessImages,
+      externalSessionId: sessionId,
       href,
       channel,
       effort: effort ?? null,
       next,
+      batch,
+      routine,
     })
   }
 
@@ -1491,7 +1829,11 @@ export async function startTurn({
     }
   })()
 
+  const batch = currentBatch()
   saveUserMessage()
+  if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
+    pendingBatches().delete(threadId)
+  }
 
   const history = loadMessages(threadId)
 
@@ -1563,7 +1905,7 @@ export async function startTurn({
     sight: sight.get(agent.id) ?? true,
   })
 
-  const run = createRun(threadId, next)
+  const run = createRun(threadId, next, { batch, channel, routine })
 
   // Accumulated across steps so stopped and failed turns are still metered.
   // Priced call by call, at the rate of whichever model made the call: a
@@ -1637,9 +1979,10 @@ export async function startTurn({
   }
 
   try {
+    const modelHistory = collapseBatchForModel(history, batch)
     const initialMessages = await convertToModelMessages(
       inlineUploads(
-        splitSteers(pruneScreens(frameRoutineRuns(history.filter(isModelInput))))
+        splitSteers(pruneScreens(frameRoutineRuns(modelHistory.filter(isModelInput))))
       ),
       { tools, ignoreIncompleteToolCalls: true }
     )
@@ -1670,7 +2013,8 @@ export async function startTurn({
         const steers = run.steers.splice(0)
         if (steers.length > 0) {
           markSteersRead(steers)
-          const { text, images } = joinSteers(steers)
+          const { images } = joinSteers(steers)
+          const text = batchPrompt(steers.map((steer) => steer.text).filter(Boolean))
           steered.push({
             step: stepNumber,
             at: stepMessages.length,
@@ -1776,6 +2120,7 @@ export async function startTurn({
       },
       onError: (error) => describeError(error, activeSpec),
       onEnd: ({ responseMessage, isAborted }) => {
+        if (run.batchReplaced) return
         const durationMs = Date.now() - run.startedAt
         const reply = {
           ...responseMessage,
@@ -1899,7 +2244,9 @@ export async function startTurn({
           publish(run, value)
         }
       } catch (error) {
-        publish(run, { type: "error", errorText: describeError(error) })
+        if (!run.batchReplaced) {
+          publish(run, { type: "error", errorText: describeError(error) })
+        }
       } finally {
         settleSteers(run)
         finish(run)
@@ -1982,6 +2329,8 @@ function startHarnessRun({
   channel,
   effort = null,
   next,
+  batch,
+  routine,
 }: {
   threadId: string
   agent: Agent
@@ -1993,13 +2342,20 @@ function startHarnessRun({
   channel: "web" | "telegram"
   effort?: EffortLevel | null
   next: Run["next"]
+  batch: XirynMessage[]
+  routine?: { id: string; name: string }
 }): Run {
   const model = harnessSpecString(harness)
   const worker = getWorkerByThreadId(threadId)
   if (worker && worker.status !== "working")
     updateWorker(worker.id, { status: "working" })
 
-  const run = createRun(threadId, next)
+  const run = createRun(threadId, next, {
+    batch,
+    channel,
+    routine,
+    initialExternalSessionId: externalSessionId,
+  })
   run.harness = harness.harness
   emit({
     type: "turn-started",
@@ -2025,6 +2381,7 @@ function startHarnessRun({
   let activeSessionId: string | null = externalSessionId
   let onSessionReady: (() => void) | null = null
   const keepSession = (sessionId: string) => {
+    if (run.batchReplaced) return
     activeSessionId = sessionId
     db.update(threads)
       .set({ externalSessionId: sessionId })
@@ -2105,7 +2462,7 @@ function startHarnessRun({
       sideReplyTimers.clear()
     }
     const updatePendingSideReply = (
-      id: string,
+      ids: string | readonly string[],
       values: {
         sideReplyStatus: "running" | "done" | "failed" | null
         sideReplyText?: string | null
@@ -2113,11 +2470,29 @@ function startHarnessRun({
         readAt?: Date
       }
     ) => {
+      const list = typeof ids === "string" ? [ids] : [...ids]
+      if (list.length === 0) return
       try {
-        db.update(pendingSteers).set(values).where(eq(pendingSteers.id, id)).run()
+        db.update(pendingSteers).set(values).where(inArray(pendingSteers.id, list)).run()
       } catch (error) {
         console.error("[xiryn] side-reply: couldn't update pending_steers:", error)
       }
+    }
+
+    const batchMembers = (primaryId: string, fallback?: Steer): Steer[] => {
+      const grouped = run.sentBatches.get(primaryId)
+      if (grouped && grouped.length > 0) return grouped
+      const found = run.sent.find((s) => s.id === primaryId)
+      if (found) return [found]
+      return fallback ? [fallback] : []
+    }
+
+    const removeSentMembers = (primaryId: string, members: readonly Steer[]) => {
+      const ids = new Set(members.map((m) => m.id))
+      for (let i = run.sent.length - 1; i >= 0; i--) {
+        if (ids.has(run.sent[i].id)) run.sent.splice(i, 1)
+      }
+      run.sentBatches.delete(primaryId)
     }
 
     const drainSideReplies = async () => {
@@ -2127,10 +2502,12 @@ function startHarnessRun({
         if (shownSteerIds.has(steer.id) || !run.sent.some((s) => s.id === steer.id)) {
           continue
         }
+        const members = batchMembers(steer.id, steer)
+        const memberIds = members.map((m) => m.id)
         const sessionId = activeSessionId
-        shownSteerIds.add(steer.id)
-        updatePendingSideReply(steer.id, { sideReplyStatus: "running" })
-        logSteer(run, "side-reply-start", steer.id, ` session=${sessionId}`)
+        for (const member of members) shownSteerIds.add(member.id)
+        updatePendingSideReply(memberIds, { sideReplyStatus: "running" })
+        logSteer(run, "side-reply-start", memberIds.join(","), ` session=${sessionId}`)
 
         if (textId) publish(run, { type: "text-end", id: textId })
         textId = null
@@ -2138,8 +2515,10 @@ function startHarnessRun({
           pieces.push({ kind: "text", text: pieceText })
           pieceText = ""
         }
-        publish(run, steerPart(steer))
-        pieces.push({ kind: "steer", steer })
+        for (const member of members) {
+          publish(run, steerPart(member))
+          pieces.push({ kind: "steer", steer: member })
+        }
 
         const sideData: SideReplyData = {
           id: steer.id,
@@ -2219,16 +2598,25 @@ function startHarnessRun({
           publish(run, sideReplyPart({ ...sideData }))
 
           const summary = sideReplySummary(finalText)
-          sideRepliedIds.add(steer.id)
-          const sentIdx = run.sent.findIndex((s) => s.id === steer.id)
-          if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+          for (const member of members) sideRepliedIds.add(member.id)
+          removeSentMembers(steer.id, members)
+          const now = new Date()
           updatePendingSideReply(steer.id, {
-            readAt: new Date(),
+            readAt: now,
             sideReplyStatus: "done",
             sideReplyText: finalText,
             sideReplySummary: summary,
           })
-          logSteer(run, "side-reply-done", steer.id)
+          const otherIds = memberIds.filter((memberId) => memberId !== steer.id)
+          if (otherIds.length > 0) {
+            updatePendingSideReply(otherIds, {
+              readAt: now,
+              sideReplyStatus: "done",
+              sideReplyText: null,
+              sideReplySummary: summary,
+            })
+          }
+          logSteer(run, "side-reply-done", memberIds.join(","))
           const noteSent = run.pushAnsweredNote?.(
             steer.id,
             sideReplyAnsweredNote(summary)
@@ -2240,11 +2628,11 @@ function startHarnessRun({
           sideData.status = "error"
           sideData.error = `Couldn't reply right now (${sideError.slice(0, 120)}). Your message is still queued for the main reply.`
           publish(run, sideReplyPart({ ...sideData }))
-          updatePendingSideReply(steer.id, { sideReplyStatus: "failed" })
+          updatePendingSideReply(memberIds, { sideReplyStatus: "failed" })
           logSteer(
             run,
             "side-reply-failed",
-            steer.id,
+            memberIds.join(","),
             ` error=${JSON.stringify(sideError.slice(0, 120))}`
           )
         }
@@ -2328,18 +2716,27 @@ function startHarnessRun({
             })
           run.pushAnsweredNote = (id, noteText) =>
             push({ id, text: noteText, answered: true })
-          for (const steer of run.steers.splice(0)) {
-            const reason = pushSteer(run, steer)
+          const queued = run.steers.splice(0)
+          if (queued.length > 0) {
+            const primaryId = queued[0].id
+            const combinedText = batchPrompt(queued.map((s) => s.text).filter(Boolean))
+            const combinedImages = queued.flatMap((s) => s.images ?? [])
+            const combined: Steer =
+              combinedImages.length > 0
+                ? { id: primaryId, text: combinedText, images: combinedImages }
+                : { id: primaryId, text: combinedText }
+            const reason = pushSteer(run, combined)
             if (reason === null) {
-              run.sent.push(steer)
-              scheduleSideReply(steer)
+              run.sent.push(...queued)
+              run.sentBatches.set(primaryId, queued)
+              scheduleSideReply(combined)
             } else {
-              run.steers.push(steer)
+              run.steers.push(...queued)
             }
             logSteer(
               run,
               reason ? "held" : "pushed",
-              steer.id,
+              queued.map((s) => s.id).join(","),
               reason ? ` reason=${reason}` : ""
             )
           }
@@ -2353,34 +2750,33 @@ function startHarnessRun({
         sideReplyQueue.splice(queuedIdx, 1)
         logSteer(run, "side-reply-skipped", id, " reason=main-read")
       }
+      const members = batchMembers(id)
+      const memberIds = members.map((m) => m.id)
       if (sideRepliedIds.has(id)) {
-        const sentIdx = run.sent.findIndex((steer) => steer.id === id)
-        if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+        removeSentMembers(id, members)
         return
       }
       if (runningSideReply && runningSideReply.id === id) {
         runningSideReply.cancelled = true
         runningSideReply.controller.abort()
-        logSteer(run, "side-reply-cancelled", id, " reason=main-read")
-        const at = run.sent.findIndex((steer) => steer.id === id)
-        if (at !== -1) run.sent.splice(at, 1)
-        updatePendingSideReply(id, {
+        logSteer(run, "side-reply-cancelled", memberIds.join(","), " reason=main-read")
+        removeSentMembers(id, members)
+        updatePendingSideReply(memberIds, {
           readAt: new Date(),
           sideReplyStatus: null,
         })
-        logSteer(run, "read", id)
+        logSteer(run, "read", memberIds.join(","))
         return
       }
-      const at = run.sent.findIndex((steer) => steer.id === id)
-      if (at === -1) return
-      const [steer] = run.sent.splice(at, 1)
+      if (members.length === 0) return
+      removeSentMembers(id, members)
       if (shownSteerIds.has(id)) {
         // Side reply failed, so the user bubble is already shown; mark read only
-        markSteersRead([steer])
-        logSteer(run, "read", id)
+        markSteersRead(members)
+        logSteer(run, "read", memberIds.join(","))
         return
       }
-      markRead([steer])
+      markRead(members)
     }
     const publishForming = (
       id: string,
@@ -2460,6 +2856,10 @@ function startHarnessRun({
     const durationMs = Date.now() - run.startedAt
 
     try {
+      if (run.batchReplaced) {
+        if (textId) publish(run, { type: "text-end", id: textId })
+        return
+      }
       if (textId) publish(run, { type: "text-end", id: textId })
       if (failure) publish(run, { type: "error", errorText: failure })
       const spent = harnessTurnValues(usage)

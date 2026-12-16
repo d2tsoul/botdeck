@@ -522,6 +522,9 @@ function ChatSession({
   )
 
   const lastErrorRef = React.useRef<Error | undefined>(undefined)
+  const batchedRestartRef = React.useRef(false)
+  const batchSeqRef = React.useRef(0)
+  const [reattaching, setReattaching] = React.useState(false)
 
   const {
     messages,
@@ -539,9 +542,11 @@ function ChatSession({
     transport,
     resume: true,
     onError: (err) => {
+      if (batchedRestartRef.current) return
       lastErrorRef.current = err
     },
     onFinish: ({ isError }) => {
+      if (batchedRestartRef.current) return
       const turnError = isError ? lastErrorRef.current : undefined
       lastErrorRef.current = undefined
       // Keep the optimistic user message in place when a turn is refused with
@@ -621,14 +626,40 @@ function ChatSession({
   }) => {
     const id = crypto.randomUUID()
     setSteers((queued) => [...queued, { id, text, images, after: messages.length }])
-    const status = await fetch(api, {
+    const response = await fetch(api, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, text, images }),
-    })
-      .then((response) => response.status)
-      .catch(() => 0)
-    if (status >= 200 && status < 300) return true
+    }).catch(() => null)
+    const status = response?.status ?? 0
+    if (status >= 200 && status < 300) {
+      const data = (await response?.json().catch(() => null)) as {
+        batched?: boolean
+      } | null
+      if (data?.batched) {
+        const seq = ++batchSeqRef.current
+        batchedRestartRef.current = true
+        setReattaching(true)
+        try {
+          await stop()
+          clearError()
+          if (batchSeqRef.current !== seq) return true
+          const saved = await threadMessages(threadId).catch(() => null)
+          if (batchSeqRef.current !== seq) return true
+          if (saved) setMessages(saved as XirynMessage[])
+          batchedRestartRef.current = false
+          await resumeStream()
+        } catch {
+          // Server already saved the batched user message; stay quiet
+        } finally {
+          if (batchSeqRef.current === seq) {
+            batchedRestartRef.current = false
+            setReattaching(false)
+          }
+        }
+      }
+      return true
+    }
     setSteers((queued) => queued.filter((old) => old.id !== id))
     if (status === 409) return send(text, images)
     toast.add({
@@ -646,7 +677,7 @@ function ChatSession({
     onMessagesChange(messages)
   }, [threadId, messages, onMessagesChange])
 
-  const busy = chatStatus === "submitted" || chatStatus === "streaming"
+  const busy = chatStatus === "submitted" || chatStatus === "streaming" || reattaching
 
   // Catch up with turns started elsewhere (Telegram, routine, another tab)
   const { listen } = useNotifications()
@@ -658,7 +689,7 @@ function ChatSession({
     () =>
       listen((event) => {
         if (event.type !== "turn-started" || event.threadId !== threadId) return
-        if (busyRef.current) return
+        if (busyRef.current || batchedRestartRef.current) return
         void threadMessages(threadId)
           .then((saved) => {
             setMessages(saved as XirynMessage[])
@@ -943,8 +974,9 @@ function ChatSession({
           onLoadOlder={hasOlder ? loadOlder : undefined}
           messages={messages}
           members={members}
-          status={chatStatus}
+          status={reattaching && chatStatus === "ready" ? "submitted" : chatStatus}
           isSquad={kind === "squad"}
+          pendingCount={pendingSteers.length}
           empty={<EmptyThread props={props} activeWorker={activeWorker} onPick={send} />}
           footer={
             pendingSteers.length > 0 ? (

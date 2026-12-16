@@ -328,12 +328,14 @@ describe.skipIf(process.platform === "win32")(
     const pathBefore = process.env.PATH
     const idleBefore = process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
     const sideAfterBefore = process.env.XIRYN_SIDE_REPLY_AFTER_MS
+    const batchMsBefore = process.env.XIRYN_STEER_BATCH_MS
 
     beforeEach(() => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), "side-reply-"))
       process.env.PATH = `${dir}${path.delimiter}${pathBefore ?? ""}`
       process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = "50"
       process.env.XIRYN_SIDE_REPLY_AFTER_MS = "120"
+      process.env.XIRYN_STEER_BATCH_MS = "0"
       clearHarnessBinaryCache()
       current.conn = openTestDb()
       const agent = current.conn.db
@@ -369,6 +371,8 @@ describe.skipIf(process.platform === "win32")(
       else process.env.XIRYN_CLAUDE_INPUT_IDLE_MS = idleBefore
       if (sideAfterBefore === undefined) delete process.env.XIRYN_SIDE_REPLY_AFTER_MS
       else process.env.XIRYN_SIDE_REPLY_AFTER_MS = sideAfterBefore
+      if (batchMsBefore === undefined) delete process.env.XIRYN_STEER_BATCH_MS
+      else process.env.XIRYN_STEER_BATCH_MS = batchMsBefore
       clearHarnessBinaryCache()
       fs.rmSync(dir, { recursive: true, force: true })
     })
@@ -1114,6 +1118,7 @@ describe.skipIf(process.platform === "win32")(
         "main session id to be saved"
       )
 
+      run.hasText = true
       steerRun(threadId, "ping", "s-silent")
       await waitFor(
         () =>
