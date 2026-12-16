@@ -42,7 +42,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import type { XirynMessage } from "@/lib/agent/tools"
+import type { SideReplyData, XirynMessage } from "@/lib/agent/tools"
 import {
   normalizeMarketSymbol,
   normalizeMarketWindow,
@@ -406,13 +406,35 @@ function steerOf(part: Part): { id?: string; text: string; images: SentImage[] }
   return { id: (part as { id?: string }).id, text: data.text, images }
 }
 
+function sideReplyOf(part: Part): SideReplyData | null {
+  if (part.type !== "data-side-reply") return null
+  const data = (part as { data?: Partial<SideReplyData> }).data
+  const id = typeof data?.id === "string" ? data.id : (part as { id?: string }).id
+  if (!id || typeof data?.text !== "string") return null
+  const status =
+    data.status === "streaming" || data.status === "done" || data.status === "error"
+      ? data.status
+      : "done"
+  return {
+    id,
+    status,
+    text: data.text,
+    ...(typeof data.error === "string" ? { error: data.error } : {}),
+  }
+}
+
 // What the person sent while the bot answered shows as their own message
 // where the bot read it: the reply splits there into text before, the
-// person's message, then the rest of the answer. Older saved replies carry
-// the same `data-steer` parts and read the same way.
+// person's message, any forked side-reply bubble, then the rest of the answer.
+// Older saved replies carry the same `data-steer` parts and read the same way.
 export function splitAtSteers(messages: readonly XirynMessage[]): XirynMessage[] {
   return messages.flatMap((message) => {
-    if (message.role !== "assistant" || !message.parts.some(steerOf)) return [message]
+    if (
+      message.role !== "assistant" ||
+      !message.parts.some((part) => steerOf(part) !== null || sideReplyOf(part) !== null)
+    ) {
+      return [message]
+    }
     const out: XirynMessage[] = []
     let parts: Part[] = []
     const flush = () => {
@@ -427,24 +449,43 @@ export function splitAtSteers(messages: readonly XirynMessage[]): XirynMessage[]
     }
     for (const part of message.parts) {
       const sent = steerOf(part)
-      if (sent === null) {
-        parts.push(part)
+      if (sent !== null) {
+        flush()
+        out.push({
+          id: sent.id ?? `${message.id}:${out.length}`,
+          role: "user",
+          parts: [
+            ...(sent.text ? [{ type: "text" as const, text: sent.text }] : []),
+            ...sent.images.map((image) => ({
+              type: "file" as const,
+              url: image.url,
+              mediaType: image.mediaType ?? "image/png",
+            })),
+          ],
+          metadata: { createdAt: messageCreatedAt(message)?.toISOString() },
+        } as XirynMessage)
         continue
       }
-      flush()
-      out.push({
-        id: sent.id ?? `${message.id}:${out.length}`,
-        role: "user",
-        parts: [
-          ...(sent.text ? [{ type: "text" as const, text: sent.text }] : []),
-          ...sent.images.map((image) => ({
-            type: "file" as const,
-            url: image.url,
-            mediaType: image.mediaType ?? "image/png",
-          })),
-        ],
-        metadata: { createdAt: messageCreatedAt(message)?.toISOString() },
-      } as XirynMessage)
+      const side = sideReplyOf(part)
+      if (side !== null) {
+        flush()
+        const sideParts: Part[] = []
+        if (side.text.trim()) {
+          sideParts.push({ type: "text" as const, text: side.text })
+        }
+        if (side.error) {
+          sideParts.push(part)
+        }
+        out.push({
+          ...message,
+          id: `${side.id}:side-reply`,
+          role: "assistant",
+          parts: sideParts,
+          metadata: { ...message.metadata, sideReply: true },
+        } as XirynMessage)
+        continue
+      }
+      parts.push(part)
     }
     flush()
     return out
@@ -937,6 +978,19 @@ function Parts({
             </Bubble>
           )
         }
+        const sideReply = sideReplyOf(part)
+        if (sideReply?.error) {
+          return (
+            <Bubble key={index} kind="text">
+              <p
+                data-side-reply="error"
+                className="text-[13px] leading-[var(--message-leading)] text-muted-foreground"
+              >
+                {sideReply.error}
+              </p>
+            </Bubble>
+          )
+        }
         if (part.type === "reasoning") {
           if (!part.text.trim() && !(streaming && isLast && part.state === "streaming")) {
             return null
@@ -1061,6 +1115,8 @@ export function hasVisibleContent(message: XirynMessage, streaming = false): boo
     if (part.type === "reasoning")
       return part.text.trim() !== "" || (streaming && part.state === "streaming")
     if (part.type === "file" || part.type.startsWith("tool-")) return true
+    const sideReply = sideReplyOf(part)
+    if (sideReply) return Boolean(sideReply.error)
     const forming = imageFormingOf(part)
     return (
       (forming?.status === "done" && !!forming.url) ||
@@ -1104,7 +1160,10 @@ export function AgentMessage({
   const parts = segments(message, members)
 
   return (
-    <div className="flex flex-col items-start gap-3">
+    <div
+      data-side-reply={message.metadata?.sideReply ? "true" : undefined}
+      className="flex flex-col items-start gap-3"
+    >
       <div className={BOT_STACK_CLASS}>
         {parts.map((segment, i) => (
           <React.Fragment key={i}>

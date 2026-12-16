@@ -990,11 +990,24 @@ export type XirynMetadata = {
     action: "approved" | "declined" | "taken-over" | "provided"
     summary: string
   }
+  // Set on an assistant message saved from a side reply
+  sideReply?: boolean
+}
+
+export type SideReplyData = {
+  id: string
+  status: "streaming" | "done" | "error"
+  text: string
+  error?: string
 }
 
 // Data parts a message can carry. `steer`: what the person sent while the
-// bot worked, at the point the bot read it.
-export type XirynDataTypes = UIDataTypes & { steer: { id: string; text: string } }
+// bot worked, at the point the bot read it. `side-reply`: a forked answer
+// streamed right after an unread steer while the main turn stays busy.
+export type XirynDataTypes = UIDataTypes & {
+  steer: { id: string; text: string }
+  "side-reply": SideReplyData
+}
 
 export type XirynMessage = UIMessage<
   XirynMetadata,

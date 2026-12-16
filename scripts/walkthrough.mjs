@@ -21,6 +21,12 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import {
+  installStubClaudeBin,
+  STUB_CLAUDE_FINAL_TEXT,
+  STUB_CLAUDE_SIDE_REPLY_TEXT,
+  STUB_CLAUDE_START_TEXT,
+} from "./walkthrough-stub-claude.mjs"
 import { STUB_FINAL_TEXT, STUB_MODEL, startStubModel } from "./walkthrough-stub-model.mjs"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -75,11 +81,14 @@ export async function makeTempDirs() {
   const userDataDir = await fs.promises.mkdtemp(
     path.join(os.tmpdir(), "ghost-walkthrough-profile-")
   )
-  return { dataDir, userDataDir }
+  const stubBinDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), "ghost-walkthrough-bin-")
+  )
+  return { dataDir, userDataDir, stubBinDir }
 }
 
-export function removeTempDirs({ dataDir, userDataDir } = {}) {
-  for (const dir of [dataDir, userDataDir]) {
+export function removeTempDirs({ dataDir, userDataDir, stubBinDir } = {}) {
+  for (const dir of [dataDir, userDataDir, stubBinDir]) {
     if (dir) fs.rmSync(dir, { recursive: true, force: true })
   }
 }
@@ -87,20 +96,26 @@ export function removeTempDirs({ dataDir, userDataDir } = {}) {
 // The env Ghost is launched with: only the temp folders, the free port and
 // the stub model; any desktop smoke flag from the shell is dropped
 export function walkthroughEnv(
-  { dataDir, userDataDir, port, stubUrl },
+  { dataDir, userDataDir, stubBinDir, port, stubUrl },
   base = process.env
 ) {
   const env = { ...base }
   delete env.BOTDECK_ELECTRON_SMOKE
+  delete env.GHOST_SIMULATE_SIGNED_OUT_HARNESSES
+  const pathValue = stubBinDir
+    ? `${stubBinDir}${path.delimiter}${env.PATH ?? ""}`
+    : env.PATH
   return {
     ...env,
+    ...(pathValue !== undefined ? { PATH: pathValue } : {}),
     XIRYN_DATA_DIR: dataDir,
     XIRYN_USER_DATA_DIR: userDataDir,
     XIRYN_PORT: String(port),
     XIRYN_WALKTHROUGH: "1",
+    XIRYN_SIDE_REPLY_AFTER_MS: "1000",
+    XIRYN_CLAUDE_INPUT_IDLE_MS: "200",
     CUSTOM_BASE_URL: stubUrl,
     CUSTOM_API_KEY: "walkthrough",
-    GHOST_SIMULATE_SIGNED_OUT_HARNESSES: "claude",
   }
 }
 
@@ -1063,6 +1078,9 @@ function buildSteps(ctx) {
     {
       name: "chat-sign-in",
       run: async () => {
+        if (ctx.stubClaude?.signedOutFlag) {
+          fs.writeFileSync(ctx.stubClaude.signedOutFlag, "1")
+        }
         await page.goto(`${baseUrl}/a/${ctx.agentId}`)
         await testId(page, "composer-input").waitFor()
         await page.getByRole("button", { name: "Select model" }).click()
@@ -1101,6 +1119,66 @@ function buildSteps(ctx) {
       },
       // Put the stub model back once the screenshot is taken so later steps are unchanged
       after: async () => {
+        if (ctx.stubClaude?.signedOutFlag) {
+          fs.rmSync(ctx.stubClaude.signedOutFlag, { force: true })
+        }
+        await page.evaluate(
+          (id) => localStorage.removeItem(`ghost:model:${id}`),
+          ctx.agentId
+        )
+      },
+    },
+    {
+      name: "answer-while-working",
+      run: async () => {
+        if (ctx.stubClaude?.signedOutFlag) {
+          fs.rmSync(ctx.stubClaude.signedOutFlag, { force: true })
+        }
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.rmSync(ctx.stubClaude.releaseMainFlag, { force: true })
+        }
+        await page.goto(`${baseUrl}/a/${ctx.agentId}`)
+        await testId(page, "composer-input").waitFor()
+        await page.getByRole("button", { name: "Select model" }).click()
+        await page.getByRole("menuitem", { name: /Claude Opus 5\.5/ }).click()
+        await send("Start the long build.")
+        await testId(page, "composer-stop").first().waitFor({ timeout: 10_000 })
+        await waitFor(
+          async () => (await page.getByText(STUB_CLAUDE_START_TEXT).count()) >= 1,
+          { timeoutMs: 10_000, what: "initial Claude Code output" }
+        )
+        const midPrompt = "Quick question while the build runs?"
+        await send(midPrompt, { viaEnter: true })
+        await waitFor(
+          async () => (await page.getByText(STUB_CLAUDE_SIDE_REPLY_TEXT).count()) >= 1,
+          { timeoutMs: 10_000, what: "side-reply bubble while main turn is busy" }
+        )
+        assert(
+          await testId(page, "composer-stop").first().isVisible(),
+          "composer-stop was not visible while side-reply bubble streamed"
+        )
+        const indicatorCount = await testId(page, "bot-thinking").count()
+        assert(
+          indicatorCount === 1,
+          `expected 1 bot-thinking indicator during side reply, found ${indicatorCount}`
+        )
+        await captureWindow(
+          electronApp,
+          path.join(ctx.outDir, "answer-while-working.png")
+        )
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.writeFileSync(ctx.stubClaude.releaseMainFlag, "1")
+        }
+        await waitFor(
+          async () => (await page.getByText(STUB_CLAUDE_FINAL_TEXT).count()) >= 1,
+          { timeoutMs: 15_000, what: "main Claude Code turn to finish" }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+      },
+      after: async () => {
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.rmSync(ctx.stubClaude.releaseMainFlag, { force: true })
+        }
         await page.evaluate(
           (id) => localStorage.removeItem(`ghost:model:${id}`),
           ctx.agentId
@@ -1230,6 +1308,7 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
       )
     }
     dirs = await makeTempDirs()
+    ctx.stubClaude = installStubClaudeBin(dirs.stubBinDir)
     stub = await startStubModel()
     port = await freePort()
     ctx.baseUrl = `http://127.0.0.1:${port}`

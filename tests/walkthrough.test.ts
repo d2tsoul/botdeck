@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -19,6 +20,10 @@ import {
   walkthroughEnv,
   // @ts-expect-error -- plain ESM script, no type declarations
 } from "../scripts/walkthrough.mjs"
+import {
+  installStubClaudeBin,
+  // @ts-expect-error -- plain ESM script, no type declarations
+} from "../scripts/walkthrough-stub-claude.mjs"
 import {
   STUB_CHUNK_DELAY_MS,
   STUB_FINAL_TEXT,
@@ -390,43 +395,51 @@ describe("scripts/walkthrough.mjs", () => {
     expect(MAIN_ENTRY).toBe(path.join(ROOT, "electron", "main.mjs"))
   })
 
-  it("makes two fresh temp folders, never data/", async () => {
+  it("makes fresh temp folders, never data/", async () => {
     const dirs = await makeTempDirs()
     try {
       const tmp = fs.realpathSync(os.tmpdir())
-      for (const dir of [dirs.dataDir, dirs.userDataDir]) {
+      for (const dir of [dirs.dataDir, dirs.userDataDir, dirs.stubBinDir]) {
         expect(fs.realpathSync(dir).startsWith(tmp + path.sep)).toBe(true)
         expect(fs.readdirSync(dir)).toEqual([])
         expect(path.relative(ROOT, dir).startsWith("..")).toBe(true)
       }
-      expect(dirs.dataDir).not.toBe(dirs.userDataDir)
+      expect(new Set([dirs.dataDir, dirs.userDataDir, dirs.stubBinDir]).size).toBe(3)
     } finally {
       removeTempDirs(dirs)
     }
     expect(fs.existsSync(dirs.dataDir)).toBe(false)
     expect(fs.existsSync(dirs.userDataDir)).toBe(false)
+    expect(fs.existsSync(dirs.stubBinDir)).toBe(false)
   })
 
-  it("passes the temp folders, port and stub to Ghost and drops the smoke flag", () => {
+  it("passes the temp folders, stub claude bin on PATH, port and stub to Ghost and drops the smoke flag", () => {
     const env = walkthroughEnv(
       {
         dataDir: "/tmp/ghost-walkthrough-data-x",
         userDataDir: "/tmp/ghost-walkthrough-profile-x",
+        stubBinDir: "/tmp/ghost-walkthrough-bin-x",
         port: 51234,
         stubUrl: "http://127.0.0.1:40000/v1",
       },
-      { PATH: "/bin", XIRYN_DATA_DIR: "data", BOTDECK_ELECTRON_SMOKE: "1" }
+      {
+        PATH: "/bin",
+        XIRYN_DATA_DIR: "data",
+        BOTDECK_ELECTRON_SMOKE: "1",
+        GHOST_SIMULATE_SIGNED_OUT_HARNESSES: "claude",
+      }
     )
     expect(env).toMatchObject({
-      PATH: "/bin",
+      PATH: `/tmp/ghost-walkthrough-bin-x${path.delimiter}/bin`,
       XIRYN_DATA_DIR: "/tmp/ghost-walkthrough-data-x",
       XIRYN_USER_DATA_DIR: "/tmp/ghost-walkthrough-profile-x",
       XIRYN_PORT: "51234",
       XIRYN_WALKTHROUGH: "1",
+      XIRYN_SIDE_REPLY_AFTER_MS: "1000",
       CUSTOM_BASE_URL: "http://127.0.0.1:40000/v1",
-      GHOST_SIMULATE_SIGNED_OUT_HARNESSES: "claude",
     })
     expect(env.BOTDECK_ELECTRON_SMOKE).toBeUndefined()
+    expect(env.GHOST_SIMULATE_SIGNED_OUT_HARNESSES).toBeUndefined()
   })
 
   it("never names the repo's data folder", () => {
@@ -648,4 +661,36 @@ describe("walkthrough steps match the app", () => {
     expect(script).toContain("chat-sign-in.png")
     expect(script).toContain("Sign in to Claude Code")
   })
+
+  it("includes answer-while-working step asserting side-reply while composer-stop and one bot-thinking show", () => {
+    const idx = script.indexOf('name: "answer-while-working"')
+    expect(idx).toBeGreaterThan(-1)
+    const step = script.slice(idx, script.indexOf('name: "error-copy"'))
+    expect(step).toContain("STUB_CLAUDE_SIDE_REPLY_TEXT")
+    expect(step).toContain('testId(page, "composer-stop")')
+    expect(step).toContain('testId(page, "bot-thinking")')
+    expect(step).toContain("indicatorCount === 1")
+    expect(step).toContain("answer-while-working.png")
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "walkthrough stub claude toggles auth status via its flag file",
+    () => {
+      const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "stub-claude-test-"))
+      try {
+        const stub = installStubClaudeBin(binDir)
+        const signedIn = JSON.parse(
+          execFileSync(stub.wrapper, ["auth", "status", "--json"], { encoding: "utf8" })
+        )
+        expect(signedIn).toEqual({ loggedIn: true, subscriptionType: "max" })
+        fs.writeFileSync(stub.signedOutFlag, "1")
+        const signedOut = JSON.parse(
+          execFileSync(stub.wrapper, ["auth", "status", "--json"], { encoding: "utf8" })
+        )
+        expect(signedOut).toEqual({ loggedIn: false })
+      } finally {
+        fs.rmSync(binDir, { recursive: true, force: true })
+      }
+    }
+  )
 })
