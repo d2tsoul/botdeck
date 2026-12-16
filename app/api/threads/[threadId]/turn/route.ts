@@ -131,16 +131,25 @@ export async function PATCH(
   const { text, id, images = [] } = parsed.data
   if (!images.every(isUploadedPicturePart)) return fail("Unsupported attachment.")
   if (!text && images.length === 0) return fail("Message is empty.")
-  const steer = steerRun(
-    threadId,
-    text,
-    id,
-    images.map((image) => ({
-      type: "file" as const,
-      mediaType: image.mediaType as string,
-      url: image.url as string,
-    }))
-  )
+  let steer: ReturnType<typeof steerRun>
+  try {
+    steer = steerRun(
+      threadId,
+      text,
+      id,
+      images.map((image) => ({
+        type: "file" as const,
+        mediaType: image.mediaType as string,
+        url: image.url as string,
+      }))
+    )
+  } catch (error) {
+    console.error("[xiryn] could not save steer:", error)
+    return fail(
+      error instanceof Error ? error.message : "Couldn't save your message.",
+      500
+    )
+  }
   if (!steer) return fail("No turn is running.", 409)
   // held: it waits for this answer to end before the bot sees it
   return Response.json({ queued: true, id: steer.id, held: steer.held }, { status: 202 })

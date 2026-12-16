@@ -629,7 +629,13 @@ function ChatSession({
     if (status >= 200 && status < 300) return true
     setSteers((queued) => queued.filter((old) => old.id !== id))
     if (status === 409) return send(text, images)
-    toast.add({ type: "error", title: "Couldn't send the message. Try again." })
+    toast.add({
+      type: "error",
+      title:
+        status >= 500
+          ? "Couldn't save your message. Try again."
+          : "Couldn't send the message. Try again.",
+    })
     return false
   }
 

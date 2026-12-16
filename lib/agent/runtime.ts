@@ -14,12 +14,13 @@ import {
 import fs from "node:fs"
 import path from "node:path"
 
-import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { DATA_DIR, db } from "@/db"
 import {
   messages,
+  pendingSteers,
   squadMembers,
   threads,
   turns,
@@ -217,15 +218,15 @@ export function placeSteers(
 }
 
 const globalForRuns = globalThis as unknown as { __xirynRuns?: Map<string, Run> }
-const runs = (globalForRuns.__xirynRuns ??= new Map<string, Run>())
+const runs = () => (globalForRuns.__xirynRuns ??= new Map<string, Run>())
 
 export function getActiveRun(threadId: string) {
-  const run = runs.get(threadId)
+  const run = runs().get(threadId)
   return run && !run.done ? run : undefined
 }
 
 export function activeThreadIds() {
-  return [...runs.values()].filter((run) => !run.done).map((run) => run.threadId)
+  return [...runs().values()].filter((run) => !run.done).map((run) => run.threadId)
 }
 
 // Replays what the run has produced so far, then follows it live
@@ -301,6 +302,24 @@ export function steerRun(
     }
   }
   const steer: Steer = images.length > 0 ? { id, text, images } : { id, text }
+  // Persist before queuing in memory so a restart before the bot reads it
+  // never drops the message. If this throws, nothing is queued in memory.
+  const inserted = db
+    .insert(pendingSteers)
+    .values({
+      id: steer.id,
+      threadId,
+      text: steer.text,
+      images: images.length > 0 ? images : null,
+      agentId: run.next.agentId,
+      model: run.next.model,
+      effort: run.next.effort,
+    })
+    .onConflictDoNothing({ target: pendingSteers.id })
+    .run()
+  if (inserted.changes === 0) {
+    return { ...steer, held: false }
+  }
   logSteer(run, "queued", id, ` harness=${run.harness ?? "api"}`)
   const reason = pushSteer(run, steer)
   if (reason === null && run.harness === "claude") {
@@ -311,6 +330,59 @@ export function steerRun(
     if (reason) logSteer(run, "held", id, ` reason=${reason}`)
   }
   return { ...steer, held: reason !== null && reason !== "no-push-yet" }
+}
+
+function markSteersRead(steers: readonly Steer[]) {
+  if (steers.length === 0) return
+  const ids = steers.map((steer) => steer.id)
+  try {
+    db.update(pendingSteers)
+      .set({ readAt: new Date() })
+      .where(inArray(pendingSteers.id, ids))
+      .run()
+  } catch (error) {
+    console.error("[xiryn] steering: couldn't mark steers read:", error)
+  }
+}
+
+async function dispatchSteersToNextTurn({
+  threadId,
+  steers,
+  next,
+}: {
+  threadId: string
+  steers: readonly Steer[]
+  next: Run["next"]
+}) {
+  if (steers.length === 0) return
+  const steerIds = steers.map((steer) => steer.id)
+  const { text, images } = joinSteers(steers)
+  const message: XirynMessage = {
+    id: nanoid(),
+    role: "user",
+    parts: [...(text ? [{ type: "text" as const, text }] : []), ...images],
+  }
+  try {
+    await startTurn({ threadId, message, ...next, settledSteerIds: steerIds })
+  } catch (error) {
+    console.error("[xiryn] steering: the follow-up turn didn't start:", error)
+    // Kept as a message, unless the turn saved it before failing
+    try {
+      db.transaction((tx) => {
+        const exists = tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(eq(messages.id, message.id))
+          .get()
+        if (!exists) {
+          saveMessage(threadId, message, new Date(), tx)
+        }
+        tx.delete(pendingSteers).where(inArray(pendingSteers.id, steerIds)).run()
+      })
+    } catch (saveError) {
+      console.error("[xiryn] steering: couldn't save leftover steering:", saveError)
+    }
+  }
 }
 
 // Ends steering for a run, however it ended (completed, failed or stopped).
@@ -324,24 +396,100 @@ export function settleSteers(run: Run) {
     const left = [...run.sent.splice(0), ...run.steers.splice(0)]
     if (left.length === 0) return
     logSteer(run, "settled", left.map((steer) => steer.id).join(","), " into=next-turn")
-    const { text, images } = joinSteers(left)
-    const message: XirynMessage = {
-      id: nanoid(),
-      role: "user",
-      parts: [...(text ? [{ type: "text" as const, text }] : []), ...images],
-    }
-    startTurn({ threadId: run.threadId, message, ...run.next }).catch((error) => {
-      console.error("[xiryn] steering: the follow-up turn didn't start:", error)
-      // Kept as a message, unless the turn saved it before failing
-      try {
-        if (!loadMessages(run.threadId).some((saved) => saved.id === message.id)) {
-          saveMessage(run.threadId, message)
-        }
-      } catch (saveError) {
-        console.error("[xiryn] steering: couldn't save leftover steering:", saveError)
-      }
+    void dispatchSteersToNextTurn({
+      threadId: run.threadId,
+      steers: left,
+      next: run.next,
     })
   }, 0)
+}
+
+// Recovers any steering rows left in pending_steers after a restart or crash.
+// Read rows not yet in any saved message become plain user messages (never
+// re-sent to the bot). Unread rows are joined oldest-first and dispatched
+// through the same next-turn path as settleSteers().
+export async function recoverSteers(): Promise<void> {
+  const rows = db
+    .select()
+    .from(pendingSteers)
+    .orderBy(asc(pendingSteers.createdAt), asc(sql`rowid`))
+    .all()
+  if (rows.length === 0) return
+
+  const byThread = new Map<string, (typeof rows)[number][]>()
+  for (const row of rows) {
+    const group = byThread.get(row.threadId)
+    if (group) group.push(row)
+    else byThread.set(row.threadId, [row])
+  }
+
+  for (const [threadId, threadRows] of byThread) {
+    try {
+      const readRows = threadRows.filter((row) => row.readAt !== null)
+      const unreadRows = threadRows.filter((row) => row.readAt === null)
+
+      if (readRows.length > 0) {
+        const saved = loadMessages(threadId)
+        const hasSteer = (id: string) =>
+          saved.some(
+            (message) =>
+              message.id === id ||
+              message.parts.some(
+                (part) =>
+                  part.type === "data-steer" &&
+                  ((part as { id?: unknown }).id === id ||
+                    (part.data as { id?: unknown } | undefined)?.id === id)
+              )
+          )
+        db.transaction((tx) => {
+          for (const row of readRows) {
+            if (hasSteer(row.id)) continue
+            const images = row.images ?? []
+            const message: XirynMessage = {
+              id: row.id,
+              role: "user",
+              parts: [
+                ...(row.text ? [{ type: "text" as const, text: row.text }] : []),
+                ...images,
+              ],
+            }
+            saveMessage(threadId, message, row.createdAt, tx)
+          }
+          tx.delete(pendingSteers)
+            .where(
+              inArray(
+                pendingSteers.id,
+                readRows.map((row) => row.id)
+              )
+            )
+            .run()
+        })
+      }
+
+      if (unreadRows.length > 0) {
+        const steers: Steer[] = unreadRows.map((row) => ({
+          id: row.id,
+          text: row.text,
+          ...(row.images?.length ? { images: row.images } : {}),
+        }))
+        const last = unreadRows[unreadRows.length - 1]
+        await dispatchSteersToNextTurn({
+          threadId,
+          steers,
+          next: {
+            agentId: last.agentId,
+            model: last.model,
+            effort: (last.effort as EffortLevel | null) ?? null,
+          },
+        })
+      }
+    } catch (error) {
+      console.error(
+        `[xiryn] steering: couldn't recover steers for thread ${threadId}:`,
+        error
+      )
+    }
+  }
 }
 
 export function stopRun(threadId: string) {
@@ -392,7 +540,7 @@ function finish(run: Run) {
   }
   // Late reconnects get a 204 and read the saved message instead
   setTimeout(() => {
-    if (runs.get(run.threadId) === run) runs.delete(run.threadId)
+    if (runs().get(run.threadId) === run) runs().delete(run.threadId)
   }, 30_000)
 }
 
@@ -474,8 +622,14 @@ export function loadMessages(
   )
 }
 
-function saveMessage(threadId: string, message: XirynMessage, createdAt = new Date()) {
-  db.insert(messages)
+function saveMessage(
+  threadId: string,
+  message: XirynMessage,
+  createdAt = new Date(),
+  conn: Pick<typeof db, "insert"> = db
+) {
+  conn
+    .insert(messages)
     .values({
       id: message.id,
       threadId,
@@ -534,9 +688,21 @@ export function replyMessages(reply: XirynMessage): XirynMessage[] {
 
 function saveReply(threadId: string, reply: XirynMessage) {
   const at = Date.now()
-  replyMessages(reply).forEach((message, index) =>
-    saveMessage(threadId, message, new Date(at + index))
-  )
+  const rows = replyMessages(reply)
+  const steerIds = reply.parts.flatMap((part) => {
+    if (part.type !== "data-steer") return []
+    const id =
+      (part as { id?: unknown }).id ?? (part.data as { id?: unknown } | undefined)?.id
+    return typeof id === "string" && id.length > 0 ? [id] : []
+  })
+  db.transaction((tx) => {
+    rows.forEach((message, index) =>
+      saveMessage(threadId, message, new Date(at + index), tx)
+    )
+    if (steerIds.length > 0) {
+      tx.delete(pendingSteers).where(inArray(pendingSteers.id, steerIds)).run()
+    }
+  })
 }
 
 function textOf(message: XirynMessage) {
@@ -994,7 +1160,7 @@ function createRun(threadId: string, next: Run["next"]): Run {
     ended: new Promise<void>((resolve) => (end = resolve)),
     end: () => end(),
   }
-  runs.set(threadId, run)
+  runs().set(threadId, run)
   return run
 }
 
@@ -1006,6 +1172,7 @@ export async function startTurn({
   routine,
   model,
   effort,
+  settledSteerIds,
 }: {
   threadId: string
   message: XirynMessage
@@ -1015,6 +1182,8 @@ export async function startTurn({
   // The composer's pick for this turn only; the agent's saved model stays
   model?: string | null
   effort?: EffortLevel | null
+  // Pending steer rows settled into this user message, deleted in the same tx
+  settledSteerIds?: string[]
 }) {
   if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
     throw new TurnError("This worker runs outside Ghost.", 409)
@@ -1053,17 +1222,22 @@ export async function startTurn({
   }
   const prompt = textOf(userMessage)
   const saveUserMessage = () => {
-    saveMessage(threadId, userMessage)
+    db.transaction((tx) => {
+      saveMessage(threadId, userMessage, new Date(), tx)
+      if (settledSteerIds && settledSteerIds.length > 0) {
+        tx.delete(pendingSteers).where(inArray(pendingSteers.id, settledSteerIds)).run()
+      }
+      tx.update(threads)
+        .set({
+          title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
+          preview: prompt.slice(0, 140),
+          activeAt: new Date(),
+        })
+        .where(eq(threads.id, threadId))
+        .run()
+    })
     // The person took the desktop back: the phone link has done its job
     if (userMessage.metadata?.handback) void closeTakeoverLink(first.id)
-    db.update(threads)
-      .set({
-        title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
-        preview: prompt.slice(0, 140),
-        activeAt: new Date(),
-      })
-      .where(eq(threads.id, threadId))
-      .run()
   }
   // Where this thread lives in the app, for notifications
   const href = thread.squadId
@@ -1321,6 +1495,7 @@ export async function startTurn({
         // in the history of every step after it
         const steers = run.steers.splice(0)
         if (steers.length > 0) {
+          markSteersRead(steers)
           const { text, images } = joinSteers(steers)
           steered.push({
             step: stepNumber,
@@ -1704,6 +1879,7 @@ function startHarnessRun({
     let pieceText = ""
     // Ends the text so far and shows the steering the agent just read
     const markRead = (steers: Steer[]) => {
+      markSteersRead(steers)
       if (textId) publish(run, { type: "text-end", id: textId })
       textId = null
       pieces.push({ kind: "text", text: pieceText })
