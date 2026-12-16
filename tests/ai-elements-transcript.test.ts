@@ -201,4 +201,33 @@ describe("AI Elements transcript migration", () => {
     expect(done).toContain("text-ok")
     expect(done).toContain("120ms")
   })
+
+  it("does not auto-close Reasoning when defaultOpen={false} is passed", () => {
+    const reasoningSrc = read("components/ai-elements/reasoning.tsx")
+    const autoCloseBlock = reasoningSrc.slice(
+      reasoningSrc.indexOf("// Auto-close when streaming ends"),
+      reasoningSrc.indexOf("const handleOpenChange")
+    )
+    expect(autoCloseBlock).toContain("!isExplicitlyClosed")
+    const transcriptSrc = read("components/thread/transcript.tsx")
+    expect(transcriptSrc).toContain("defaultOpen={false}")
+  })
+
+  it("preserves shell prompt/exit colors and fs_list directory colors inside CodeBlock containers", () => {
+    const toolCallSrc = read("components/thread/tool-call.tsx")
+    const shellBlock = toolCallSrc.slice(
+      toolCallSrc.indexOf('case "shell":'),
+      toolCallSrc.indexOf('case "fs_read":')
+    )
+    expect(shellBlock).toContain("text-rigel select-none")
+    expect(shellBlock).toContain('output.exitCode === 0 ? "text-ok" : "text-destructive"')
+    expect(shellBlock).toContain("<ToolCode")
+
+    const fsListBlock = toolCallSrc.slice(
+      toolCallSrc.indexOf('case "fs_list":'),
+      toolCallSrc.indexOf('case "screen_capture":')
+    )
+    expect(fsListBlock).toContain("<CodeBlockContainer")
+    expect(fsListBlock).toContain('entry.dir ? "text-rigel" : undefined')
+  })
 })

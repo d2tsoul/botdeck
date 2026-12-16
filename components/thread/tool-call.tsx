@@ -32,7 +32,11 @@ import {
   SquareCheckIcon,
 } from "lucide-react"
 
-import { CodeBlock, type CodeBlockLanguage } from "@/components/ai-elements/code-block"
+import {
+  CodeBlock,
+  CodeBlockContainer,
+  type CodeBlockLanguage,
+} from "@/components/ai-elements/code-block"
 import { Loader } from "@/components/ai-elements/loader"
 import {
   Tool,
@@ -223,12 +227,42 @@ function Details({ part }: { part: ToolPart }) {
     case "shell":
       return (
         <div className="flex flex-col gap-2">
-          <ToolCode code={`$ ${str(input.command)}`} language="bash" />
-          {output && (
+          <div className="flex items-start rounded-md border bg-background/70">
+            <span className="py-2 pl-3 font-mono text-[11.5px] leading-relaxed text-rigel select-none">
+              $
+            </span>
             <ToolCode
-              code={`${str(output.output) || "(no output)"}\nexit ${String(output.exitCode)}`}
-              className={output.exitCode === 0 ? undefined : "border-destructive/30"}
+              code={str(input.command)}
+              language="bash"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent [&_pre]:pl-1.5"
             />
+          </div>
+          {output && (
+            <div
+              className={cn(
+                "overflow-hidden rounded-md border bg-background/70",
+                output.exitCode === 0 ? undefined : "border-destructive/30"
+              )}
+            >
+              {str(output.output) ? (
+                <ToolCode
+                  code={str(output.output)}
+                  className="rounded-none border-0 bg-transparent [&_pre]:pb-1"
+                />
+              ) : (
+                <div className="px-3 pt-2 pb-1 font-mono text-[11.5px] leading-relaxed text-muted-foreground">
+                  (no output)
+                </div>
+              )}
+              <div
+                className={cn(
+                  "px-3 pb-2 font-mono text-[11.5px] leading-relaxed",
+                  output.exitCode === 0 ? "text-ok" : "text-destructive"
+                )}
+              >
+                exit {String(output.exitCode)}
+              </div>
+            </div>
           )}
         </div>
       )
@@ -238,13 +272,24 @@ function Details({ part }: { part: ToolPart }) {
       return <ToolCode code={str(input.content)} />
     case "fs_list":
       return output ? (
-        <ToolCode
-          code={(output.entries as { name: string; dir: boolean; size: number }[])
-            .map((entry) =>
-              entry.dir ? `${entry.name}/` : `${entry.name}  ${entry.size}b`
+        <CodeBlockContainer
+          language="text"
+          className="max-h-80 overflow-auto rounded-md border bg-background/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground/90"
+        >
+          {(output.entries as { name: string; dir: boolean; size: number }[]).map(
+            (entry) => (
+              <div key={entry.name} className="flex gap-3">
+                <span className={entry.dir ? "text-rigel" : undefined}>
+                  {entry.name}
+                  {entry.dir ? "/" : ""}
+                </span>
+                {!entry.dir && (
+                  <span className="text-muted-foreground">{entry.size}b</span>
+                )}
+              </div>
             )
-            .join("\n")}
-        />
+          )}
+        </CodeBlockContainer>
       ) : null
     case "screen_capture":
     case "screen_share":
