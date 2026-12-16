@@ -386,6 +386,19 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "first-run-setup",
+      run: async () => {
+        const shot = path.join(ctx.outDir, "first-run-setup.png")
+        assert(fs.existsSync(shot), "first-run-setup.png was not saved on fresh launch")
+        await page.goto(`${baseUrl}/`)
+        await page.waitForLoadState("domcontentloaded")
+        assert(
+          (await page.locator('[data-slot="first-run-setup"]').count()) === 0,
+          "first-run setup still appeared after bots were seeded"
+        )
+      },
+    },
+    {
       name: "sidebar-bots",
       run: async () => {
         await testId(page, "bot-item").filter({ hasText: BOT_NAME }).first().waitFor()
@@ -1495,6 +1508,9 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
       timeout: 120_000,
     })
     await page.waitForLoadState("domcontentloaded")
+    await page.locator('[data-slot="first-run-setup"]').waitFor({ timeout: 30_000 })
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
+    await captureWindow(electronApp, path.join(outDir, "first-run-setup.png"))
     Object.assign(ctx, await seed({ dataDir: dirs.dataDir, baseUrl: ctx.baseUrl }))
     await page.reload()
     await page.waitForLoadState("domcontentloaded")

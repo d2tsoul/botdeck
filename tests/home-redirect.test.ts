@@ -115,6 +115,8 @@ describe("home page wiring", () => {
     const page = read("app/(workspace)/page.tsx")
     expect(page).toContain("resolveHomeHref(db, rawView)")
     expect(page).toMatch(/if \(href\) redirect\(href\)/)
+    expect(page).toContain('getSetting("onboarding.setup")')
+    expect(page).toContain("<FirstRunSetup")
     expect(page).toContain("<EmptyWorkspace />")
     expect(page).not.toContain("BotDeckHome")
   })
