@@ -853,6 +853,17 @@ describe("bot reply bubble", () => {
     expect(bubble).toContain('data-testid="bot-thinking"')
   })
 
+  it("shows the typing bot's own picture inside the bubble while text streams", () => {
+    const out = render([{ type: "text", text: "Partial" }], {
+      streaming: true,
+      members: [{ ...members[0], avatarUrl: "/api/uploads/bot.png" }],
+    })
+    const bubble = bubbleOf(out)
+    expect(bubble).toContain('data-mode="typing"')
+    expect(bubble).toContain('src="/api/uploads/bot.png"')
+    expect(bubble).not.toContain('data-sticker="ghost"')
+  })
+
   it("renders a clickable picture inside the bubble", () => {
     const out = render([
       { type: "text", text: "Here it is" },

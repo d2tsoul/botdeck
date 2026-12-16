@@ -81,12 +81,13 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
 
   const members = React.useMemo<AgentLite[]>(
     () =>
-      nav.agents.map(({ id, name, role, glyph, model }) => ({
+      nav.agents.map(({ id, name, role, glyph, model, avatarUrl }) => ({
         id,
         name,
         role,
         glyph,
         model,
+        avatarUrl,
       })),
     [nav.agents]
   )

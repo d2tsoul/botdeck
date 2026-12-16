@@ -3,6 +3,8 @@
 import * as React from "react"
 import { motion, useReducedMotion } from "framer-motion"
 
+import { BotAvatar } from "@/components/glyph"
+
 // Ghost "A · Quiet" bot thinking sticker (docs/ghost-library.md): a neutral
 // grey sticker card while a bot works up to its first words, and a compact
 // typing pill while the reply streams. Monochrome, no blue, no emoji.
@@ -98,17 +100,21 @@ function GhostMascot({ size, reduce }: { size: number; reduce: boolean }) {
   )
 }
 
-// Every bot shares the same sticker; glyph stays accepted so callers need no change
+// The thinking card uses the shared Ghost sticker; the typing pill shows the
+// bot's own picture when it has one. glyph stays accepted so callers need no change
 export function BotThinkingSticker({
   botName,
+  avatarUrl,
   mode = "thinking",
 }: {
   botName?: string
   glyph?: string | null
+  avatarUrl?: string | null
   mode?: BotThinkingMode
 }) {
   const reduce = useReducedMotion() ?? false
   const name = botName?.trim() || "Ghost"
+  const picture = avatarUrl?.trim()
 
   if (mode === "typing") {
     return (
@@ -122,7 +128,11 @@ export function BotThinkingSticker({
         transition={{ duration: 0.2, ease: EASE }}
         className="inline-flex items-center gap-2 self-start rounded-full bg-[var(--surface)] px-3 py-1.5 font-[Helvetica_Neue,Helvetica,Arial,sans-serif] text-[12px] text-[var(--ink-muted)]"
       >
-        <GhostMascot size={20} reduce={reduce} />
+        {picture ? (
+          <BotAvatar name={name} avatarUrl={picture} className="shrink-0" />
+        ) : (
+          <GhostMascot size={32} reduce={reduce} />
+        )}
         <span>{name} is typing</span>
         <Dots reduce={reduce} />
       </motion.div>

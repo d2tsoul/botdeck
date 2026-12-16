@@ -25,6 +25,7 @@ export function ThreadPage({
     role: agent.role,
     glyph: agent.glyph,
     model: agent.model,
+    avatarUrl: agent.avatarUrl,
   }))
 
   const ownerView = isAgent
