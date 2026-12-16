@@ -24,6 +24,7 @@ import { Glyph, SquadGlyph } from "@/components/glyph"
 import { IssueView } from "@/components/issues/issue-view"
 import type { CreateActionId } from "@/components/ghost/create-menu"
 import { HarnessInstallCard } from "@/components/ghost/harness-install-card"
+import { HarnessSignInCard } from "@/components/ghost/harness-sign-in-card"
 import { OPEN_ISSUES_EVENT } from "@/components/ghost/task-card"
 import { VoiceCallBar, type VoiceCallResult } from "@/components/ghost/voice-call-bar"
 import {
@@ -61,8 +62,10 @@ import {
   DEFAULT_EFFORT,
   HARNESS_INSTALL_INFO,
   isEffortLevel,
+  isHarnessId,
   labelForModelSpec,
   type EffortLevel,
+  type HarnessStatusEntry,
 } from "@/lib/harnesses/models"
 import {
   getCached,
@@ -107,9 +110,18 @@ export function missingHarnessOfError(error: Error | undefined): HarnessId | nul
   if (!error) return null
   try {
     const parsed = JSON.parse(error.message)
-    return parsed?.missingHarness === "claude" || parsed?.missingHarness === "agy"
-      ? parsed.missingHarness
-      : null
+    return isHarnessId(parsed?.missingHarness) ? parsed.missingHarness : null
+  } catch {
+    return null
+  }
+}
+
+// The CLI a failed turn needs sign-in for (the turn route answers HTTP 428 with it)
+export function signInHarnessOfError(error: Error | undefined): HarnessId | null {
+  if (!error) return null
+  try {
+    const parsed = JSON.parse(error.message)
+    return isHarnessId(parsed?.signInHarness) ? parsed.signInHarness : null
   } catch {
     return null
   }
@@ -506,6 +518,7 @@ function ChatSession({
   const {
     messages,
     sendMessage,
+    regenerate,
     setMessages,
     resumeStream,
     status: chatStatus,
@@ -517,7 +530,10 @@ function ChatSession({
     messages: initialMessages,
     transport,
     resume: true,
-    onFinish: () => {
+    onFinish: ({ isError }) => {
+      // Keep the optimistic user message in place when a turn fails (e.g. 428
+      // sign-in / install) so the card can resend it via regenerate()
+      if (isError) return
       // Steering the bot never read starts the next turn on the server
       const unreadSteering = pendingSteersRef.current.length > 0
       // The server settles the run (ledger, preview) just after the last chunk
@@ -691,6 +707,11 @@ function ChatSession({
     harness: HarnessId
     modelLabel: string
   } | null>(null)
+  const [signInProposal, setSignInProposal] = React.useState<{
+    harness: HarnessId
+    resend: boolean
+  } | null>(null)
+  const resendingRef = React.useRef(false)
   const proposeInstallFor = (spec: string) => {
     const harness = harnessOfModelSpec(spec)
     if (!harness || harnesses[harness]) return false
@@ -704,6 +725,7 @@ function ChatSession({
       localStorage.setItem(`ghost:model:${choiceKey}`, spec)
     } catch {}
     if (!proposeInstallFor(spec)) setInstallProposal(null)
+    setSignInProposal(null)
   }
 
   const handleEffortChange = (next: EffortLevel) => {
@@ -714,6 +736,7 @@ function ChatSession({
   }
 
   const handleInstalled = (harness: HarnessId) => {
+    const hadFailedTurn = missingHarnessOfError(error) === harness
     setHarnesses((known) => ({ ...known, [harness]: true }))
     setInstallProposal(null)
     clearError()
@@ -724,6 +747,15 @@ function ChatSession({
       description: info.signInHint,
     })
     router.refresh()
+    void fetch("/api/harnesses/status", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { harnesses?: HarnessStatusEntry[] } | null) => {
+        const entry = data?.harnesses?.find((item) => item.id === harness)
+        if (entry?.installed && !entry.signedIn) {
+          setSignInProposal({ harness, resend: hadFailedTurn })
+        }
+      })
+      .catch(() => {})
   }
 
   const turnBody = {
@@ -735,6 +767,7 @@ function ChatSession({
   // Returns false (keeping the draft) when the model's CLI must be installed first
   const send = (text: string, files: FileUIPart[] = []) => {
     if (proposeInstallFor(selectedModel)) return false
+    setSignInProposal(null)
     clearError()
     const metadata = kind === "squad" ? { agentId: addressee.id } : undefined
     // A message can be pictures alone, with no text part
@@ -821,6 +854,27 @@ function ChatSession({
       ? { harness: errorHarness, modelLabel: labelForModelSpec(selectedModel) }
       : null)
 
+  // A turn refused for a signed-out CLI offers sign-in instead of failing
+  const signInErrorHarness = signInHarnessOfError(error)
+  const signInCard = installCard
+    ? null
+    : signInErrorHarness
+      ? { harness: signInErrorHarness, resend: true }
+      : signInProposal
+
+  const handleSignedIn = () => {
+    const shouldResend = Boolean(signInCard?.resend)
+    setSignInProposal(null)
+    clearError()
+    router.refresh()
+    if (shouldResend && !resendingRef.current && messages.at(-1)?.role === "user") {
+      resendingRef.current = true
+      void regenerate({ body: turnBody }).finally(() => {
+        resendingRef.current = false
+      })
+    }
+  }
+
   // A long chat opens on its latest page; scrolling to the top prepends the
   // page before it until there is none left
   const [hasOlder, setHasOlder] = React.useState(
@@ -863,6 +917,17 @@ function ChatSession({
                 onInstalled={handleInstalled}
                 onDismiss={() => {
                   setInstallProposal(null)
+                  clearError()
+                }}
+              />
+            ) : signInCard ? (
+              <HarnessSignInCard
+                key={signInCard.harness}
+                harness={signInCard.harness}
+                botName={addressee?.name ?? props.owner.name}
+                onSignedIn={handleSignedIn}
+                onDismiss={() => {
+                  setSignInProposal(null)
                   clearError()
                 }}
               />

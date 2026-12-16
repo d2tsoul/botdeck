@@ -100,6 +100,7 @@ export function walkthroughEnv(
     XIRYN_WALKTHROUGH: "1",
     CUSTOM_BASE_URL: stubUrl,
     CUSTOM_API_KEY: "walkthrough",
+    GHOST_SIMULATE_SIGNED_OUT_HARNESSES: "claude",
   }
 }
 
@@ -1014,6 +1015,53 @@ function buildSteps(ctx) {
         })
         await section.scrollIntoViewIfNeeded()
         await captureWindow(electronApp, path.join(ctx.outDir, "settings-signed-out.png"))
+      },
+    },
+    {
+      name: "chat-sign-in",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.agentId}`)
+        await testId(page, "composer-input").waitFor()
+        await page.getByRole("button", { name: "Select model" }).click()
+        await page.getByRole("menuitem", { name: /Claude Opus 5\.5/ }).click()
+        const prompt = "Hello from the sign-in check."
+        await send(prompt)
+        await testId(page, "user-message")
+          .filter({ hasText: prompt })
+          .first()
+          .waitFor({ timeout: 10_000 })
+        const region = page.getByRole("region", { name: "Sign in to Claude Code" })
+        await region.waitFor({ timeout: 10_000 })
+        for (const label of [
+          "Claude account (Pro, Max, Team)",
+          "Anthropic Console (pay per use)",
+          "Single sign-on (SSO)",
+        ]) {
+          await region.getByRole("button", { name: label }).waitFor({ timeout: 5_000 })
+        }
+        assert(
+          (await page.getByText("The turn failed").count()) === 0,
+          '"The turn failed" appeared alongside the sign-in card'
+        )
+        await region.scrollIntoViewIfNeeded()
+        await page
+          .getByRole("menu")
+          .waitFor({ state: "detached", timeout: 5_000 })
+          .catch(() => {})
+        // Confirm the optimistic user message stays after any post-turn settle
+        await page.waitForTimeout(800)
+        assert(
+          (await testId(page, "user-message").filter({ hasText: prompt }).count()) > 0,
+          "optimistic user message disappeared after 428 sign-in response"
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "chat-sign-in.png"))
+      },
+      // Put the stub model back once the screenshot is taken so later steps are unchanged
+      after: async () => {
+        await page.evaluate(
+          (id) => localStorage.removeItem(`ghost:model:${id}`),
+          ctx.agentId
+        )
       },
     },
     {

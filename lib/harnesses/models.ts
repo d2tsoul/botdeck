@@ -122,6 +122,12 @@ export type HarnessInstallInfo = {
   signInHint: string
 }
 
+export const HARNESS_IDS = ["claude", "agy"] as const
+
+export function isHarnessId(value: unknown): value is HarnessId {
+  return value === "claude" || value === "agy"
+}
+
 export const CLAUDE_LOGIN_METHODS = ["claudeai", "console", "sso"] as const
 export type ClaudeLoginMethod = (typeof CLAUDE_LOGIN_METHODS)[number]
 

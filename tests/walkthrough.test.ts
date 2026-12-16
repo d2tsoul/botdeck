@@ -399,6 +399,7 @@ describe("scripts/walkthrough.mjs", () => {
       XIRYN_PORT: "51234",
       XIRYN_WALKTHROUGH: "1",
       CUSTOM_BASE_URL: "http://127.0.0.1:40000/v1",
+      GHOST_SIMULATE_SIGNED_OUT_HARNESSES: "claude",
     })
     expect(env.BOTDECK_ELECTRON_SMOKE).toBeUndefined()
   })
@@ -614,5 +615,12 @@ describe("walkthrough steps match the app", () => {
     expect(script).toContain("/settings?simulateHarnesses=signed-out")
     expect(script).toContain("settings-coding-agents.png")
     expect(script).toContain("settings-signed-out.png")
+  })
+
+  it("includes chat-sign-in step saving chat-sign-in.png", () => {
+    const idx = script.indexOf('name: "chat-sign-in"')
+    expect(idx).toBeGreaterThan(-1)
+    expect(script).toContain("chat-sign-in.png")
+    expect(script).toContain("Sign in to Claude Code")
   })
 })

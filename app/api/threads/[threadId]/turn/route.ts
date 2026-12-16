@@ -85,6 +85,13 @@ export async function POST(
           { status: error.status }
         )
       }
+      // The composer offers to sign in to the CLI right in the chat
+      if (error.signInHarness) {
+        return Response.json(
+          { error: error.message, signInHarness: error.signInHarness },
+          { status: error.status }
+        )
+      }
       return fail(error.message, error.status)
     }
     console.error("[xiryn] could not start turn:", error)

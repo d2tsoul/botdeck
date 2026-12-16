@@ -49,6 +49,10 @@ vi.mock("@/db", () => ({
 }))
 
 // Every API turn runs on the scripted model below; harness bots keep theirs
+vi.mock("@/lib/harnesses/detect", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harnesses/detect")>()),
+  harnessAuthStatus: async () => ({ signedIn: true, plan: null }),
+}))
 vi.mock("@/lib/providers/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/providers/registry")>()),
   resolveModelSpec: (spec?: string | null) =>

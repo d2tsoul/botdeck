@@ -274,6 +274,33 @@ describe("POST /api/threads/[threadId]/turn", () => {
       // Nothing was saved for a turn that never started
       expect(current.db!.select().from(schema.messages).all()).toHaveLength(0)
     })
+
+    it(`answers 428 with signInHarness "${harness}" when its CLI is signed out`, async () => {
+      vi.stubEnv("GHOST_SIMULATE_MISSING_HARNESSES", "")
+      vi.stubEnv("GHOST_SIMULATE_SIGNED_OUT_HARNESSES", "claude,agy")
+      const response = await turn({ model, effort: "high" })
+      expect(response.status).toBe(428)
+      const body = (await response.json()) as Record<string, unknown>
+      expect(body).toEqual({
+        error: `Sign in to ${HARNESS_INSTALL_INFO[harness].name} to continue.`,
+        signInHarness: harness,
+      })
+      expect(Object.keys(body).sort()).toEqual(["error", "signInHarness"])
+      // Nothing was saved for a turn that never started
+      expect(current.db!.select().from(schema.messages).all()).toHaveLength(0)
+    })
+
+    it(`prefers missingHarness over signInHarness for "${harness}" when both env vars are set`, async () => {
+      vi.stubEnv("GHOST_SIMULATE_MISSING_HARNESSES", "claude,agy")
+      vi.stubEnv("GHOST_SIMULATE_SIGNED_OUT_HARNESSES", "claude,agy")
+      const response = await turn({ model, effort: "high" })
+      expect(response.status).toBe(428)
+      expect(await response.json()).toEqual({
+        error: `The \`${harness}\` CLI isn't installed.`,
+        missingHarness: harness,
+      })
+      expect(current.db!.select().from(schema.messages).all()).toHaveLength(0)
+    })
   }
 
   it("accepts the xhigh effort level", async () => {

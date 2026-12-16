@@ -40,6 +40,10 @@ vi.mock("@/lib/workstation", () => ({
   closeTakeoverLink: () => {},
   isWorkstationConfigured: () => false,
 }))
+vi.mock("@/lib/harnesses/detect", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harnesses/detect")>()),
+  harnessAuthStatus: async () => ({ signedIn: true, plan: null }),
+}))
 vi.mock("@/lib/harnesses/runner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harnesses/runner")>()),
   findHarnessBinary: () => "/fake/claude",
