@@ -5,15 +5,18 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowUpCircleIcon, PlusIcon, SettingsIcon } from "lucide-react"
 
+import { searchMessagesAction } from "@/actions/search"
 import { Wordmark } from "@/components/brand"
 import { ContextMeter } from "@/components/ghost/context-meter"
 import { NowPlaying } from "@/components/ghost/now-playing"
 import { SearchButton } from "@/components/ghost/search-button"
 import { BotProfileAvatar } from "@/components/glyph"
 import { useWorkspace } from "@/components/workspace/context"
+import { MessageSearchResults } from "@/components/workspace/message-search-results"
 import { toast } from "@/components/ui/toast"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
 import { cn } from "@/lib/utils"
+import type { MessageSearchResult } from "@/queries/search"
 import type { NavAgent, Navigation } from "@/queries/workspace"
 
 export const SIDEBAR_COLLAPSED_WIDTH = 68
@@ -456,10 +459,45 @@ export const Sidebar = React.memo(function Sidebar({
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [searchWidth, setSearchWidth] = React.useState(0)
+  const [messageSearch, setMessageSearch] = React.useState<{
+    query: string
+    results: MessageSearchResult[]
+  }>({ query: "", results: [] })
+  const searchSeqRef = React.useRef(0)
   const openSearch = (next: boolean) => {
     if (next) setSearchWidth((headerRef.current?.clientWidth ?? 208) - 16)
     setSearchOpen(next)
   }
+
+  const trimmedQuery = query.trim()
+  const showMessages = trimmedQuery.length >= 2
+  const searchingMessages = showMessages && messageSearch.query !== trimmedQuery
+  const messageResults =
+    showMessages && messageSearch.query === trimmedQuery ? messageSearch.results : []
+
+  React.useEffect(() => {
+    const seq = ++searchSeqRef.current
+    if (trimmedQuery.length < 2) return
+    const timer = window.setTimeout(() => {
+      void searchMessagesAction(trimmedQuery)
+        .then((hits) => {
+          if (searchSeqRef.current !== seq) return
+          setMessageSearch({ query: trimmedQuery, results: hits })
+        })
+        .catch(() => {
+          if (searchSeqRef.current !== seq) return
+          setMessageSearch({ query: trimmedQuery, results: [] })
+        })
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [trimmedQuery])
+
+  const handleSelectMessage = React.useCallback(() => {
+    setQuery("")
+    setSearchOpen(false)
+    setMessageSearch({ query: "", results: [] })
+    onNavigate?.()
+  }, [onNavigate])
 
   const layout = useSidebarLayout()
   // Live width while dragging; committed to localStorage on pointerup
@@ -607,7 +645,7 @@ export const Sidebar = React.memo(function Sidebar({
               value={query}
               onValueChange={setQuery}
               expandedWidth={searchWidth}
-              placeholder="Search bots"
+              placeholder="Search bots and messages"
             />
             {!searchOpen && (
               <button
@@ -656,6 +694,13 @@ export const Sidebar = React.memo(function Sidebar({
             ))
           )}
         </div>
+        {showMessages && (
+          <MessageSearchResults
+            results={messageResults}
+            loading={searchingMessages}
+            onSelect={handleSelectMessage}
+          />
+        )}
       </nav>
 
       <div className="flex shrink-0 flex-col gap-3">

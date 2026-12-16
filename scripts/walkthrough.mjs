@@ -1599,6 +1599,25 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "search-messages",
+      run: async () => {
+        // Switch to the second bot so clicking the result proves cross-chat jump
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor({ timeout: 15_000 })
+        const sidebar = page.locator('[data-slot="ghost-sidebar"]')
+        await sidebar.getByRole("button", { name: "Search" }).click()
+        const searchInput = sidebar.locator('input[type="search"]').first()
+        await searchInput.waitFor({ state: "visible", timeout: 5_000 })
+        await searchInput.fill("Walkthrough")
+        const firstResult = testId(page, "message-search-result").first()
+        await firstResult.waitFor({ state: "visible", timeout: 10_000 })
+        await firstResult.click()
+        const highlighted = page.locator('[data-highlighted="true"]').first()
+        await highlighted.waitFor({ state: "visible", timeout: 10_000 })
+        await captureWindow(electronApp, path.join(ctx.outDir, "search-messages.png"))
+      },
+    },
+    {
       name: "update-check",
       run: async () => {
         const status = await page.evaluate(

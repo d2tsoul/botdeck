@@ -95,7 +95,11 @@ export function SearchButton({
         onBlur={() => {
           if (!value.trim()) onOpenChange(false)
         }}
-        className="h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)] [&::-webkit-search-cancel-button]:hidden"
+        className={
+          open
+            ? "h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)] [&::-webkit-search-cancel-button]:hidden"
+            : "pointer-events-none h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)] [&::-webkit-search-cancel-button]:hidden"
+        }
         style={{ paddingLeft: INSET + LENS + 8, opacity: open ? 1 : 0 }}
       />
     </motion.div>

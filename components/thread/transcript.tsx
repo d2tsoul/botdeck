@@ -1535,10 +1535,22 @@ function MessageJump({
   const searchParams = useSearchParams()
   const targetId = searchParams?.get("message") ?? null
   const scrolledForRef = React.useRef<string | null>(null)
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  React.useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
 
   React.useEffect(() => {
     if (!targetId) {
       scrolledForRef.current = null
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      onHighlight(null)
       return
     }
     if (scrolledForRef.current === targetId) return
@@ -1551,10 +1563,11 @@ function MessageJump({
     scrolledForRef.current = targetId
     el.scrollIntoView({ behavior: "smooth", block: "center" })
     onHighlight(targetId)
-    const timer = setTimeout(() => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
       onHighlight(null)
     }, 2200)
-    return () => clearTimeout(timer)
   }, [targetId, messageCount, onHighlight])
 
   return null

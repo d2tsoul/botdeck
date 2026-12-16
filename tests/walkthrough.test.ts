@@ -803,6 +803,15 @@ describe("walkthrough steps match the app", () => {
     expect(step).toContain("memory-learn.png")
   })
 
+  it("includes search-messages step searching a stub word, clicking the first result, waiting for highlight and saving search-messages.png", () => {
+    const idx = script.indexOf('name: "search-messages"')
+    expect(idx).toBeGreaterThan(-1)
+    const step = script.slice(idx, script.indexOf('name: "update-check"'))
+    expect(step).toContain('testId(page, "message-search-result")')
+    expect(step).toContain('[data-highlighted="true"]')
+    expect(step).toContain("search-messages.png")
+  })
+
   it.skipIf(process.platform === "win32")(
     "walkthrough stub claude toggles auth status via its flag file",
     () => {
