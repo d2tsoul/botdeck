@@ -39,8 +39,49 @@ describe("BotThinkingSticker", () => {
     expect(out).toContain("Mira is typing")
     expect(out).not.toContain("is thinking")
     expect(out).toContain("rounded-full")
-    expect(out).toContain('width="20"')
+    expect(out).toContain('width="32"')
+    expect(out).toContain('height="32"')
+    expect(out).not.toContain('width="20"')
     expect(out.match(/data-dot=""/g)).toHaveLength(3)
+  })
+
+  it("shows the bot's own picture in the typing pill when it has one", () => {
+    const out = html({
+      botName: "Mira",
+      mode: "typing",
+      avatarUrl: "/api/uploads/mira.png",
+    })
+    expect(out).toContain("<img")
+    expect(out).toContain('data-slot="bot-avatar"')
+    expect(out).toContain('src="/api/uploads/mira.png"')
+    expect(out).toContain("gh-avatar")
+    expect(out).toContain('alt=""')
+    expect(out).toContain('aria-hidden="true"')
+    expect(out).toContain("Mira is typing")
+    expect(out).toContain("rounded-full")
+    expect(out.match(/data-dot=""/g)).toHaveLength(3)
+    expect(out).not.toContain('data-sticker="ghost"')
+    expect(out).not.toContain('width="20"')
+  })
+
+  it("keeps the 32px ghost in the typing pill when the picture is blank or missing", () => {
+    for (const avatarUrl of ["  ", "", null, undefined]) {
+      const out = html({ botName: "Mira", mode: "typing", avatarUrl })
+      expect(out).toContain('data-sticker="ghost"')
+      expect(out).toContain('width="32"')
+      expect(out).toContain('height="32"')
+      expect(out).not.toContain("<img")
+      expect(out).not.toContain('data-slot="bot-avatar"')
+    }
+  })
+
+  it("leaves the thinking card unchanged when a picture is given", () => {
+    const out = html({ botName: "Mira", avatarUrl: "/api/uploads/mira.png" })
+    expect(out).toBe(html({ botName: "Mira" }))
+    expect(out).toContain('width="56"')
+    expect(out).toContain("Mira is thinking")
+    expect(out).toContain("rounded-[20px]")
+    expect(out).not.toContain("<img")
   })
 
   it("renders legacy pet:verdia bots with the same default sticker as any glyph", () => {
@@ -82,6 +123,9 @@ describe("transcript wiring", () => {
     expect(src).toContain("BotThinkingSticker")
     expect(src).toContain("glyph={members[0]?.glyph}")
     expect(src).toContain("glyph={segment.author?.glyph}")
+    expect(src).toContain("avatarUrl={activeAuthor?.avatarUrl}")
+    expect(src).toContain("avatarUrl={segment.author?.avatarUrl}")
+    expect(src).toContain("avatarUrl={members[0]?.avatarUrl}")
     expect(src).toContain('mode="typing"')
     expect(src).toMatch(/streaming && !working/)
   })

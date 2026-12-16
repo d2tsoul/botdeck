@@ -56,6 +56,7 @@ export type AgentLite = {
   role: string
   glyph: string
   model: string | null
+  avatarUrl?: string | null
 }
 
 type Part = XirynMessage["parts"][number]
@@ -1014,6 +1015,7 @@ export function AgentMessage({
                     <BotThinkingSticker
                       botName={segment.author?.name}
                       glyph={segment.author?.glyph}
+                      avatarUrl={segment.author?.avatarUrl}
                       mode="thinking"
                     />
                   </div>
@@ -1035,6 +1037,7 @@ export function AgentMessage({
               <BotThinkingSticker
                 botName={activeAuthor?.name}
                 glyph={activeAuthor?.glyph}
+                avatarUrl={activeAuthor?.avatarUrl}
                 mode="typing"
               />
             </div>
@@ -1166,6 +1169,7 @@ export function Transcript({
             <BotThinkingSticker
               botName={members[0]?.name}
               glyph={members[0]?.glyph}
+              avatarUrl={members[0]?.avatarUrl}
               mode="thinking"
             />
           </div>
