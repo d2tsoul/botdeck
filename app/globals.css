@@ -428,7 +428,8 @@
     color: var(--ink);
   }
   .gh-switch button[aria-current],
-  .gh-switch button[aria-checked="true"] {
+  .gh-switch button[aria-checked="true"],
+  .gh-switch button[aria-pressed="true"] {
     background: var(--fill-active);
     color: var(--ink);
     font-weight: 500;

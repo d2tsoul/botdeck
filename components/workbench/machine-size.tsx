@@ -5,6 +5,13 @@ import { SlidersHorizontalIcon } from "lucide-react"
 
 import { machineView, raiseEngineLimits, saveMachine } from "@/actions/machines"
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 
@@ -124,17 +131,34 @@ export function MachineSize({
       </label>
       <label className={field}>
         <span className="label-mono">screen</span>
-        <select
+        <Select
           value={screen}
-          onChange={(event) => setScreen(event.target.value)}
-          className="h-8 rounded-md border bg-background px-2 font-mono text-[12px]"
+          items={view.sizes.map((s) => ({
+            value: `${s.width}x${s.height}`,
+            label: `${s.width} × ${s.height}`,
+          }))}
+          onValueChange={(next) => {
+            if (next !== null) setScreen(next)
+          }}
         >
-          {view.sizes.map((s) => (
-            <option key={`${s.width}x${s.height}`} value={`${s.width}x${s.height}`}>
-              {s.width} × {s.height}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            aria-label="Screen"
+            className="h-8 w-full rounded-md border bg-background px-2 font-mono text-[12px]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            {view.sizes.map((s) => (
+              <SelectItem
+                key={`${s.width}x${s.height}`}
+                value={`${s.width}x${s.height}`}
+                className="font-mono text-[12px]"
+              >
+                {s.width} × {s.height}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </label>
       <p className="text-[11.5px] leading-relaxed text-faint">
         This computer: {view.host.cpus} processors, {round(view.host.memoryGb)} GB.

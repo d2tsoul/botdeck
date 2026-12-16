@@ -1,9 +1,11 @@
 "use client"
 
 import * as React from "react"
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { MailIcon, StarIcon, ThumbsDownIcon, ThumbsUpIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogPortal } from "@/components/ui/dialog"
 import { useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
 import { feedbackMailto, type FeedbackContext } from "@/lib/feedback"
@@ -91,94 +93,106 @@ export function FeedbackPrompt() {
     [listen]
   )
 
-  if (!open) return null
-
   const close = (never = false) => {
     if (never) write({ ...read(), never: true })
     setOpen(false)
   }
 
   return (
-    <div
-      role="dialog"
-      aria-label="Feedback"
-      className="fixed right-4 bottom-12 z-40 flex w-[min(340px,calc(100vw-2rem))] animate-in flex-col gap-3 rounded-xl border bg-popover p-4 shadow-xl ring-1 ring-foreground/5 duration-200 fade-in-0 slide-in-from-bottom-2"
+    <Dialog
+      modal={false}
+      disablePointerDismissal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close()
+      }}
     >
-      <div className="flex items-start gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="label-mono">{"// feedback"}</span>
-          <span className="text-[14px] font-semibold">
-            {rating === "up"
-              ? "Glad it's working for you"
-              : rating === "down"
-                ? "Sorry about that"
-                : "How's Xiryn working for you?"}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => close()}
-          aria-label="Close"
-          className="grid size-6 shrink-0 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
+      {/* Render Popup directly in DialogPortal so the non-modal corner prompt
+          does not mount DialogContent's full-screen z-50 backdrop overlay. */}
+      <DialogPortal>
+        <DialogPrimitive.Popup
+          data-slot="dialog-content"
+          initialFocus={false}
+          aria-label="Feedback"
+          className="fixed right-4 bottom-12 z-40 flex w-[min(340px,calc(100vw-2rem))] flex-col gap-3 rounded-xl border bg-popover p-4 text-sm text-popover-foreground shadow-xl ring-1 ring-foreground/5 duration-200 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0 data-open:slide-in-from-bottom-2"
         >
-          <XIcon className="size-3.5" />
-        </button>
-      </div>
-
-      {rating === null ? (
-        <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" size="sm" onClick={() => setRating("up")}>
-            <ThumbsUpIcon data-icon="inline-start" />
-            Going well
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setRating("down")}>
-            <ThumbsDownIcon data-icon="inline-start" />
-            Not great
-          </Button>
-        </div>
-      ) : (
-        <>
-          <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-            {rating === "up"
-              ? "Tell Sourav, who builds Xiryn, what you used it for and what would make it better. A star on GitHub helps others find it too."
-              : "What went wrong? Your note goes straight to Sourav, who builds Xiryn, and helps fix it for everyone."}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              render={<a href={feedbackMailto({ ...context, rating })} />}
-              nativeButton={false}
+          <div className="flex items-start gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="label-mono">{"// feedback"}</span>
+              <span className="text-[14px] font-semibold">
+                {rating === "up"
+                  ? "Glad it's working for you"
+                  : rating === "down"
+                    ? "Sorry about that"
+                    : "How's Xiryn working for you?"}
+              </span>
+            </div>
+            <button
+              type="button"
               onClick={() => close()}
+              aria-label="Close"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
             >
-              <MailIcon data-icon="inline-start" />
-              Write to Sourav
-            </Button>
-            {rating === "up" && (
-              <Button
-                size="sm"
-                variant="outline"
-                render={<a href={REPO} target="_blank" rel="noreferrer" />}
-                nativeButton={false}
-                onClick={() => close()}
-              >
-                <StarIcon data-icon="inline-start" />
-                Star on GitHub
-              </Button>
-            )}
+              <XIcon className="size-3.5" />
+            </button>
           </div>
-          <p className="font-mono text-[10.5px] text-faint">
-            Opens your email app · nothing is sent automatically
-          </p>
-        </>
-      )}
 
-      <button
-        type="button"
-        onClick={() => close(true)}
-        className="self-start font-mono text-[10.5px] text-faint hover:text-foreground"
-      >
-        don&apos;t ask again
-      </button>
-    </div>
+          {rating === null ? (
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" size="sm" onClick={() => setRating("up")}>
+                <ThumbsUpIcon data-icon="inline-start" />
+                Going well
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setRating("down")}>
+                <ThumbsDownIcon data-icon="inline-start" />
+                Not great
+              </Button>
+            </div>
+          ) : (
+            <>
+              <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+                {rating === "up"
+                  ? "Tell Sourav, who builds Xiryn, what you used it for and what would make it better. A star on GitHub helps others find it too."
+                  : "What went wrong? Your note goes straight to Sourav, who builds Xiryn, and helps fix it for everyone."}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  render={<a href={feedbackMailto({ ...context, rating })} />}
+                  nativeButton={false}
+                  onClick={() => close()}
+                >
+                  <MailIcon data-icon="inline-start" />
+                  Write to Sourav
+                </Button>
+                {rating === "up" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    render={<a href={REPO} target="_blank" rel="noreferrer" />}
+                    nativeButton={false}
+                    onClick={() => close()}
+                  >
+                    <StarIcon data-icon="inline-start" />
+                    Star on GitHub
+                  </Button>
+                )}
+              </div>
+              <p className="font-mono text-[10.5px] text-faint">
+                Opens your email app · nothing is sent automatically
+              </p>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => close(true)}
+            className="self-start font-mono text-[10.5px] text-faint hover:text-foreground"
+          >
+            don&apos;t ask again
+          </button>
+        </DialogPrimitive.Popup>
+      </DialogPortal>
+    </Dialog>
   )
 }

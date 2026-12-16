@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronDownIcon, Trash2Icon } from "lucide-react"
+import { Trash2Icon } from "lucide-react"
 
 import {
   copyLocalApiToken,
@@ -27,9 +27,17 @@ import {
 } from "@/actions/settings"
 import { clearAllThreads } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
-import { BotAvatar } from "@/components/glyph"
+import { BotProfileAvatar } from "@/components/glyph"
 import { CodingAgentsSection } from "@/components/settings/coding-agents"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
 import { useMacElectron } from "@/components/workspace/sidebar"
@@ -166,28 +174,13 @@ function SettingsToggle({
   onChange: (next: boolean) => void
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <Switch
       aria-label={label}
+      checked={checked}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "flex h-[22px] w-[36px] shrink-0 items-center rounded-full p-[2px] transition-colors",
-        checked
-          ? "justify-end bg-[#F2F2F3]"
-          : "justify-start bg-[#303034] hover:bg-[#3D3D3F]"
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "size-[18px] rounded-full transition-colors",
-          checked ? "bg-[#0E0E10]" : "bg-[#8F8F91]"
-        )}
-      />
-    </button>
+      onCheckedChange={onChange}
+      className="h-[22px] w-[36px] data-checked:bg-[#F2F2F3] data-unchecked:bg-[#303034] hover:data-unchecked:bg-[#3D3D3F] data-[size=default]:h-[22px] data-[size=default]:w-[36px] dark:data-unchecked:bg-[#303034]"
+    />
   )
 }
 
@@ -205,25 +198,28 @@ function SettingsDropdown<T extends string>({
   onChange: (next: T) => void
 }) {
   return (
-    <span className="relative inline-flex shrink-0 items-center">
-      <select
+    <Select
+      value={value}
+      disabled={disabled}
+      items={options.map((option) => ({ value: option, label: option }))}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next as T)
+      }}
+    >
+      <SelectTrigger
         aria-label={`${label}: ${value}`}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value as T)}
-        className="h-8 cursor-pointer appearance-none rounded-[8px] bg-[#272729] pr-7 pl-3 text-[12px] text-[#F2F2F3] transition-colors outline-none hover:bg-[#303034] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+        className="h-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-[#272729] px-3 text-[12px] text-[#F2F2F3] hover:bg-[#303034] dark:bg-[#272729] dark:hover:bg-[#303034]"
       >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
         {options.map((option) => (
-          <option key={option} value={option} className="bg-[#1A1A1D] text-[#F2F2F3]">
+          <SelectItem key={option} value={option} className="text-[12px]">
             {option}
-          </option>
+          </SelectItem>
         ))}
-      </select>
-      <ChevronDownIcon
-        aria-hidden="true"
-        className="pointer-events-none absolute right-2 size-4 text-[#9A9AA0]"
-      />
-    </span>
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -555,7 +551,7 @@ function BotsSection() {
                 className="flex min-h-[56px] cursor-pointer items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px] transition-colors hover:bg-[#222226]"
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <BotAvatar
+                  <BotProfileAvatar
                     name={agent.name}
                     glyph={agent.glyph}
                     avatarUrl={agent.avatarUrl}
@@ -655,28 +651,27 @@ function BotsSection() {
           subtitle="Private notes seen only by this bot across its threads."
         >
           {nav.agents.length > 0 ? (
-            <span className="relative inline-flex shrink-0 items-center">
-              <select
+            <Select
+              value={activeBotId}
+              items={nav.agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+              onValueChange={(next) => {
+                if (next !== null) setSelectedBotId(next)
+              }}
+            >
+              <SelectTrigger
                 aria-label="Select bot for private memory"
-                value={activeBotId}
-                onChange={(e) => setSelectedBotId(e.target.value)}
-                className="h-8 cursor-pointer appearance-none rounded-[8px] bg-[#272729] pr-7 pl-3 text-[12px] text-[#F2F2F3] outline-none hover:bg-[#303034]"
+                className="h-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-[#272729] px-3 text-[12px] text-[#F2F2F3] hover:bg-[#303034] dark:bg-[#272729] dark:hover:bg-[#303034]"
               >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
                 {nav.agents.map((agent) => (
-                  <option
-                    key={agent.id}
-                    value={agent.id}
-                    className="bg-[#1A1A1D] text-[#F2F2F3]"
-                  >
+                  <SelectItem key={agent.id} value={agent.id} className="text-[12px]">
                     {agent.name}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
-              <ChevronDownIcon
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 size-4 text-[#9A9AA0]"
-              />
-            </span>
+              </SelectContent>
+            </Select>
           ) : (
             <span className="text-[12px] text-[#9A9AA0]">No bots</span>
           )}

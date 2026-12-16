@@ -298,13 +298,14 @@ describe("Ghost Files panel", () => {
     expect(all.map((r) => r.entry.path)).toContain("app/api/files/route.ts")
   })
 
-  it("opens previews in a portal modal with a top-right Close button", () => {
-    expect(src).toContain("createPortal(")
-    expect(src).toContain("document.body")
-    expect(src).toContain("fixed inset-0 z-50")
-    expect(src).toContain("bg-black/60 backdrop-blur-[2px]")
+  it("opens previews in a shadcn Dialog modal with a top-right Close button", () => {
+    expect(src).toContain('from "@/components/ui/dialog"')
+    expect(src).toContain("<Dialog")
+    expect(src).toContain("<DialogContent")
+    expect(src).toContain("aria-label={`Preview ${previewName}`}")
+    expect(src).toContain("if (!open) closePreview()")
     expect(src).toContain(
-      "max-h-[84vh] w-[90vw] max-w-[920px] animate-panel-enter flex-col overflow-hidden rounded-[24px] bg-[#141416] shadow-[var(--shadow-pop)]"
+      "flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[24px] bg-[#141416] p-0 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[920px]"
     )
     expect(src).toContain('aria-label="Close file preview"')
     expect(src).toContain("gh-icon-btn gh-icon-btn-round size-8")
@@ -317,7 +318,6 @@ describe("Ghost Files panel", () => {
   it("closes on Escape only", () => {
     expect(isPreviewCloseKey("Escape")).toBe(true)
     expect(isPreviewCloseKey("Enter")).toBe(false)
-    expect(src).toContain("isPreviewCloseKey(event.key)")
   })
 
   it("keeps no inline preview pane in the sidebar", () => {

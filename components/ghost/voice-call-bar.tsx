@@ -16,6 +16,14 @@ import {
   transcribeWithWhisper,
   whisperDownloadMessage,
 } from "@/components/thread/dictation"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   DEFAULT_VOICE_PRESET,
   formatCallDuration,
@@ -112,6 +120,10 @@ export type VoiceCallBarViewProps = {
   chatOpen?: boolean
   onToggleSettings?: () => void
   onToggleChat?: () => void
+  onSettingsOpenChange?: (open: boolean) => void
+  onChatOpenChange?: (open: boolean) => void
+  settingsContent?: React.ReactNode
+  chatContent?: React.ReactNode
   onToggleMute?: () => void
   onEnd?: () => void
   ending?: boolean
@@ -127,6 +139,10 @@ export function VoiceCallBarView({
   chatOpen = false,
   onToggleSettings,
   onToggleChat,
+  onSettingsOpenChange,
+  onChatOpenChange,
+  settingsContent,
+  chatContent,
   onToggleMute,
   onEnd,
   ending = false,
@@ -163,26 +179,66 @@ export function VoiceCallBarView({
             />
           ))}
         </span>
-        <button
-          type="button"
-          aria-label="Call settings"
-          title="Call settings"
-          aria-expanded={settingsOpen}
-          onClick={onToggleSettings}
-          className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
+        <Popover
+          open={settingsOpen}
+          onOpenChange={(next) => {
+            if (onSettingsOpenChange) onSettingsOpenChange(next)
+            else onToggleSettings?.()
+          }}
         >
-          <Settings2Icon className="size-[18px]" />
-        </button>
-        <button
-          type="button"
-          aria-label={chatOpen ? "Hide chat" : "Show chat"}
-          title={chatOpen ? "Hide chat" : "Show chat"}
-          aria-expanded={chatOpen}
-          onClick={onToggleChat}
-          className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                aria-label="Call settings"
+                title="Call settings"
+                className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
+              />
+            }
+          >
+            <Settings2Icon className="size-[18px]" />
+          </PopoverTrigger>
+          {settingsContent && (
+            <PopoverContent
+              side="bottom"
+              sideOffset={8}
+              aria-label="Call settings"
+              className="flex w-[300px] flex-col gap-3 rounded-[20px] bg-[#1A1A1D] p-4 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)] ring-0"
+            >
+              {settingsContent}
+            </PopoverContent>
+          )}
+        </Popover>
+        <Popover
+          open={chatOpen}
+          onOpenChange={(next) => {
+            if (onChatOpenChange) onChatOpenChange(next)
+            else onToggleChat?.()
+          }}
         >
-          <MessageSquareTextIcon className="size-[18px]" />
-        </button>
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                aria-label={chatOpen ? "Hide chat" : "Show chat"}
+                title={chatOpen ? "Hide chat" : "Show chat"}
+                className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
+              />
+            }
+          >
+            <MessageSquareTextIcon className="size-[18px]" />
+          </PopoverTrigger>
+          {chatContent && (
+            <PopoverContent
+              side="bottom"
+              sideOffset={8}
+              aria-label="Call transcript"
+              className="flex max-h-[360px] w-[360px] flex-col gap-2 rounded-[20px] bg-[#1A1A1D] p-3 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)] ring-0"
+            >
+              {chatContent}
+            </PopoverContent>
+          )}
+        </Popover>
         <button
           type="button"
           aria-label={muted ? "Unmute" : "Mute"}
@@ -722,43 +778,69 @@ export function VoiceCallBar({
       levels={levels}
       settingsOpen={panel === "settings"}
       chatOpen={panel === "chat"}
-      onToggleSettings={() => setPanel((p) => (p === "settings" ? null : "settings"))}
-      onToggleChat={() => setPanel((p) => (p === "chat" ? null : "chat"))}
+      onSettingsOpenChange={(open) =>
+        setPanel((current) =>
+          open ? "settings" : current === "settings" ? null : current
+        )
+      }
+      onChatOpenChange={(open) =>
+        setPanel((current) => (open ? "chat" : current === "chat" ? null : current))
+      }
       onToggleMute={toggleMute}
       onEnd={() => void endCall()}
       ending={ending}
-    >
-      {panel === "settings" && (
-        <div
-          role="dialog"
-          aria-label="Call settings"
-          className="flex w-[300px] flex-col gap-3 rounded-[20px] bg-[#1A1A1D] p-4 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]"
-        >
+      settingsContent={
+        <>
           <label className="flex items-center justify-between gap-3">
             <span className="text-[#9A9AA0]">Voice</span>
-            <select
+            <Select
               value={voice}
-              onChange={(event) => setVoice(event.target.value as VoicePreset)}
-              className="rounded-lg bg-[#272729] px-2 py-1.5 text-[#F2F2F3] outline-none"
+              items={VOICE_PRESETS.map((preset) => ({ value: preset, label: preset }))}
+              onValueChange={(next) => {
+                if (next !== null) setVoice(next as VoicePreset)
+              }}
             >
-              {VOICE_PRESETS.map((preset) => (
-                <option key={preset}>{preset}</option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="Voice"
+                className="h-8 rounded-lg border-0 bg-[#272729] px-2.5 text-[13px] text-[#F2F2F3] dark:bg-[#272729]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {VOICE_PRESETS.map((preset) => (
+                  <SelectItem key={preset} value={preset}>
+                    {preset}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </label>
           <label className="flex items-center justify-between gap-3">
             <span className="text-[#9A9AA0]">Language</span>
-            <select
+            <Select
               value={language}
-              onChange={(event) => setLanguage(event.target.value as VoiceLanguage)}
-              className="rounded-lg bg-[#272729] px-2 py-1.5 text-[#F2F2F3] outline-none"
+              items={VOICE_LANGUAGES.map((option) => ({
+                value: option.id,
+                label: option.label,
+              }))}
+              onValueChange={(next) => {
+                if (next !== null) setLanguage(next as VoiceLanguage)
+              }}
             >
-              {VOICE_LANGUAGES.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="Language"
+                className="h-8 rounded-lg border-0 bg-[#272729] px-2.5 text-[13px] text-[#F2F2F3] dark:bg-[#272729]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {VOICE_LANGUAGES.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </label>
           <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t border-[#2B2B2E] pt-3 tabular-nums">
             <dt className="text-[#9A9AA0]">Elapsed</dt>
@@ -768,14 +850,10 @@ export function VoiceCallBar({
             <dt className="text-[#9A9AA0]">ElevenLabs cost</dt>
             <dd>{formatUsd(usage.costUsd)}</dd>
           </dl>
-        </div>
-      )}
-      {panel === "chat" && (
-        <div
-          role="dialog"
-          aria-label="Call transcript"
-          className="flex max-h-[360px] w-[360px] flex-col gap-2 rounded-[20px] bg-[#1A1A1D] p-3 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]"
-        >
+        </>
+      }
+      chatContent={
+        <>
           <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
             {entries.length === 0 && !interim && (
               <li className="text-[#9A9AA0]">Say something, or type below.</li>
@@ -820,8 +898,8 @@ export function VoiceCallBar({
               <SendIcon className="size-4" />
             </button>
           </form>
-        </div>
-      )}
-    </VoiceCallBarView>
+        </>
+      }
+    />
   )
 }
