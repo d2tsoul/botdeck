@@ -161,6 +161,9 @@ export const pendingSteers = sqliteTable(
 export const MEMORY_SCOPES = ["bot", "shared"] as const
 export type MemoryScope = (typeof MEMORY_SCOPES)[number]
 
+export const MEMORY_ORIGINS = ["bot", "owner"] as const
+export type MemoryOrigin = (typeof MEMORY_ORIGINS)[number]
+
 export const memories = sqliteTable(
   "memories",
   {
@@ -168,6 +171,8 @@ export const memories = sqliteTable(
     agentId: text().references(() => agents.id, { onDelete: "cascade" }),
     scope: text({ enum: MEMORY_SCOPES }).notNull().default("bot"),
     content: text().notNull(),
+    sourceMessageId: text().references(() => messages.id, { onDelete: "set null" }),
+    origin: text({ enum: MEMORY_ORIGINS }).notNull().default("bot"),
     createdAt: timestamp(),
   },
   (t) => [
@@ -507,6 +512,10 @@ export const messagesRelations = relations(messages, ({ one }) => ({
 
 export const memoriesRelations = relations(memories, ({ one }) => ({
   agent: one(agents, { fields: [memories.agentId], references: [agents.id] }),
+  sourceMessage: one(messages, {
+    fields: [memories.sourceMessageId],
+    references: [messages.id],
+  }),
 }))
 
 /* ──────────────────────────── validation ────────────────────────── */

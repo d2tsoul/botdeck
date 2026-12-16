@@ -377,6 +377,8 @@ export function compactThreadContext(
           agentId: thread.agentId,
           scope: "bot",
           content: memoryNote,
+          origin: "bot",
+          sourceMessageId: null,
         })
         .run()
     }

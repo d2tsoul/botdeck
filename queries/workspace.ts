@@ -177,15 +177,47 @@ export function getThread(threadId: string) {
 
 export type ThreadView = NonNullable<ReturnType<typeof getThread>>
 
-// A bot's private memory (level 1), newest first
-export function getMemories(agentId: string) {
+const memoryViewColumns = {
+  id: memories.id,
+  agentId: memories.agentId,
+  scope: memories.scope,
+  content: memories.content,
+  origin: memories.origin,
+  sourceMessageId: memories.sourceMessageId,
+  sourceThreadId: messages.threadId,
+  sourceAgentId: threads.agentId,
+  createdAt: memories.createdAt,
+}
+
+function selectMemoryViews() {
   return db
-    .select()
+    .select(memoryViewColumns)
     .from(memories)
+    .leftJoin(messages, eq(memories.sourceMessageId, messages.id))
+    .leftJoin(threads, eq(messages.threadId, threads.id))
+}
+
+// A bot's private memory (level 1), newest first, with source message thread joined in
+export function getMemories(agentId: string) {
+  return selectMemoryViews()
     .where(and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)))
-    .orderBy(desc(memories.createdAt))
+    .orderBy(desc(memories.createdAt), desc(sql`"memories"."rowid"`))
     .all()
 }
+
+// Workspace-wide shared memory (level 2), newest first
+export function getSharedMemories() {
+  return selectMemoryViews()
+    .where(eq(memories.scope, "shared"))
+    .orderBy(desc(memories.createdAt), desc(sql`"memories"."rowid"`))
+    .all()
+}
+
+export function getMemoryById(memoryId: string) {
+  return selectMemoryViews().where(eq(memories.id, memoryId)).get() ?? null
+}
+
+export type MemoryView = ReturnType<typeof getMemories>[number]
 
 /* ───────────────────────────── system ───────────────────────────── */
 

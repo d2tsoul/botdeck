@@ -1863,6 +1863,7 @@ export async function startTurn({
   const env: ToolEnv = {
     current: () => current,
     threadId,
+    sourceMessageId: userMessage.id,
     onTakeoverRequested: async (agent, reason) => {
       attention("takeover", agent, reason)
       const { notifyTakeover } = await bridge()
