@@ -1277,6 +1277,33 @@ describe("Transcript typing indicator", () => {
       isSquad: true,
     })
     expect(delegated).toContain('aria-label="Scout is working"')
+
+    const nextTurnSubmitted = renderTranscript({
+      messages: [
+        userMsg("u1", "Go"),
+        botMsg(
+          "a1",
+          [
+            { type: "text", text: "Handing off." },
+            {
+              type: "tool-delegate",
+              toolCallId: "d1",
+              state: "output-available",
+              input: {},
+              output: { agentId: "b" },
+            },
+            { type: "text", text: "Done." },
+          ],
+          "a"
+        ),
+        userMsg("u2", "Next question"),
+      ],
+      members: squad,
+      status: "submitted",
+      isSquad: true,
+    })
+    expect(nextTurnSubmitted).toContain('aria-label="Lead is working"')
+    expect(nextTurnSubmitted).not.toContain('aria-label="Scout is working"')
   })
 
   it("shows the bot's avatarUrl in the indicator and never inside any bubble", () => {
@@ -1317,31 +1344,66 @@ describe("Transcript typing indicator", () => {
       id: "s1",
       data: { id: "s1", text: "Also mention two" },
     }
-    const trailingSteer = splitAtSteers([
-      botMsg("a1", [{ type: "text", text: "First half" }, steer], "b"),
-    ])
+    const delegateToScout = {
+      type: "tool-delegate",
+      toolCallId: "d1",
+      state: "output-available",
+      input: {},
+      output: { agentId: "b" },
+    }
+    const previousDelegatedTurn = [
+      u1,
+      botMsg(
+        "a1",
+        [
+          { type: "text", text: "Handing off." },
+          delegateToScout,
+          { type: "text", text: "Done." },
+        ],
+        "a"
+      ),
+      userMsg("u2", "Follow-up"),
+    ]
+    expect(workingIndicatorProps(previousDelegatedTurn, squad)).toEqual({
+      author: squad[0],
+      mode: "thinking",
+    })
+
+    const trailingSteer = [
+      botMsg("a1", [{ type: "text", text: "First half" }, delegateToScout, steer], "a"),
+    ]
     expect(workingIndicatorProps(trailingSteer, squad)).toEqual({
       author: squad[1],
       mode: "thinking",
     })
-    const emptyContinuation = splitAtSteers([
+    const emptyContinuation = [
       botMsg(
         "a1",
-        [{ type: "text", text: "First half" }, steer, { type: "step-start" }],
-        "b"
+        [
+          { type: "text", text: "First half" },
+          delegateToScout,
+          steer,
+          { type: "step-start" },
+        ],
+        "a"
       ),
-    ])
+    ]
     expect(workingIndicatorProps(emptyContinuation, squad)).toEqual({
       author: squad[1],
       mode: "thinking",
     })
-    const withContinuation = splitAtSteers([
+    const withContinuation = [
       botMsg(
         "a1",
-        [{ type: "text", text: "First half" }, steer, { type: "text", text: "Second" }],
-        "b"
+        [
+          { type: "text", text: "First half" },
+          delegateToScout,
+          steer,
+          { type: "text", text: "Second" },
+        ],
+        "a"
       ),
-    ])
+    ]
     expect(workingIndicatorProps(withContinuation, squad)).toEqual({
       author: squad[1],
       mode: "typing",
