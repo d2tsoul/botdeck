@@ -11,6 +11,13 @@ import http from "node:http"
 
 export const STUB_MODEL = "walkthrough-stub"
 export const STUB_FINAL_TEXT = "Walkthrough reply done."
+export const STUB_LIST_MARKDOWN = [
+  "- **First check:** issues are loaded",
+  "- Second item with no bullet marker",
+  "",
+  "1. Review the open issues",
+  "2. Pick the next one to build",
+].join("\n")
 export const STUB_CHUNK_DELAY_MS = 600
 export const STUB_STEP_ONE_CHUNKS = [
   "Walkthrough ",
@@ -56,7 +63,7 @@ export function stubReply(body) {
   if (hasTool) {
     return [
       chunk({ role: "assistant", content: "" }),
-      chunk({ content: STUB_FINAL_TEXT }),
+      chunk({ content: `${STUB_FINAL_TEXT}\n\n${STUB_LIST_MARKDOWN}` }),
       chunk({}, "stop"),
       usage,
     ]

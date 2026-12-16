@@ -38,7 +38,10 @@ vi.mock("@/components/ui/toast", () => ({ toast: { add: toastAdd } }))
 const {
   writeClipboard,
   GhostCodeCard,
+  GhostLi,
+  GhostOl,
   GhostTableCard,
+  GhostUl,
   isNumericTableCell,
   numericCellOffsets,
   CODE_CARD_CLASS,
@@ -385,6 +388,78 @@ describe("bot prose bubble", () => {
     expect(css).toContain("rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em]")
     expect(css).toContain("border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC]")
     expect(css).not.toContain("text-rigel underline")
+  })
+})
+
+describe("Ghost lists", () => {
+  const STREAMDOWN_LIST_CLASSES = [
+    "list-disc",
+    "list-decimal",
+    "list-inside",
+    "[li_&]:pl-6",
+  ]
+
+  it("renders unordered and ordered lists without Streamdown list classes", () => {
+    const unordered = md("- a\n- b")
+    const ordered = md("1. a\n2. b")
+    expect(unordered).toContain("<ul>")
+    expect(unordered).toContain("<li>a</li>")
+    expect(ordered).toContain("<ol>")
+    expect(ordered).toContain("<li>a</li>")
+    for (const out of [unordered, ordered]) {
+      for (const cls of STREAMDOWN_LIST_CLASSES) {
+        expect(out).not.toContain(cls)
+      }
+      expect(out).not.toContain("data-streamdown")
+    }
+  })
+
+  it("sets counter-reset from the start prop on ordered lists", () => {
+    const out = md("3. third\n4. fourth")
+    expect(out).toContain('start="3"')
+    expect(out).toContain("counter-reset:ghost-list 2")
+
+    const direct = html(
+      React.createElement(
+        GhostOl,
+        { start: 5 },
+        React.createElement(GhostLi, null, "fifth")
+      )
+    )
+    expect(direct).toContain('start="5"')
+    expect(direct).toContain("counter-reset:ghost-list 4")
+
+    const plainUl = html(
+      React.createElement(GhostUl, null, React.createElement(GhostLi, null, "item"))
+    )
+    expect(plainUl).toBe("<ul><li>item</li></ul>")
+  })
+
+  it("renders <strong> inside a list item for bold leads", () => {
+    const out = md("- **Lead:** text\n- plain")
+    expect(out).toContain("<li><strong>Lead:</strong> text</li>")
+  })
+
+  it("scopes marker-free list, counter, muted number, hairline divider and nesting rules to .prose-xiryn", () => {
+    const css = read("app/globals.css")
+    expect(css).toContain(".prose-xiryn :where(ul, ol)")
+    expect(css).toContain("list-style: none;")
+    expect(css).toContain("padding-left: 0;")
+    expect(css).toContain(".prose-xiryn :where(li) + :where(li)")
+    expect(css).toContain("border-top: 1px solid var(--hairline);")
+    expect(css).toContain(".prose-xiryn :where(ol > li)::before")
+    expect(css).toContain("content: counter(ghost-list);")
+    expect(css).toContain("color: var(--ink-muted);")
+    expect(css).toContain("font-variant-numeric: tabular-nums;")
+    expect(css).toContain(".prose-xiryn :where(li) :where(ul, ol)")
+    expect(css).toContain(".prose-xiryn :where(li > p)")
+    expect(css).not.toContain("@apply list-disc pl-5;")
+    expect(css).not.toContain("@apply list-decimal pl-5;")
+  })
+
+  it("leaves non-chat lists in components/ui/field.tsx untouched", () => {
+    const field = read("components/ui/field.tsx")
+    expect(field).toContain("list-disc")
   })
 })
 
