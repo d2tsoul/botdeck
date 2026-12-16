@@ -135,7 +135,8 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 /* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
 
 // One bubble shape for both sides of the chat; only the shade differs
-export const MESSAGE_BUBBLE_CLASS = "rounded-[22px] px-4 py-2.5 text-[17px]"
+export const MESSAGE_BUBBLE_CLASS =
+  "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
 export const USER_BUBBLE_CLASS = `max-w-[78%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]`
 // The whole reply (text, steps, cards, pictures) sits in one left bubble
 export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[80%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} bg-[var(--fill-strong)] text-[#F2F2F3]`
@@ -1006,7 +1007,7 @@ export function AgentMessage({
               )}
               <div
                 className={cn(
-                  "min-w-0 text-[17px] text-[var(--ink)]",
+                  "min-w-0 text-[length:var(--message-text)] text-[var(--ink)]",
                   showAuthor && "pl-[30px]"
                 )}
               >

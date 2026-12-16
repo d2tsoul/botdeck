@@ -43,6 +43,8 @@ const {
   numericCellOffsets,
   CODE_CARD_CLASS,
   TABLE_CARD_CLASS,
+  TABLE_CLASS,
+  TH_CLASS,
 } = await import("@/components/ghost/markdown-cards")
 const { MetricCard, metricTrendOf, parseMetricCard } =
   await import("@/components/ghost/metric-card")
@@ -142,6 +144,65 @@ describe("GhostTableCard", () => {
   })
 })
 
+describe("message text size", () => {
+  const TOKEN = "text-[length:var(--message-text)]"
+  const FIXED_SIZES = ["text-[12px]", "text-[13px]", "text-[14px]"]
+
+  it("sizes table cells and headers with the message text token", () => {
+    for (const cls of [TABLE_CLASS, TH_CLASS]) {
+      expect(cls).toContain(TOKEN)
+      for (const size of FIXED_SIZES) expect(cls).not.toContain(size)
+    }
+    expect(TABLE_CLASS).toContain("tabular-nums")
+    expect(TH_CLASS).toContain("text-[#9A9AA0]")
+    expect(TH_CLASS).toContain("font-normal")
+  })
+
+  it("renders table and code cards with no fixed text sizes", () => {
+    const table = md(PRICE_TABLE)
+    const direct = html(
+      React.createElement(
+        GhostTableCard,
+        null,
+        React.createElement(
+          "tbody",
+          null,
+          React.createElement("tr", null, React.createElement("td", null, "x"))
+        )
+      )
+    )
+    const code = html(
+      React.createElement(GhostCodeCard, { code: "x = 1", language: "ts" })
+    )
+    for (const out of [table, direct, code]) {
+      expect(out).toContain(TOKEN)
+      for (const size of FIXED_SIZES) expect(out).not.toContain(size)
+    }
+    expect(code).toContain(`font-mono ${TOKEN} leading-[1.55] text-[#ADBAC7]`)
+  })
+
+  it("keeps every .prose-xiryn rule at the message text size, headings bold", () => {
+    const css = read("app/globals.css")
+    const prose = css
+      .split("\n")
+      .filter(
+        (line, i, lines) =>
+          /\.prose-xiryn/.test(lines[i - 1] ?? "") || /\.prose-xiryn/.test(line)
+      )
+      .join("\n")
+    for (const size of ["text-[18px]", "text-[21px]", "text-[24px]", "0.86em"]) {
+      expect(prose).not.toContain(size)
+    }
+    expect(css).toMatch(
+      /\.prose-xiryn \{\n {2}@apply text-\[length:var\(--message-text\)\] leading-\[1\.55\]/
+    )
+    expect(css).toMatch(
+      /\.prose-xiryn :where\(h1, h2, h3, h4\) \{\n {2}@apply font-semibold/
+    )
+    expect(css).toMatch(/font-mono text-\[1em\]/)
+  })
+})
+
 describe("writeClipboard", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -181,7 +242,7 @@ describe("GhostCodeCard", () => {
     expect(out).toContain('aria-label="Copy code"')
     expect(out).toContain('aria-label="Expand code"')
     expect(out).toContain("npm run build")
-    expect(out).toContain("text-[13px] leading-[1.55]")
+    expect(out).toContain("text-[length:var(--message-text)] leading-[1.55]")
     expect(out).not.toContain('data-streamdown="code-block"')
   })
 
