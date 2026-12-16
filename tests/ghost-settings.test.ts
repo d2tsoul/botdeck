@@ -85,6 +85,7 @@ afterEach(() => {
 
 describe("Ghost Settings structure & design rules", () => {
   const form = read("components/settings/settings-form.tsx")
+  const codingAgents = read("components/settings/coding-agents.tsx")
   const page = read("app/(workspace)/settings/page.tsx")
 
   it("exposes all 7 Ghost settings sections in exact order", () => {
@@ -104,14 +105,16 @@ describe("Ghost Settings structure & design rules", () => {
     expect(page).not.toMatch(/apple\s*music/i)
   })
 
-  it("includes Spotify, Claude Code, Antigravity (Gemini), and Clear all threads in General", () => {
+  it("includes Coding agents, Spotify, and Clear all threads in General", () => {
     expect(form).toContain("Open Ghost at login")
     expect(form).not.toMatch(/desktop bot|keep a bot|GPT-chan|Verdia/i)
     expect(form).toContain("Return sends the message")
     expect(form).toContain("Show the to-do list")
     expect(form).toContain("Compact the context automatically")
-    expect(form).toContain("Claude Code")
-    expect(form).toContain("Antigravity (Gemini)")
+    expect(form).toContain("<CodingAgentsSection")
+    expect(codingAgents).toContain("Coding agents")
+    expect(codingAgents).toContain("bg-[#2563EB]")
+    expect(codingAgents).toContain("hover:bg-[#1D4ED8]")
     expect(form).toContain("Spotify")
     expect(form).toContain("Clear all threads")
     expect(form).toContain("clearAllThreads")

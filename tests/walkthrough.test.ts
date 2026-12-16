@@ -604,4 +604,15 @@ describe("walkthrough steps match the app", () => {
     expect(seed).toMatch(/\[agentId, BOT_NAME\],\s*\[secondAgentId, SECOND_BOT_NAME\]/)
     expect(seed).not.toContain('source: "ghost"')
   })
+
+  it("includes coding-agents and coding-agents-signed-out steps saving both screenshots", () => {
+    const missingIdx = script.indexOf('name: "coding-agents"')
+    const signedOutIdx = script.indexOf('name: "coding-agents-signed-out"')
+    expect(missingIdx).toBeGreaterThan(-1)
+    expect(signedOutIdx).toBeGreaterThan(missingIdx)
+    expect(script).toContain("/settings?simulateHarnesses=missing")
+    expect(script).toContain("/settings?simulateHarnesses=signed-out")
+    expect(script).toContain("settings-coding-agents.png")
+    expect(script).toContain("settings-signed-out.png")
+  })
 })

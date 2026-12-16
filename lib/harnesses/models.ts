@@ -122,6 +122,34 @@ export type HarnessInstallInfo = {
   signInHint: string
 }
 
+export const CLAUDE_LOGIN_METHODS = ["claudeai", "console", "sso"] as const
+export type ClaudeLoginMethod = (typeof CLAUDE_LOGIN_METHODS)[number]
+
+export const CLAUDE_LOGIN_OPTIONS: readonly { id: ClaudeLoginMethod; label: string }[] = [
+  { id: "claudeai", label: "Claude account (Pro, Max, Team)" },
+  { id: "console", label: "Anthropic Console (pay per use)" },
+  { id: "sso", label: "Single sign-on (SSO)" },
+]
+
+export type HarnessStatusEntry = {
+  id: HarnessId
+  installed: boolean
+  version: string | null
+  signedIn: boolean
+  plan: string | null
+}
+
+export type HarnessSimulationMode = "missing" | "signed-out"
+
+export function parseHarnessSimulation(
+  value: string | string[] | null | undefined
+): HarnessSimulationMode | null {
+  const first = Array.isArray(value) ? value[0] : value
+  const normalized = first?.trim().toLowerCase()
+  if (normalized === "missing" || normalized === "signed-out") return normalized
+  return null
+}
+
 export const HARNESS_INSTALL_INFO: Record<HarnessId, HarnessInstallInfo> = {
   claude: {
     id: "claude",

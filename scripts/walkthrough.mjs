@@ -977,6 +977,46 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "coding-agents",
+      run: async () => {
+        await page.goto(`${baseUrl}/settings?simulateHarnesses=missing`)
+        const section = page.locator('section[aria-label="Coding agents"]')
+        await section.waitFor()
+        const downloads = section.getByRole("button", { name: "Download" })
+        await waitFor(async () => (await downloads.count()) === 2, {
+          timeoutMs: 10_000,
+          what: "two blue Download buttons in Coding agents",
+        })
+        const colors = await downloads.evaluateAll((buttons) =>
+          buttons.map((button) => getComputedStyle(button).backgroundColor)
+        )
+        assert(
+          colors.every((color) => color === "rgb(37, 99, 235)"),
+          `expected #2563EB Download buttons, got ${JSON.stringify(colors)}`
+        )
+        await section.scrollIntoViewIfNeeded()
+        await captureWindow(
+          electronApp,
+          path.join(ctx.outDir, "settings-coding-agents.png")
+        )
+      },
+    },
+    {
+      name: "coding-agents-signed-out",
+      run: async () => {
+        await page.goto(`${baseUrl}/settings?simulateHarnesses=signed-out`)
+        const section = page.locator('section[aria-label="Coding agents"]')
+        await section.waitFor()
+        const signInButtons = section.getByRole("button", { name: /^Sign in/ })
+        await waitFor(async () => (await signInButtons.count()) >= 1, {
+          timeoutMs: 10_000,
+          what: "a Sign in button in Coding agents",
+        })
+        await section.scrollIntoViewIfNeeded()
+        await captureWindow(electronApp, path.join(ctx.outDir, "settings-signed-out.png"))
+      },
+    },
+    {
       name: "error-copy",
       expectsErrors: true,
       run: async () => {

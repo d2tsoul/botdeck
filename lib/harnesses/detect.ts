@@ -8,6 +8,7 @@ import { HARNESS_INSTALL_INFO } from "@/lib/harnesses/models"
 import {
   clearHarnessBinaryCache,
   isHarnessSimulatedMissing,
+  isHarnessSimulatedSignedOut,
 } from "@/lib/harnesses/runner"
 
 // Finds the native CLI harnesses (Claude Code `claude`, Antigravity `agy`)
@@ -21,7 +22,7 @@ export const HARNESS_LABELS: Record<HarnessId, string> = {
   claude: "Claude Code",
   agy: "Antigravity",
 }
-const HARNESS_ORDER: HarnessId[] = ["claude", "agy"]
+export const HARNESS_ORDER: HarnessId[] = ["claude", "agy"]
 
 const EXEC_TIMEOUT_MS = 1500
 // Sessions on disk older than this are not worth listing
@@ -227,7 +228,14 @@ export type HarnessInstallResult = {
   error: string | null
 }
 
-function installEnv(home: string): NodeJS.ProcessEnv {
+const AUTH_TIMEOUT_MS = 5_000
+
+export type HarnessAuthStatus = {
+  signedIn: boolean
+  plan: string | null
+}
+
+export function installEnv(home: string = os.homedir()): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV }
   for (const key of INSTALL_ENV_KEYS) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
@@ -243,6 +251,77 @@ function installEnv(home: string): NodeJS.ProcessEnv {
     .filter((dir, i, all) => all.indexOf(dir) === i)
     .join(path.delimiter)
   return env
+}
+
+// Checks whether a native CLI harness is signed in. Only non-sensitive fields
+// are read: never email, tokens, or raw CLI output.
+export async function harnessAuthStatus(
+  harness: HarnessId,
+  options?: {
+    home?: string
+    timeoutMs?: number
+    binaryPath?: string | null
+  }
+): Promise<HarnessAuthStatus> {
+  const signedOut: HarnessAuthStatus = { signedIn: false, plan: null }
+  if (isHarnessSimulatedMissing(harness) || isHarnessSimulatedSignedOut(harness)) {
+    return signedOut
+  }
+  const home = options?.home ?? os.homedir()
+  const binary =
+    options?.binaryPath !== undefined
+      ? options.binaryPath
+      : findBinary(harness, searchDirs(home))
+  if (!binary) return signedOut
+
+  const timeout = Math.min(options?.timeoutMs ?? AUTH_TIMEOUT_MS, 10_000)
+  const args = harness === "claude" ? ["auth", "status", "--json"] : ["login", "--status"]
+
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        binary,
+        args,
+        {
+          encoding: "utf8",
+          timeout,
+          maxBuffer: 1024 * 1024,
+          env: installEnv(home),
+          windowsHide: true,
+        },
+        (error, stdout) => {
+          if (error) {
+            resolve(signedOut)
+            return
+          }
+          if (harness === "agy") {
+            resolve({ signedIn: true, plan: null })
+            return
+          }
+          try {
+            const parsed = JSON.parse(stdout) as {
+              loggedIn?: unknown
+              subscriptionType?: unknown
+            }
+            if (!parsed || typeof parsed !== "object") {
+              resolve(signedOut)
+              return
+            }
+            const signedIn = parsed.loggedIn === true
+            const rawPlan =
+              signedIn && typeof parsed.subscriptionType === "string"
+                ? parsed.subscriptionType.trim()
+                : ""
+            resolve({ signedIn, plan: rawPlan || null })
+          } catch {
+            resolve(signedOut)
+          }
+        }
+      )
+    } catch {
+      resolve(signedOut)
+    }
+  })
 }
 
 // Runs the official installer of an allowlisted CLI (never user-supplied
