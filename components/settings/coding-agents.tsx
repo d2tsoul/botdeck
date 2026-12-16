@@ -344,7 +344,7 @@ export function CodingAgentsSection({
       <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
         Coding agents
       </h2>
-      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-inherit ring-0">
+      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-[13px] text-inherit ring-0">
         {HARNESS_IDS.map((id) => {
           const info = HARNESS_INSTALL_INFO[id]
           const entry = statuses[id]

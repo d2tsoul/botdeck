@@ -61,6 +61,38 @@ const EXCLUDED_HANDMADE_FILES = [
   "components/ghost/todo-list.tsx",
 ] as const
 
+function extractCardOpeningTags(src: string): string[] {
+  const tags: string[] = []
+  const re = /<Card\b/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(src)) !== null) {
+    let i = match.index + match[0].length
+    let braceDepth = 0
+    let quote: string | null = null
+    while (i < src.length) {
+      const ch = src[i]
+      if (quote) {
+        if (ch === "\\" && i + 1 < src.length) {
+          i += 2
+          continue
+        }
+        if (ch === quote) quote = null
+      } else if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch
+      } else if (ch === "{") {
+        braceDepth += 1
+      } else if (ch === "}") {
+        braceDepth = Math.max(0, braceDepth - 1)
+      } else if (ch === ">" && braceDepth === 0) {
+        tags.push(src.slice(match.index, i + 1))
+        break
+      }
+      i += 1
+    }
+  }
+  return tags
+}
+
 describe("shadcn/ui cards and badges migration (GHO-290)", () => {
   it("exports all shadcn Card primitives and supports the Base UI render prop", () => {
     expect(Card).toBeTypeOf("function")
@@ -119,4 +151,33 @@ describe("shadcn/ui cards and badges migration (GHO-290)", () => {
       expect(src).not.toContain("<Card")
     }
   )
+
+  it.each(CARD_FILES)(
+    "%s overrides Card's default text-sm font size on every Card",
+    (file) => {
+      const src = read(file)
+      const cardOpenTags = extractCardOpeningTags(src)
+      expect(cardOpenTags.length).toBeGreaterThan(0)
+      for (const tag of cardOpenTags) {
+        expect(tag).toMatch(/\btext-\[\d+(?:\.\d+)?px\]/)
+      }
+    }
+  )
+
+  it("strips Card's default text-sm when text-[13px] is passed", () => {
+    const html = renderToStaticMarkup(
+      createElement(Card, { className: "text-[13px] text-inherit" }, "Body")
+    )
+    expect(html).toContain("text-[13px]")
+    expect(html).not.toMatch(/\btext-sm\b/)
+  })
+
+  it("scopes issue card hover/focus group separately from the board column Card", () => {
+    const src = read("components/issues/issue-view.tsx")
+    expect(src).toContain("group/issue-card")
+    expect(src).toContain("group-hover/issue-card:inline-flex")
+    expect(src).toContain("group-focus-within/issue-card:inline-flex")
+    expect(src).not.toContain("group-hover/card:")
+    expect(src).not.toContain("group-focus-within/card:")
+  })
 })

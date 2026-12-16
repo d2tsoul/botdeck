@@ -506,7 +506,7 @@ function RoutineCard({ routine }: { routine: RoutineView }) {
   return (
     <Card
       className={cn(
-        "gap-3 rounded-xl border bg-surface/50 p-4 text-inherit ring-0",
+        "gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0",
         !routine.enabled && "opacity-70"
       )}
     >
@@ -712,7 +712,7 @@ export function RoutinesView({ routines }: { routines: RoutineView[] }) {
                     onClick={() => fromTemplate(template)}
                   />
                 }
-                className="gap-1.5 rounded-xl border bg-surface/50 p-3.5 text-left text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
+                className="gap-1.5 rounded-xl border bg-surface/50 p-3.5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
               >
                 <span className="flex items-center gap-2 text-[13.5px] font-medium">
                   {preset && (

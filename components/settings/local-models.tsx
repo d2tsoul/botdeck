@@ -154,7 +154,7 @@ export function LocalModelsCard() {
   const pullFor = (model: string) => panel?.pulls.find((p) => same(p.model, model))
 
   return (
-    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
+    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-start gap-3">
         <span
           className={cn(
@@ -186,7 +186,7 @@ export function LocalModelsCard() {
         </a>
       </div>
 
-      <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-inherit ring-0">
+      <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-[13px] text-inherit ring-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
           <CpuIcon className="size-3.5 text-muted-foreground" />
           <span className="font-mono text-[12px]">
@@ -306,7 +306,7 @@ export function LocalModelsCard() {
       {panel?.running && (
         <div className="flex flex-col gap-2">
           <span className="label-mono">Download</span>
-          <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-inherit ring-0">
+          <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-[13px] text-inherit ring-0">
             {panel.recommended.map((model) => {
               const pull = pullFor(model.model)
               const fits = model.minMemory <= panel.memoryGb

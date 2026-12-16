@@ -38,7 +38,7 @@ function AgentCard({ template }: { template: AgentTemplate }) {
   return (
     <Card
       render={<button type="button" onClick={() => openAgentDialog({ template })} />}
-      className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
+      className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
     >
       <div className="flex items-center gap-2.5">
         <Glyph seed={template.glyph} className="size-9" />
@@ -86,7 +86,7 @@ function SquadCard({ template }: { template: SquadTemplate }) {
     return preset ? [preset] : []
   })
   return (
-    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-center gap-3">
         <SquadGlyph seeds={members.map((m) => m.glyph)} className="size-10" />
         <div className="flex min-w-0 flex-col leading-tight">

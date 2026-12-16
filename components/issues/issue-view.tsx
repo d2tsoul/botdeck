@@ -840,7 +840,7 @@ export const IssueView = React.memo(function IssueView({
               openIssue(issue)
             }
           }}
-          className="w-full cursor-pointer gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left text-inherit ring-0 transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          className="group/issue-card w-full cursor-pointer gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left text-[13px] text-inherit ring-0 transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
         >
           <span className="flex items-center gap-2">
             <button
@@ -873,7 +873,7 @@ export const IssueView = React.memo(function IssueView({
               type="button"
               disabled={isSpawning}
               onClick={(event) => void handleSpawnWorker(event, issue)}
-              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/card:inline-flex group-hover/card:inline-flex hover:bg-[#3D3D3F]"
+              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/issue-card:inline-flex group-hover/issue-card:inline-flex hover:bg-[#3D3D3F]"
             >
               {isSpawning && <Spinner className="size-3" />}
               Spawn worker
@@ -927,7 +927,7 @@ export const IssueView = React.memo(function IssueView({
                 key={group.key}
                 render={<section />}
                 aria-label={group.label}
-                className="min-w-0 flex-1 gap-0 rounded-[20px] bg-[#141416] px-2 py-0 pt-1 pb-2 text-inherit ring-0"
+                className="min-w-0 flex-1 gap-0 rounded-[20px] bg-[#141416] px-2 py-0 pt-1 pb-2 text-[13px] text-inherit ring-0"
               >
                 <h2 className="m-0 flex min-h-[36px] items-center gap-2 px-[6px] text-[12px] font-normal text-[#9A9AA0]">
                   {group.label}

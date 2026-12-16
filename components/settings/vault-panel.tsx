@@ -69,7 +69,7 @@ export function VaultPanel() {
   const items: Item[] = overview?.ok ? overview.items : []
 
   return (
-    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
+    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-start gap-3">
         <LockIcon className="mt-0.5 size-4 shrink-0 text-rigel" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -118,7 +118,7 @@ export function VaultPanel() {
       ) : (
         <Card
           render={<ul />}
-          className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-inherit ring-0"
+          className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-[13px] text-inherit ring-0"
         >
           {items.map((item) => {
             const Icon = ICONS[item.kind]

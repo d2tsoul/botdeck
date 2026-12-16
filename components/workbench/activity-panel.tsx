@@ -421,7 +421,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
         {spawnOpen && (
           <Card
             render={<form onSubmit={handleSpawn} />}
-            className="mx-1 mb-2 gap-2 rounded-[12px] bg-[var(--surface)] p-2.5 text-inherit ring-0"
+            className="mx-1 mb-2 gap-2 rounded-[12px] bg-[var(--surface)] p-2.5 text-[13px] text-inherit ring-0"
           >
             <Input
               autoFocus

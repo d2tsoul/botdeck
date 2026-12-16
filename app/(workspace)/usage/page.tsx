@@ -68,7 +68,7 @@ export default function Page() {
           </p>
         </header>
 
-        <Card className="grid grid-cols-2 gap-px rounded-xl border bg-border py-0 text-inherit ring-0 sm:grid-cols-3 lg:grid-cols-5">
+        <Card className="grid grid-cols-2 gap-px rounded-xl border bg-border py-0 text-[13px] text-inherit ring-0 sm:grid-cols-3 lg:grid-cols-5">
           <Stat
             label="spent"
             value={formatUsd(usage.spend.total)}
@@ -116,7 +116,7 @@ export default function Page() {
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">tokens per day</h2>
-          <Card className="gap-0 overflow-visible rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
+          <Card className="gap-0 overflow-visible rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
             <div className="flex h-40 items-end gap-[3px]">
               {days.map((day) => (
                 <div
@@ -211,7 +211,7 @@ export default function Page() {
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">recent turns</h2>
-          <Card className="gap-0 rounded-xl border bg-surface/50 py-0 text-inherit ring-0">
+          <Card className="gap-0 rounded-xl border bg-surface/50 py-0 text-[13px] text-inherit ring-0">
             <Table className="font-mono text-[11.5px]">
               <TableHeader>
                 <TableRow className="text-left text-muted-foreground hover:bg-transparent">

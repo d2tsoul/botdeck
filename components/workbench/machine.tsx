@@ -173,7 +173,7 @@ export function Machine({
         </p>
       )}
 
-      <Card className="gap-0 divide-y rounded-lg border bg-transparent px-3 py-0 text-inherit ring-0">
+      <Card className="gap-0 divide-y rounded-lg border bg-transparent px-3 py-0 text-[13px] text-inherit ring-0">
         {provisioned ? (
           <>
             <Row label="container">{status.container}</Row>

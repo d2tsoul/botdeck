@@ -48,7 +48,7 @@ export function BudgetCard({ spent, budget }: { spent: number; budget: number | 
   const share = budget ? Math.min(1, spent / budget) : 0
 
   return (
-    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-inherit ring-0">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="label-mono">this month</span>
         <span className="font-mono text-[12px] tabular-nums">
