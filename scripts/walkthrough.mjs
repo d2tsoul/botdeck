@@ -775,6 +775,16 @@ function buildSteps(ctx) {
           { css: '[data-testid="worker-finish"]' },
           { appears: '[data-testid="worker-status"][data-status="finished"]' }
         )
+        // The Activity panel moves the row to Finished in the same render
+        const rowSel = `[data-testid="activity-worker-row"][data-worker-id="${ghostWorker.id}"]`
+        await page
+          .locator(`section[aria-label="Finished"] ${rowSel}`)
+          .first()
+          .waitFor({ timeout: 5_000 })
+        const stillWorking = await page
+          .locator(`section[aria-label="Working"] ${rowSel}`)
+          .count()
+        assert(stillWorking === 0, "the finished worker is still listed under Working")
       },
     },
     {
