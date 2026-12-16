@@ -162,8 +162,26 @@ describe("parseRightPanelRoute", () => {
     expect(asideClass?.split(" ")).toEqual(
       expect.arrayContaining(["shrink-0", "min-w-0", "overflow-hidden"])
     )
-    expect(panel.indexOf("{orchestrator && (")).toBeLessThan(
+    const orchStart = panel.indexOf("{orchestrator && (")
+    const orchEnd = panel.indexOf("{orchestrator}", orchStart)
+    const orchWrapper = panel.slice(orchStart, orchEnd)
+    expect(orchStart).toBeLessThan(
       panel.indexOf('rightPanelTab !== "activity" && "hidden"')
+    )
+    // On bot pages the Orchestrator section shows only on Activity (stays mounted via hidden);
+    // on non-bot routes it fills the panel at full height without tab gating
+    expect(orchWrapper).toContain('route ? "max-h-[45%]" : "flex-1 pt-3"')
+    expect(orchWrapper).toContain('route && rightPanelTab !== "activity" && "hidden"')
+    expect(orchWrapper).not.toContain('rightPanelTab === "activity" &&')
+    // Activity, Files, and Memory tabs all remain mounted after the Orchestrator wrapper
+    expect(panel.lastIndexOf('rightPanelTab !== "activity" && "hidden"')).toBeGreaterThan(
+      orchEnd
+    )
+    expect(panel.indexOf('rightPanelTab !== "files" && "hidden"')).toBeGreaterThan(
+      orchEnd
+    )
+    expect(panel.indexOf('rightPanelTab !== "memory" && "hidden"')).toBeGreaterThan(
+      orchEnd
     )
     expect(
       fs.existsSync(

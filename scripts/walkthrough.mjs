@@ -1452,6 +1452,13 @@ function buildSteps(ctx) {
         await panel.waitFor()
         await panel.getByRole("button", { name: "Memory" }).click()
         await testId(page, "memory-panel").waitFor()
+        await page
+          .locator('[aria-label="Orchestrator"]')
+          .waitFor({ state: "attached", timeout: 10_000 })
+        assert(
+          !(await page.getByRole("region", { name: "Orchestrator" }).isVisible()),
+          "Orchestrator section should not be visible on the Memory tab"
+        )
         await testId(page, "memory-group-bot").waitFor({ timeout: 10_000 })
 
         const keptText = "Prefers concise bullet summaries"
@@ -1515,6 +1522,13 @@ function buildSteps(ctx) {
         assert(memoryId, "Remembered line is missing data-memory-id")
         await remembered.click()
         await testId(page, "memory-panel").waitFor({ timeout: 10_000 })
+        await page
+          .locator('[aria-label="Orchestrator"]')
+          .waitFor({ state: "attached", timeout: 10_000 })
+        assert(
+          !(await page.getByRole("region", { name: "Orchestrator" }).isVisible()),
+          "Orchestrator section should not be visible on the Memory tab"
+        )
         const focusedItem = page.locator(
           `[data-testid="memory-item"][data-memory-id="${memoryId}"]`
         )
