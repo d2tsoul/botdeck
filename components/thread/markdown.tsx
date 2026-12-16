@@ -1,8 +1,8 @@
 "use client"
 
 import { memo } from "react"
-import { Streamdown } from "streamdown"
 
+import { MessageResponse } from "@/components/ai-elements/message"
 import { ghostMarkdownComponents } from "@/components/ghost/markdown-cards"
 import { cn } from "@/lib/utils"
 
@@ -16,7 +16,7 @@ export const Markdown = memo(function Markdown({
   className?: string
 }) {
   return (
-    <Streamdown
+    <MessageResponse
       className={cn("prose-xiryn min-w-0", className)}
       components={ghostMarkdownComponents}
       controls={false}
@@ -24,6 +24,6 @@ export const Markdown = memo(function Markdown({
       parseIncompleteMarkdown
     >
       {children}
-    </Streamdown>
+    </MessageResponse>
   )
 })
