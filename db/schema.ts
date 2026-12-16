@@ -124,6 +124,28 @@ export const messages = sqliteTable(
   (t) => [index("messages_thread_idx").on(t.threadId, t.createdAt)]
 )
 
+// Messages sent while the bot is working ("steers"), persisted until a saved
+// message carries them so an update, crash or quit never drops them
+export const pendingSteers = sqliteTable(
+  "pending_steers",
+  {
+    id: text().primaryKey(),
+    threadId: text()
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    text: text().notNull(),
+    images: text({ mode: "json" }).$type<
+      { type: "file"; mediaType: string; url: string }[]
+    >(),
+    agentId: text().notNull(),
+    model: text(),
+    effort: text(),
+    readAt: integer({ mode: "timestamp_ms" }),
+    createdAt: timestamp(),
+  },
+  (t) => [index("pending_steers_thread_idx").on(t.threadId, t.createdAt)]
+)
+
 /* ───────────────────────────── memory ───────────────────────────── */
 
 // Long-term notes, kept only in Xiryn's own database. Two levels:
@@ -590,6 +612,7 @@ export type Routine = typeof routines.$inferSelect
 export type RoutineRun = typeof routineRuns.$inferSelect
 export type RoutineInput = z.infer<typeof routineInputSchema>
 export type MessageRow = typeof messages.$inferSelect
+export type PendingSteerRow = typeof pendingSteers.$inferSelect
 export type Issue = typeof issues.$inferSelect
 export type Milestone = typeof milestones.$inferSelect
 export type IssueRelation = typeof issueRelations.$inferSelect

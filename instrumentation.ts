@@ -6,6 +6,12 @@ export async function register() {
   const { connect } = await import("./db")
   connect()
 
+  // Recover any steering messages that were pending when the server stopped
+  const { recoverSteers } = await import("./lib/agent/runtime")
+  await recoverSteers().catch((error) =>
+    console.error("[xiryn] steering: recovery failed:", error)
+  )
+
   // The link that opens Xiryn in the person's browser (lib/browser-key.ts).
   // The first start makes its key and opens the link, so nobody has to find it.
   const { browserKey, unlockUrl } = await import("./lib/browser-key")
