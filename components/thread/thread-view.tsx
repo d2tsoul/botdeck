@@ -147,6 +147,20 @@ type MiddleMode = "chat" | "issues"
 // How many messages a long chat opens on (the server's MESSAGE_PAGE_SIZE)
 export const MESSAGE_PAGE_SIZE = 100
 
+// Decides whether a `?message=` deep-link still needs an older page loaded
+export function shouldLoadOlderForJump({
+  targetId,
+  messageIds,
+  hasOlder,
+}: {
+  targetId: string | null
+  messageIds: readonly string[]
+  hasOlder: boolean
+}): boolean {
+  if (!targetId || !hasOlder || messageIds.length === 0) return false
+  return !messageIds.includes(targetId)
+}
+
 export function threadMessagesKey(threadId: string): string {
   return `thread-messages:${threadId}`
 }
@@ -489,6 +503,7 @@ function ChatSession({
   props,
   activeWorker,
   welcome = false,
+  jumpMessageId = null,
   onMessagesChange,
   onTurnFinished,
   onCreate,
@@ -498,6 +513,7 @@ function ChatSession({
   props: ThreadViewProps
   activeWorker: WorkerView | null
   welcome?: boolean
+  jumpMessageId?: string | null
   onMessagesChange: (messages: XirynMessage[]) => void
   onTurnFinished: () => void
   onCreate: (action: CreateActionId) => void
@@ -977,16 +993,52 @@ function ChatSession({
     initialMessages.length >= MESSAGE_PAGE_SIZE
   )
   const firstId = messages[0]?.id
+  const loadingOlderRef = React.useRef(false)
   const loadOlder = React.useCallback(async () => {
-    if (!firstId) return
-    const older = (await olderMessages(threadId, firstId)) as XirynMessage[]
-    if (older.length < MESSAGE_PAGE_SIZE) setHasOlder(false)
-    if (older.length === 0) return
-    setMessages((current) => {
-      const known = new Set(current.map((message) => message.id))
-      return [...older.filter((message) => !known.has(message.id)), ...current]
-    })
+    if (!firstId || loadingOlderRef.current) return
+    loadingOlderRef.current = true
+    try {
+      const older = (await olderMessages(threadId, firstId)) as XirynMessage[]
+      if (older.length < MESSAGE_PAGE_SIZE) setHasOlder(false)
+      if (older.length === 0) return
+      let added = true
+      setMessages((current) => {
+        const known = new Set(current.map((message) => message.id))
+        const fresh = older.filter((message) => !known.has(message.id))
+        if (fresh.length === 0) {
+          added = false
+          return current
+        }
+        return [...fresh, ...current]
+      })
+      if (!added) setHasOlder(false)
+    } catch {
+      setHasOlder(false)
+    } finally {
+      loadingOlderRef.current = false
+    }
   }, [threadId, firstId, setMessages])
+
+  // Opening a chat with `?message=<id>` loads older pages until the target
+  // message is present or there are no older pages left
+  React.useEffect(() => {
+    if (
+      !shouldLoadOlderForJump({
+        targetId: jumpMessageId,
+        messageIds: messages.map((message) => message.id),
+        hasOlder,
+      })
+    ) {
+      return
+    }
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void loadOlder()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [jumpMessageId, messages, hasOlder, loadOlder])
 
   return (
     <TakeoverContext value={takeoverControl}>
@@ -1124,6 +1176,16 @@ export function ThreadView(props: ThreadViewProps) {
   if (modeThreadId !== threadId) {
     setModeThreadId(threadId)
     setMode("chat")
+  }
+
+  // Deep-linking to a message (`?message=<id>`) switches back to the chat view
+  const messageParam = searchParams.get("message")
+  const [seenMessageParam, setSeenMessageParam] = React.useState<string | null>(
+    messageParam
+  )
+  if (messageParam !== seenMessageParam) {
+    setSeenMessageParam(messageParam)
+    if (messageParam && mode !== "chat") setMode("chat")
   }
 
   // First-run handoff (?welcome=1): keep the "Say hi" hint for this visit and
@@ -1392,6 +1454,7 @@ export function ThreadView(props: ThreadViewProps) {
         props={props}
         activeWorker={null}
         welcome={kind === "agent" && welcomeThreadId === threadId}
+        jumpMessageId={messageParam}
         onMessagesChange={setVisibleMessages}
         onTurnFinished={handleTurnFinished}
         onCreate={handleCreate}

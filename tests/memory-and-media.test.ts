@@ -334,6 +334,9 @@ describe("2-level memory", () => {
       sqlite.exec(
         "CREATE TABLE memories (id text PRIMARY KEY NOT NULL, agent_id text, scope text DEFAULT 'bot' NOT NULL, content text NOT NULL, created_at integer NOT NULL)"
       )
+      sqlite.exec(
+        "CREATE TABLE messages (id text PRIMARY KEY NOT NULL, thread_id text NOT NULL, role text NOT NULL, parts text NOT NULL, metadata text, original_thread_id text, created_at integer NOT NULL)"
+      )
       sqlite
         .prepare(
           "INSERT INTO memories (id, agent_id, scope, content, created_at) VALUES (?, ?, ?, ?, ?)"

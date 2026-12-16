@@ -414,9 +414,9 @@ describe("Sidebar", () => {
     expect(filterSidebar(agents, "")).not.toHaveProperty("threads")
   })
 
-  it("has no Threads section and searches bots only", () => {
+  it("has no Threads section and searches bots and messages", () => {
     const sidebar = read("components/workspace/sidebar.tsx")
-    expect(sidebar).toContain('placeholder="Search bots"')
+    expect(sidebar).toContain('placeholder="Search bots and messages"')
     expect(sidebar).not.toContain(">Threads<")
     expect(sidebar).not.toContain("nav.threads")
     expect(read("components/workspace/command-palette.tsx")).not.toContain(
