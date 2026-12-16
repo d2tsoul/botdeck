@@ -14,6 +14,7 @@ import {
   CornerDownRightIcon,
   FileTextIcon,
   SendIcon,
+  SmilePlusIcon,
 } from "lucide-react"
 import { parseMarkdownIntoBlocks } from "streamdown"
 import { useStickToBottomContext } from "use-stick-to-bottom"
@@ -54,6 +55,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { REACTION_EMOJI, type ReactionEmoji } from "@/db/schema"
 import { openMemoryInPanel } from "@/components/workbench/memory"
 import type { MemorySavedData, SideReplyData, XirynMessage } from "@/lib/agent/tools"
 import {
@@ -1112,7 +1114,7 @@ export function UserMessage({
     <Message
       from="user"
       data-testid="user-message"
-      className="max-w-full items-end gap-1"
+      className="group/message max-w-full items-end gap-1"
     >
       {(addressee ||
         message.metadata?.via === "telegram" ||
@@ -1150,6 +1152,7 @@ export function UserMessage({
           {text}
         </MessageContent>
       )}
+      {text && <MessageReactions message={message} align="right" />}
       {viewer}
     </Message>
   )
@@ -1231,7 +1234,7 @@ export function AgentMessage({
     <Message
       from="assistant"
       data-side-reply={message.metadata?.sideReply ? "true" : undefined}
-      className="max-w-full items-start gap-3"
+      className="group/message max-w-full items-start gap-3"
     >
       <div className={BOT_STACK_CLASS}>
         {parts.map((segment, i) => (
@@ -1260,7 +1263,13 @@ export function AgentMessage({
           </React.Fragment>
         ))}
       </div>
-      {!streaming && <CopyReplyButton message={message} />}
+      {!streaming && (
+        <MessageReactions
+          message={message}
+          align="left"
+          leading={<CopyReplyButton message={message} />}
+        />
+      )}
     </Message>
   )
 }
@@ -1287,17 +1296,175 @@ function CopyReplyButton({ message }: { message: XirynMessage }) {
     timer.current = setTimeout(() => setCopied(false), 1500)
   }
   return (
-    <div className="-mt-2 flex">
-      <button
-        type="button"
-        data-testid="message-copy"
-        aria-label={copied ? "Copied" : "Copy reply"}
-        title="Copy reply"
-        onClick={() => void copy()}
-        className="grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)]"
-      >
-        {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-      </button>
+    <button
+      type="button"
+      data-testid="message-copy"
+      aria-label={copied ? "Copied" : "Copy reply"}
+      title="Copy reply"
+      onClick={() => void copy()}
+      className="grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+    >
+      {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+    </button>
+  )
+}
+
+function sortReactions(list: readonly string[]): string[] {
+  return [...list].sort(
+    (a, b) =>
+      REACTION_EMOJI.indexOf(a as ReactionEmoji) -
+      REACTION_EMOJI.indexOf(b as ReactionEmoji)
+  )
+}
+
+function MessageReactions({
+  message,
+  align,
+  leading,
+}: {
+  message: XirynMessage
+  align: "left" | "right"
+  leading?: React.ReactNode
+}) {
+  const metadataReactions = message.metadata?.reactions
+  const metadataKey = metadataReactions?.join(",") ?? ""
+  const [override, setOverride] = React.useState<{
+    key: string
+    value: string[]
+  } | null>(null)
+  const reactions =
+    override && override.key === metadataKey ? override.value : (metadataReactions ?? [])
+  const [open, setOpen] = React.useState(false)
+  const pickerRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+
+  const toggle = async (emoji: ReactionEmoji) => {
+    setOpen(false)
+    const previous = reactions
+    const next = previous.includes(emoji)
+      ? previous.filter((item) => item !== emoji)
+      : sortReactions([...previous, emoji])
+    setOverride({ key: metadataKey, value: next })
+    try {
+      const res = await fetch(
+        `/api/messages/${encodeURIComponent(message.id)}/reactions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ emoji }),
+        }
+      )
+      if (!res.ok) {
+        setOverride({ key: metadataKey, value: previous })
+        return
+      }
+      const data = (await res.json().catch(() => null)) as {
+        reactions?: unknown
+      } | null
+      if (
+        Array.isArray(data?.reactions) &&
+        data.reactions.every((item) => typeof item === "string")
+      ) {
+        setOverride({ key: metadataKey, value: data.reactions })
+      }
+    } catch {
+      setOverride({ key: metadataKey, value: previous })
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-1.5",
+        align === "left" ? "-mt-2 items-start" : "items-end"
+      )}
+    >
+      {reactions.length > 0 && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-1",
+            align === "right" && "justify-end"
+          )}
+        >
+          {reactions.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              data-testid="message-reaction"
+              aria-label={`Remove ${emoji} reaction`}
+              onClick={() => void toggle(emoji as ReactionEmoji)}
+              className="inline-flex h-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--fill)] px-2 text-[13px] leading-none transition-colors hover:bg-[var(--fill-strong)]"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-0.5">
+        {leading}
+        <div ref={pickerRef} className="relative">
+          <button
+            type="button"
+            data-testid="message-react"
+            aria-label="React"
+            aria-expanded={open}
+            title="React"
+            onClick={() => setOpen((value) => !value)}
+            className={cn(
+              "grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-all hover:bg-[var(--fill)] hover:text-[var(--ink)]",
+              open
+                ? "opacity-100"
+                : "opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
+            )}
+          >
+            <SmilePlusIcon className="size-3.5" />
+          </button>
+          {open && (
+            <div
+              role="toolbar"
+              aria-label="Choose a reaction"
+              className={cn(
+                "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-[var(--line)] bg-[#232327] px-1.5 py-1 shadow-lg",
+                align === "right" ? "right-0" : "left-0"
+              )}
+            >
+              {REACTION_EMOJI.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  data-testid="reaction-option"
+                  aria-label={emoji}
+                  aria-pressed={reactions.includes(emoji)}
+                  onClick={() => void toggle(emoji)}
+                  className={cn(
+                    "grid size-7 place-items-center rounded-full text-base leading-none transition-transform hover:scale-110 hover:bg-white/10",
+                    reactions.includes(emoji) && "bg-white/15"
+                  )}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

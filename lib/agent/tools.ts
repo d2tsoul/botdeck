@@ -996,6 +996,8 @@ export type XirynMetadata = {
   }
   // Set on an assistant message saved from a side reply
   sideReply?: boolean
+  // Owner emoji reactions, hydrated from message_reactions by loadMessages
+  reactions?: string[]
 }
 
 export type SideReplyData = {

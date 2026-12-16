@@ -822,6 +822,23 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "react-reply",
+      run: async () => {
+        await page.locator('[data-testid="bot-bubble"]').last().hover()
+        await testId(page, "message-react").last().click()
+        await page.locator('[data-testid="reaction-option"][aria-label="❤️"]').click()
+        await page
+          .locator('[data-testid="reaction-option"]')
+          .first()
+          .waitFor({ state: "detached", timeout: 5_000 })
+        await testId(page, "message-reaction")
+          .filter({ hasText: "❤️" })
+          .last()
+          .waitFor({ timeout: 5_000 })
+        await page.screenshot({ path: path.join(ctx.outDir, "react-reply.png") })
+      },
+    },
+    {
       name: "stop",
       run: async () => {
         // Drop the picture the paste step left, so this turn is text only

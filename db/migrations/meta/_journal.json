@@ -141,6 +141,13 @@
       "when": 1798200000000,
       "tag": "0019_memory_source",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798300000000,
+      "tag": "0020_message_reactions",
+      "breakpoints": true
     }
   ]
 }

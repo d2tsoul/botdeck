@@ -124,6 +124,24 @@ export const messages = sqliteTable(
   (t) => [index("messages_thread_idx").on(t.threadId, t.createdAt)]
 )
 
+export const REACTION_EMOJI = ["👍", "❤️", "😂", "😮", "👎"] as const
+export type ReactionEmoji = (typeof REACTION_EMOJI)[number]
+
+// Owner emoji reactions on any message, kept outside messages.metadata so
+// re-saving a message never wipes them.
+export const messageReactions = sqliteTable(
+  "message_reactions",
+  {
+    messageId: text()
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    emoji: text({ enum: REACTION_EMOJI }).notNull(),
+    createdAt: timestamp(),
+    reportedAt: integer({ mode: "timestamp_ms" }),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.emoji] })]
+)
+
 export const SIDE_REPLY_STATUSES = ["running", "done", "failed"] as const
 export type SideReplyStatus = (typeof SIDE_REPLY_STATUSES)[number]
 
@@ -506,8 +524,16 @@ export const threadsRelations = relations(threads, ({ one, many }) => ({
   messages: many(messages),
 }))
 
-export const messagesRelations = relations(messages, ({ one }) => ({
+export const messagesRelations = relations(messages, ({ one, many }) => ({
   thread: one(threads, { fields: [messages.threadId], references: [threads.id] }),
+  reactions: many(messageReactions),
+}))
+
+export const messageReactionsRelations = relations(messageReactions, ({ one }) => ({
+  message: one(messages, {
+    fields: [messageReactions.messageId],
+    references: [messages.id],
+  }),
 }))
 
 export const memoriesRelations = relations(memories, ({ one }) => ({
@@ -628,6 +654,7 @@ export type Routine = typeof routines.$inferSelect
 export type RoutineRun = typeof routineRuns.$inferSelect
 export type RoutineInput = z.infer<typeof routineInputSchema>
 export type MessageRow = typeof messages.$inferSelect
+export type MessageReaction = typeof messageReactions.$inferSelect
 export type PendingSteerRow = typeof pendingSteers.$inferSelect
 export type Issue = typeof issues.$inferSelect
 export type Milestone = typeof milestones.$inferSelect

@@ -19,19 +19,24 @@ import { nanoid } from "nanoid"
 
 import { DATA_DIR, db } from "@/db"
 import {
+  messageReactions,
   messages,
   pendingSteers,
+  REACTION_EMOJI,
   squadMembers,
   threads,
   turns,
   type Agent,
   type HarnessId,
+  type ReactionEmoji,
   type Squad,
 } from "@/db/schema"
 import {
   buildInstructions,
   ghostFormattingPrompt,
+  markReactionsReported,
   memoryPrompt,
+  reactionFeedback,
   type Capabilities,
 } from "@/lib/agent/instructions"
 import {
@@ -981,19 +986,52 @@ export function loadMessages(
         .all()
         .reverse()
     : query.orderBy(asc(messages.createdAt), asc(sql`rowid`)).all()
-  return rows.map(
-    (row) =>
-      ({
-        id: row.id,
-        role: row.role,
-        parts: row.parts,
-        // When it was sent, so the transcript can draw time dividers
-        metadata: { ...row.metadata, createdAt: row.createdAt.toISOString() },
-      }) as XirynMessage
-  )
+  const reactionsByMessage = new Map<string, ReactionEmoji[]>()
+  if (rows.length > 0) {
+    const reactionRows = db
+      .select({
+        messageId: messageReactions.messageId,
+        emoji: messageReactions.emoji,
+      })
+      .from(messageReactions)
+      .where(
+        inArray(
+          messageReactions.messageId,
+          rows.map((row) => row.id)
+        )
+      )
+      .all()
+    for (const r of reactionRows) {
+      const list = reactionsByMessage.get(r.messageId)
+      if (list) list.push(r.emoji)
+      else reactionsByMessage.set(r.messageId, [r.emoji])
+    }
+    for (const list of reactionsByMessage.values()) {
+      list.sort((a, b) => REACTION_EMOJI.indexOf(a) - REACTION_EMOJI.indexOf(b))
+    }
+  }
+  return rows.map((row) => {
+    const { reactions: _ignored, ...restMetadata } = (row.metadata ?? {}) as Record<
+      string,
+      unknown
+    >
+    void _ignored
+    const reactions = reactionsByMessage.get(row.id)
+    return {
+      id: row.id,
+      role: row.role,
+      parts: row.parts,
+      // When it was sent, so the transcript can draw time dividers
+      metadata: {
+        ...restMetadata,
+        createdAt: row.createdAt.toISOString(),
+        ...(reactions && reactions.length > 0 ? { reactions } : {}),
+      },
+    } as XirynMessage
+  })
 }
 
-function saveMessage(
+export function saveMessage(
   threadId: string,
   message: XirynMessage,
   createdAt = new Date(),
@@ -2017,9 +2055,16 @@ export async function startTurn({
       ),
       { tools, ignoreIncompleteToolCalls: true }
     )
+    const feedback = reactionFeedback(threadId)
+    if (feedback) markReactionsReported(threadId)
+    const instructionsFor = (agent: Agent, suffix = "") =>
+      [buildInstructions(agent, capabilitiesFor(agent), squadContext(agent)), feedback]
+        .filter(Boolean)
+        .join("\n\n") + suffix
+
     const result = streamText({
       model: firstModel,
-      instructions: buildInstructions(first, capabilitiesFor(first), squadContext(first)),
+      instructions: instructionsFor(first),
       messages: forProvider(firstSpec, initialMessages),
       tools,
       activeTools: toolsFor(first),
@@ -2084,9 +2129,7 @@ export async function startTurn({
           activeTools,
           // After a delegation the next step runs as the new agent, on its model
           ...(delegated && { model: createModel(specFor(current)) }),
-          instructions:
-            buildInstructions(current, capabilitiesFor(current), squadContext(current)) +
-            (lastStep ? LAST_STEP : ""),
+          instructions: instructionsFor(current, lastStep ? LAST_STEP : ""),
           ...(lastStep && answerOnly(activeSpec)),
         }
       },
@@ -2106,9 +2149,7 @@ export async function startTurn({
       if (failure || run.controller.signal.aborted) return null
       return streamText({
         model: createModel(activeSpec),
-        instructions:
-          buildInstructions(current, capabilitiesFor(current), squadContext(current)) +
-          NO_ANSWER,
+        instructions: instructionsFor(current, NO_ANSWER),
         messages: forProvider(
           activeSpec,
           compactContext([

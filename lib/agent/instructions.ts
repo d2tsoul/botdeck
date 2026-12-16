@@ -1,10 +1,12 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm"
 
 import { db, type DB } from "@/db"
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
   memories,
+  messageReactions,
+  messages,
   type Agent,
   type Memory,
   type Squad,
@@ -161,6 +163,73 @@ ${sharedBlock}`,
 // The first message a new bot sends, so it starts by asking what to do
 export function greetingText(name: string) {
   return `Hi, I'm ${name}. What would you like me to work on? Tell me about the project or task, and I'll remember it for every conversation we have.`
+}
+
+// Unreported owner reactions on a thread's messages, formatted as light
+// feedback for the next turn's instructions. Returns null when there are none.
+export function reactionFeedback(threadId: string, database: DB = db): string | null {
+  const unreported = database
+    .select({
+      messageId: messageReactions.messageId,
+      emoji: messageReactions.emoji,
+      role: messages.role,
+    })
+    .from(messageReactions)
+    .innerJoin(messages, eq(messageReactions.messageId, messages.id))
+    .where(and(eq(messages.threadId, threadId), isNull(messageReactions.reportedAt)))
+    .orderBy(
+      asc(messageReactions.createdAt),
+      asc(messageReactions.messageId),
+      asc(messageReactions.emoji)
+    )
+    .all()
+
+  if (unreported.length === 0) return null
+
+  const lastAssistant = database
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.threadId, threadId), eq(messages.role, "assistant")))
+    .orderBy(desc(messages.createdAt), desc(sql`rowid`))
+    .limit(1)
+    .get()
+
+  const lines = unreported.map((row) => {
+    if (row.role === "assistant") {
+      const target =
+        row.messageId === lastAssistant?.id
+          ? "to your last reply"
+          : "to an earlier reply of yours"
+      return `- The owner reacted ${row.emoji} ${target}`
+    }
+    if (row.role === "user") {
+      return `- The owner reacted ${row.emoji} to their own message`
+    }
+    return `- The owner reacted ${row.emoji} to a message`
+  })
+
+  return `# Feedback from the person\n${lines.join("\n")}`
+}
+
+export function markReactionsReported(
+  threadId: string,
+  database: DB = db,
+  reportedAt = new Date()
+) {
+  const ids = database
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.threadId, threadId))
+    .all()
+    .map((row) => row.id)
+  if (ids.length === 0) return
+  database
+    .update(messageReactions)
+    .set({ reportedAt })
+    .where(
+      and(inArray(messageReactions.messageId, ids), isNull(messageReactions.reportedAt))
+    )
+    .run()
 }
 
 // Ghost's chat UI contract, shared by BYOK turns and native CLI harnesses

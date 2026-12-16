@@ -444,6 +444,23 @@ describe("scripts/walkthrough.mjs", () => {
     expect(step).toContain('state: "detached"')
   })
 
+  it("places react-reply right after copy-reply and saves react-reply.png", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const copy = script.indexOf('name: "copy-reply"')
+    const react = script.indexOf('name: "react-reply"')
+    const stop = script.indexOf('name: "stop"')
+    expect(copy).toBeGreaterThan(-1)
+    expect(react).toBeGreaterThan(copy)
+    expect(stop).toBeGreaterThan(react)
+    // Nothing else sits between copy-reply and react-reply
+    expect(script.slice(copy, react).match(/name: "/g)).toHaveLength(1)
+    const step = script.slice(react, stop)
+    expect(step).toContain('testId(page, "message-react")')
+    expect(step).toContain('data-testid="reaction-option"')
+    expect(step).toContain('testId(page, "message-reaction")')
+    expect(step).toContain('"react-reply.png"')
+  })
+
   it("launches electron/main.mjs", () => {
     expect(MAIN_ENTRY).toBe(path.join(ROOT, "electron", "main.mjs"))
   })
