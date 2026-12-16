@@ -665,6 +665,57 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
       exitCode: 0,
       error: null,
       images: [],
+      usage: null,
+    })
+  })
+
+  it("sums the usage of every result in one run, keeping the last context", async () => {
+    const result = (usage: object, cost: number, contextWindow: number) =>
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        result: "ok",
+        session_id: SESSION,
+        usage,
+        total_cost_usd: cost,
+        modelUsage: { "claude-opus-5-5": { contextWindow } },
+      })
+    const binaryPath = fakeBinary([
+      result(
+        {
+          input_tokens: 10,
+          cache_read_input_tokens: 100,
+          cache_creation_input_tokens: 20,
+          output_tokens: 5,
+        },
+        0.25,
+        200_000
+      ),
+      result(
+        {
+          input_tokens: 1,
+          cache_read_input_tokens: 300,
+          cache_creation_input_tokens: 2,
+          output_tokens: 7,
+        },
+        0.5,
+        1_000_000
+      ),
+    ])
+    const { usage } = await runHarnessTurn({
+      harness: "claude",
+      prompt: "hi",
+      binaryPath,
+      inputIdleMs: 10,
+    })
+    expect(usage).toEqual({
+      inputTokens: 11,
+      outputTokens: 12,
+      cacheReadTokens: 400,
+      cacheCreationTokens: 22,
+      costUsd: 0.75,
+      contextTokens: 303,
+      contextWindow: 1_000_000,
     })
   })
 

@@ -452,8 +452,13 @@ describe("Thread Context API & Compact summarization", () => {
       }
       messageCount: number
       canCompact: boolean
+      source: string
+      estimatedBreakdown?: boolean
     }
 
+    // An AI SDK thread: no reported context, so all of it is estimated
+    expect(body.source).toBe("estimated")
+    expect(body).not.toHaveProperty("estimatedBreakdown")
     expect(body.limit).toBe(200_000)
     expect(body.messageCount).toBe(8)
     expect(body.canCompact).toBe(true)
@@ -610,6 +615,25 @@ describe("ContextMeter zero-blue palette & Sidebar wiring", () => {
       expect(out).toContain(`data-kind="${kind}"`)
     }
     expect(out).toContain("--ctx-chat")
+    expect(out).not.toContain("Breakdown is estimated")
+  })
+
+  it("labels an estimated breakdown and shows the reported window", () => {
+    const out = html(
+      React.createElement(ContextMeterCard, {
+        data: {
+          threadId: "thr_1",
+          limit: 1_000_000,
+          total: 32_506,
+          breakdown: { chat: 30_000, files: 0, tools: 1_506, system: 800, memory: 200 },
+          estimatedBreakdown: true,
+        },
+        onCompact: () => {},
+      })
+    )
+    expect(out).toContain("32.5K")
+    expect(out).toContain("of 1000K")
+    expect(out).toContain("Breakdown is estimated")
   })
 
   it("mounts NowPlaying and ContextMeter in sidebar and resolves active thread IDs", () => {

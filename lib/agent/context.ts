@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { db, type DB } from "@/db"
@@ -9,6 +9,7 @@ import {
   settings,
   squadMembers,
   threads,
+  turns,
   type Agent,
   type MessageRow,
 } from "@/db/schema"
@@ -33,6 +34,10 @@ export type ThreadContextSnapshot = {
   breakdown: ContextBreakdown
   messageCount: number
   canCompact: boolean
+  // "reported": total and limit are what Claude Code said after its last
+  // turn, and only the breakdown is estimated. "estimated": all of it is.
+  source: "reported" | "estimated"
+  estimatedBreakdown?: true
 }
 
 export type CompactContextResult = ThreadContextSnapshot & {
@@ -134,6 +139,36 @@ function loadThreadMessages(threadId: string, database: DB): MessageRow[] {
     .filter(isModelInput)
 }
 
+// The context Claude Code reported after this thread's newest turn that had one
+function reportedContext(threadId: string, database: DB) {
+  return database
+    .select({ tokens: turns.contextTokens, window: turns.contextWindow })
+    .from(turns)
+    .where(and(eq(turns.threadId, threadId), isNotNull(turns.contextTokens)))
+    .orderBy(desc(turns.createdAt), desc(sql`rowid`))
+    .get()
+}
+
+const BREAKDOWN_KEYS = ["chat", "files", "tools", "system", "memory"] as const
+
+// The estimate's shares, in whole tokens that add up to exactly `total`;
+// the rounding remainder goes to the largest category
+export function scaleBreakdown(
+  estimate: ContextBreakdown,
+  total: number
+): ContextBreakdown {
+  const sum = BREAKDOWN_KEYS.reduce((acc, key) => acc + estimate[key], 0)
+  if (sum <= 0) return { chat: total, files: 0, tools: 0, system: 0, memory: 0 }
+  const scaled = { ...estimate }
+  let largest: keyof ContextBreakdown = "chat"
+  for (const key of BREAKDOWN_KEYS) {
+    scaled[key] = Math.floor((estimate[key] * total) / sum)
+    if (estimate[key] > estimate[largest]) largest = key
+  }
+  scaled[largest] += total - BREAKDOWN_KEYS.reduce((acc, key) => acc + scaled[key], 0)
+  return scaled
+}
+
 export function computeThreadContext(
   threadId: string,
   database: DB = db
@@ -200,13 +235,28 @@ export function computeThreadContext(
     breakdown.system +
     breakdown.memory
 
-  return {
+  const common = {
     threadId,
+    messageCount: rows.length,
+    canCompact: rows.length > COMPACT_KEEP_RECENT,
+  }
+  const reported = reportedContext(threadId, database)
+  if (reported?.tokens != null) {
+    return {
+      ...common,
+      limit: reported.window ?? CONTEXT_LIMIT,
+      total: reported.tokens,
+      breakdown: scaleBreakdown(breakdown, reported.tokens),
+      source: "reported" as const,
+      estimatedBreakdown: true as const,
+    }
+  }
+  return {
+    ...common,
     limit: CONTEXT_LIMIT,
     total,
     breakdown,
-    messageCount: rows.length,
-    canCompact: rows.length > COMPACT_KEEP_RECENT,
+    source: "estimated",
   }
 }
 
