@@ -321,6 +321,7 @@ describe("2-level memory", () => {
       origin: "bot",
       sourceMessageId: "msg_turn_1",
       sourceThreadId: threadId,
+      sourceAgentId: agent.id,
     })
   })
 

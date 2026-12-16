@@ -66,6 +66,7 @@ describe("MemoryPanel grouping and ordering", () => {
         origin: "bot" as const,
         sourceMessageId: null,
         sourceThreadId: null,
+        sourceAgentId: null,
         createdAt: new Date("2026-12-01T10:00:00.000Z"),
       },
       {
@@ -76,6 +77,7 @@ describe("MemoryPanel grouping and ordering", () => {
         origin: "owner" as const,
         sourceMessageId: null,
         sourceThreadId: null,
+        sourceAgentId: null,
         createdAt: new Date("2026-12-02T10:00:00.000Z"),
       },
       {
@@ -86,6 +88,7 @@ describe("MemoryPanel grouping and ordering", () => {
         origin: "owner" as const,
         sourceMessageId: null,
         sourceThreadId: null,
+        sourceAgentId: null,
         createdAt: new Date("2026-12-16T10:00:00.000Z"),
       },
       {
@@ -96,6 +99,7 @@ describe("MemoryPanel grouping and ordering", () => {
         origin: "bot" as const,
         sourceMessageId: null,
         sourceThreadId: null,
+        sourceAgentId: null,
         createdAt: new Date("2026-12-15T10:00:00.000Z"),
       },
     ]
@@ -119,43 +123,80 @@ describe("MemoryPanel source labels and link URLs", () => {
       origin: "bot" as const,
       sourceMessageId: "msg-42",
       sourceThreadId: "thread-9",
+      sourceAgentId: "bot-1",
       createdAt: new Date(2026, 11, 16, 14, 30),
     }
 
-    expect(memorySourceHref(item, "bot-1")).toBe("/a/bot-1/thread-9?message=msg-42")
-    expect(memorySourceLabel(item, "bot-1")).toEqual({
+    expect(memorySourceHref(item)).toBe("/a/bot-1/thread-9?message=msg-42")
+    expect(memorySourceLabel(item)).toEqual({
       kind: "chat",
       label: "from chat, Dec 16",
       href: "/a/bot-1/thread-9?message=msg-42",
     })
   })
 
-  it("uses currentAgentId for shared memories that came from a chat message", () => {
+  it("uses the source thread's owning agentId for shared memories from another bot's chat", async () => {
     const item = {
       agentId: null,
       origin: "bot" as const,
       sourceMessageId: "msg/7",
       sourceThreadId: "t 1",
+      sourceAgentId: "bot-writer",
       createdAt: new Date(2026, 11, 16, 9, 0),
     }
 
-    expect(memorySourceHref(item, "bot-active")).toBe(
-      "/a/bot-active/t%201?message=msg%2F7"
+    expect(memorySourceHref(item)).toBe("/a/bot-writer/t%201?message=msg%2F7")
+    expect(memorySourceHref({ ...item, sourceAgentId: null })).toBeNull()
+
+    // End-to-end through the joined query: bot B writes a shared memory, viewed from bot A
+    const { db } = current.conn!
+    const botB = db
+      .insert(schema.agents)
+      .values({ name: "WriterBot", role: "Helper" })
+      .returning()
+      .get()
+    const threadB = db
+      .insert(schema.threads)
+      .values({ agentId: botB.id })
+      .returning()
+      .get()
+    db.insert(schema.messages)
+      .values({
+        id: "msg-shared-b",
+        threadId: threadB.id,
+        role: "user",
+        parts: [{ type: "text", text: "We deploy on Tuesdays" }],
+      })
+      .run()
+    db.insert(schema.memories)
+      .values({
+        id: "mem-shared-b",
+        agentId: null,
+        scope: "shared",
+        content: "Deployments happen on Tuesdays",
+        origin: "bot",
+        sourceMessageId: "msg-shared-b",
+      })
+      .run()
+
+    const [sharedRow] = await memoryActions.listSharedMemory()
+    expect(sharedRow.sourceAgentId).toBe(botB.id)
+    expect(sharedRow.sourceThreadId).toBe(threadB.id)
+    expect(memorySourceHref(sharedRow)).toBe(
+      `/a/${botB.id}/${threadB.id}?message=msg-shared-b`
     )
   })
 
   it('shows "added by you" when origin is "owner" and there is no sourceMessageId', () => {
     expect(
-      memorySourceLabel(
-        {
-          agentId: "bot-1",
-          origin: "owner",
-          sourceMessageId: null,
-          sourceThreadId: null,
-          createdAt: new Date(2026, 11, 16, 9, 0),
-        },
-        "bot-1"
-      )
+      memorySourceLabel({
+        agentId: "bot-1",
+        origin: "owner",
+        sourceMessageId: null,
+        sourceThreadId: null,
+        sourceAgentId: null,
+        createdAt: new Date(2026, 11, 16, 9, 0),
+      })
     ).toEqual({
       kind: "owner",
       label: "added by you",
@@ -164,16 +205,14 @@ describe("MemoryPanel source labels and link URLs", () => {
 
   it("shows no source label when origin is bot and sourceMessageId is null", () => {
     expect(
-      memorySourceLabel(
-        {
-          agentId: "bot-1",
-          origin: "bot",
-          sourceMessageId: null,
-          sourceThreadId: null,
-          createdAt: new Date(2026, 11, 16, 9, 0),
-        },
-        "bot-1"
-      )
+      memorySourceLabel({
+        agentId: "bot-1",
+        origin: "bot",
+        sourceMessageId: null,
+        sourceThreadId: null,
+        sourceAgentId: null,
+        createdAt: new Date(2026, 11, 16, 9, 0),
+      })
     ).toBeNull()
   })
 })

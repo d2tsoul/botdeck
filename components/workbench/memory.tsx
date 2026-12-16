@@ -31,6 +31,7 @@ export type MemoryPanelItem = {
   origin: MemoryOrigin
   sourceMessageId: string | null
   sourceThreadId: string | null
+  sourceAgentId: string | null
   createdAt: Date | string
 }
 
@@ -68,11 +69,13 @@ export function groupMemories(items: readonly MemoryPanelItem[]): {
 }
 
 export function memorySourceHref(
-  item: Pick<MemoryPanelItem, "agentId" | "sourceMessageId" | "sourceThreadId">,
-  currentAgentId: string
+  item: Pick<
+    MemoryPanelItem,
+    "agentId" | "sourceMessageId" | "sourceThreadId" | "sourceAgentId"
+  >
 ): string | null {
   if (!item.sourceMessageId || !item.sourceThreadId) return null
-  const targetAgentId = item.agentId ?? currentAgentId
+  const targetAgentId = item.sourceAgentId ?? item.agentId
   if (!targetAgentId) return null
   return `/a/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(item.sourceThreadId)}?message=${encodeURIComponent(item.sourceMessageId)}`
 }
@@ -80,9 +83,13 @@ export function memorySourceHref(
 export function memorySourceLabel(
   item: Pick<
     MemoryPanelItem,
-    "agentId" | "origin" | "sourceMessageId" | "sourceThreadId" | "createdAt"
-  >,
-  currentAgentId: string
+    | "agentId"
+    | "origin"
+    | "sourceMessageId"
+    | "sourceThreadId"
+    | "sourceAgentId"
+    | "createdAt"
+  >
 ): MemorySourceDisplay {
   if (item.sourceMessageId) {
     const date = new Date(item.createdAt)
@@ -92,7 +99,7 @@ export function memorySourceLabel(
     return {
       kind: "chat",
       label,
-      href: memorySourceHref(item, currentAgentId),
+      href: memorySourceHref(item),
     }
   }
   if (item.origin === "owner") {
@@ -440,7 +447,6 @@ export const MemoryPanel = React.memo(function MemoryPanel({
               testId="memory-group-bot"
               emptyText="Nothing remembered for this bot yet."
               items={botNotes}
-              agentId={agentId}
               editingId={editingId}
               editDraft={editDraft}
               editError={editError}
@@ -458,7 +464,6 @@ export const MemoryPanel = React.memo(function MemoryPanel({
               testId="memory-group-shared"
               emptyText="No shared memories yet."
               items={sharedNotes}
-              agentId={agentId}
               editingId={editingId}
               editDraft={editDraft}
               editError={editError}
@@ -483,7 +488,6 @@ function MemoryGroup({
   testId,
   emptyText,
   items,
-  agentId,
   editingId,
   editDraft,
   editError,
@@ -497,7 +501,6 @@ function MemoryGroup({
   testId: string
   emptyText: string
   items: readonly MemoryPanelItem[]
-  agentId: string
   editingId: string | null
   editDraft: string
   editError: string | null
@@ -524,7 +527,7 @@ function MemoryGroup({
         <ul className="flex flex-col">
           {items.map((note) => {
             const isEditing = editingId === note.id
-            const source = memorySourceLabel(note, agentId)
+            const source = memorySourceLabel(note)
             const age = formatMemoryAge(note.createdAt)
 
             return (
