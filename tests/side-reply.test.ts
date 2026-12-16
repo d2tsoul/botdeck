@@ -50,6 +50,7 @@ const {
   getActiveRun,
   loadMessages,
   recoverSteers,
+  runningTurnNote,
   sideReplyMessageId,
   sideReplySummary,
   splitSteers,
@@ -88,6 +89,12 @@ type StubOptions = {
   sideDelayMs?: number
   // Custom text for side replies
   sideReplyText?: string
+  // Emit an assistant tool_use line after "Main started"
+  mainToolUse?: string
+  // Skip emitting "Main started" so the main turn has no text and no tools yet
+  silentStart?: boolean
+  // After `<dir>/release-mid` exists, emit extra text/tool before waiting for `main`
+  midMainEvent?: { text: string; tool?: string }
 }
 
 // Writes a stub `claude` binary into `dir` that:
@@ -203,10 +210,28 @@ rl.on("line", async (line) => {
       out({ type: "system", subtype: "init", session_id: MAIN_SESSION })
     }
     out(JSON.parse(line))
-    out({ type: "assistant", message: { content: [{ type: "text", text: "Main started" }] } })
+    if (!opts.silentStart) {
+      out({ type: "assistant", message: { content: [{ type: "text", text: "Main started" }] } })
+    }
+    if (opts.mainToolUse) {
+      out({
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id: "t-main", name: opts.mainToolUse, input: {} }],
+        },
+      })
+    }
     if (opts.holdSessionId) {
       await until("session", 10_000)
       out({ type: "system", subtype: "init", session_id: MAIN_SESSION })
+    }
+    if (opts.midMainEvent) {
+      await until("mid", 10_000)
+      const content = [{ type: "text", text: opts.midMainEvent.text }]
+      if (opts.midMainEvent.tool) {
+        content.push({ type: "tool_use", id: "t-mid", name: opts.midMainEvent.tool, input: {} })
+      }
+      out({ type: "assistant", message: { content } })
     }
     // Simulated 60 s long tool call
     await until("main", 60_000)
@@ -678,5 +703,222 @@ describe.skipIf(process.platform === "win32")(
       ])
       expect(modelSplit[2].parts).toEqual([{ type: "text", text: "Quick answer." }])
     })
+
+    it("passes main-turn text and tool names in the forked system prompt while keeping prompt equal to steer text", async () => {
+      const stub = createSideReplyStub(dir, { mainToolUse: "Bash" })
+      const run = await startTurn({
+        threadId,
+        message: userMessage("u1", "run tests"),
+      })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "did you see my last note?", "s-ctx")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { data?: { status?: string } }).data?.status === "done"
+          ),
+        "side reply with running-turn note"
+      )
+
+      const calls = stub.sideCalls()
+      expect(calls).toHaveLength(1)
+      const joinedArgs = calls[0].args.join(" ")
+      expect(joinedArgs).toContain(SIDE_REPLY_SYSTEM_NOTE)
+      expect(joinedArgs).toContain("Main started")
+      expect(joinedArgs).toContain("Bash")
+      expect(joinedArgs.indexOf("Main started")).toBeGreaterThan(
+        joinedArgs.indexOf(SIDE_REPLY_SYSTEM_NOTE)
+      )
+      expect(calls[0].prompt).toBe("did you see my last note?")
+
+      stub.release("main")
+      await run.ended
+    })
+
+    it("keeps the existing system-note assertion when a side reply runs with holdSessionId before any tool", async () => {
+      const stub = createSideReplyStub(dir, { holdSessionId: true })
+      const run = await startTurn({
+        threadId,
+        message: userMessage("u1", "slow init no tool"),
+      })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "still there?", "s-hold-no-tool")
+      stub.release("session")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { data?: { status?: string } }).data?.status === "done"
+          ),
+        "side reply after session_id arrives"
+      )
+
+      const calls = stub.sideCalls()
+      expect(calls).toHaveLength(1)
+      const joinedArgs = calls[0].args.join(" ")
+      expect(joinedArgs).toContain(SIDE_REPLY_SYSTEM_NOTE)
+      expect(joinedArgs).toContain("Main started")
+      expect(joinedArgs).not.toContain("Tools run so far:")
+      expect(calls[0].prompt).toBe("still there?")
+
+      stub.release("main")
+      await run.ended
+    })
+
+    it("leaves the side-reply system prompt unchanged when the main turn has no text and no tools", async () => {
+      const stub = createSideReplyStub(dir, { silentStart: true })
+      const run = await startTurn({
+        threadId,
+        message: userMessage("u1", "quiet start"),
+      })
+      await waitFor(
+        () =>
+          current.conn!.db.select().from(schema.threads).get()?.externalSessionId ===
+          MAIN_SESSION,
+        "main session id to be saved"
+      )
+
+      steerRun(threadId, "ping", "s-silent")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { data?: { status?: string } }).data?.status === "done"
+          ),
+        "side reply during silent main turn"
+      )
+
+      const calls = stub.sideCalls()
+      expect(calls).toHaveLength(1)
+      const sysIdx = calls[0].args.indexOf("--append-system-prompt")
+      expect(sysIdx).toBeGreaterThan(-1)
+      expect(calls[0].args[sysIdx + 1].endsWith(SIDE_REPLY_SYSTEM_NOTE)).toBe(true)
+
+      stub.release("main")
+      await run.ended
+    })
+
+    it("gives a later side reply main text and tools collected after an earlier side reply", async () => {
+      const stub = createSideReplyStub(dir, {
+        mainToolUse: "Read",
+        midMainEvent: { text: "Midway update", tool: "Grep" },
+      })
+      const run = await startTurn({
+        threadId,
+        message: userMessage("u1", "multi-stage task"),
+      })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "first check", "s-mid-1")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { id?: string; data?: { status?: string } }).id === "s-mid-1" &&
+              (c as { data?: { status?: string } }).data?.status === "done"
+          ),
+        "first side reply"
+      )
+
+      stub.release("mid")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Midway update")
+          ),
+        "midway main text"
+      )
+
+      steerRun(threadId, "second check", "s-mid-2")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { id?: string; data?: { status?: string } }).id === "s-mid-2" &&
+              (c as { data?: { status?: string } }).data?.status === "done"
+          ),
+        "second side reply"
+      )
+
+      const calls = stub.sideCalls()
+      expect(calls).toHaveLength(2)
+      expect(calls.map((c) => c.prompt)).toEqual(["first check", "second check"])
+      const firstArgs = calls[0].args.join(" ")
+      expect(firstArgs).toContain("Main started")
+      expect(firstArgs).toContain("Read")
+      expect(firstArgs).not.toContain("Midway update")
+      expect(firstArgs).not.toContain("Grep")
+
+      const secondArgs = calls[1].args.join(" ")
+      expect(secondArgs).toContain("Main started")
+      expect(secondArgs).toContain("Read")
+      expect(secondArgs).toContain("Midway update")
+      expect(secondArgs).toContain("Grep")
+
+      stub.release("main")
+      await run.ended
+    })
   }
 )
+
+describe("runningTurnNote", () => {
+  it("returns null when text is empty/whitespace and tools is empty", () => {
+    expect(runningTurnNote("", [])).toBeNull()
+    expect(runningTurnNote("   \n\t  ", [])).toBeNull()
+  })
+
+  it("cuts text longer than 2,000 characters to its tail with a leading ellipsis", () => {
+    const exact = "a".repeat(2_000)
+    const exactNote = runningTurnNote(exact, [])
+    expect(exactNote).not.toBeNull()
+    expect(exactNote).toContain(exact)
+    expect(exactNote).not.toContain("…")
+
+    const long = `HEAD${"x".repeat(2_050)}TAIL`
+    const longNote = runningTurnNote(long, [])!
+    expect(longNote).not.toContain("HEAD")
+    expect(longNote).toContain(`…${long.slice(-2_000)}`)
+    expect(longNote).toMatch(/never say a message went unanswered/i)
+  })
+
+  it("deduplicates tool names in first-use order and caps them at 20", () => {
+    const many = [
+      "Read",
+      "Bash",
+      "Read",
+      ...Array.from({ length: 22 }, (_, i) => `Tool${i + 1}`),
+    ]
+    const note = runningTurnNote("", many)!
+    expect(note).toContain(
+      `Tools run so far: Read, Bash, ${Array.from({ length: 18 }, (_, i) => `Tool${i + 1}`).join(", ")}`
+    )
+    expect(note).not.toContain("Tool19")
+    expect(note).not.toContain("Tool20")
+  })
+})
