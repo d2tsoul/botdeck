@@ -397,3 +397,68 @@ describe("far-up message jump and sidebar search wiring", () => {
     expect(sidebar).toContain("<MessageSearchResults")
   })
 })
+
+describe("migration 0021_message_search", () => {
+  it("applies cleanly when upgrading from 0020_message_reactions and backfills existing messages", () => {
+    const migrationsFolder = path.resolve(import.meta.dirname, "../db/migrations")
+    const journal = JSON.parse(
+      fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8")
+    ) as { entries: Array<{ tag: string; when: number }> }
+
+    const prev = journal.entries.find((e) => e.tag === "0020_message_reactions")
+    const next = journal.entries.find((e) => e.tag === "0021_message_search")
+    expect(prev).toBeDefined()
+    expect(next).toBeDefined()
+    expect(next!.when).toBeGreaterThan(prev!.when)
+
+    const sqlite = new Database(":memory:")
+    try {
+      sqlite.exec(`
+        CREATE TABLE __drizzle_migrations (
+          id SERIAL PRIMARY KEY,
+          hash text NOT NULL,
+          created_at numeric
+        );
+        CREATE TABLE messages (
+          id text PRIMARY KEY NOT NULL,
+          thread_id text NOT NULL,
+          role text NOT NULL,
+          parts text NOT NULL,
+          metadata text,
+          original_thread_id text,
+          created_at integer NOT NULL
+        );
+      `)
+      sqlite
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run("0020_message_reactions", prev!.when)
+      const insert = sqlite.prepare(
+        "INSERT INTO messages (id, thread_id, role, parts, metadata, created_at) VALUES (?, ?, ?, ?, NULL, ?)"
+      )
+      insert.run(
+        "legacy-u1",
+        "t1",
+        "user",
+        JSON.stringify([{ type: "text", text: "Pre-upgrade nebula observation" }]),
+        1_700_000_000_000
+      )
+      insert.run(
+        "legacy-s1",
+        "t1",
+        "system",
+        JSON.stringify([{ type: "text", text: "Pre-upgrade nebula system note" }]),
+        1_700_000_001_000
+      )
+
+      const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+      migrate(db, { migrationsFolder })
+
+      const rows = sqlite
+        .prepare("SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?")
+        .all('"nebula"*') as Array<{ message_id: string }>
+      expect(rows.map((r) => r.message_id)).toEqual(["legacy-u1"])
+    } finally {
+      sqlite.close()
+    }
+  })
+})

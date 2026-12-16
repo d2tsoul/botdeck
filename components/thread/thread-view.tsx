@@ -1001,15 +1001,17 @@ function ChatSession({
       const older = (await olderMessages(threadId, firstId)) as XirynMessage[]
       if (older.length < MESSAGE_PAGE_SIZE) setHasOlder(false)
       if (older.length === 0) return
+      let added = true
       setMessages((current) => {
         const known = new Set(current.map((message) => message.id))
         const fresh = older.filter((message) => !known.has(message.id))
         if (fresh.length === 0) {
-          setHasOlder(false)
+          added = false
           return current
         }
         return [...fresh, ...current]
       })
+      if (!added) setHasOlder(false)
     } catch {
       setHasOlder(false)
     } finally {

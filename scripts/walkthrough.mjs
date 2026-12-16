@@ -1614,6 +1614,7 @@ function buildSteps(ctx) {
         await firstResult.click()
         const highlighted = page.locator('[data-highlighted="true"]').first()
         await highlighted.waitFor({ state: "visible", timeout: 10_000 })
+        await sleep(400)
         await captureWindow(electronApp, path.join(ctx.outDir, "search-messages.png"))
       },
     },

@@ -337,6 +337,15 @@ describe("migration 0020_message_reactions", () => {
           hash text NOT NULL,
           created_at numeric
         );
+        CREATE TABLE messages (
+          id text PRIMARY KEY NOT NULL,
+          thread_id text NOT NULL,
+          role text NOT NULL,
+          parts text NOT NULL,
+          metadata text,
+          original_thread_id text,
+          created_at integer NOT NULL
+        );
       `)
       sqlite
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
