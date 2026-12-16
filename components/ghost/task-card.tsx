@@ -89,7 +89,7 @@ export function TaskCard({ items }: { items: TaskCardItem[] }) {
   return (
     <div
       data-slot="task-card"
-      className="flex w-full max-w-[440px] flex-col gap-3 rounded-[20px] bg-[#1A1A1D] px-4 py-3.5 text-white"
+      className="flex w-full max-w-[440px] flex-col gap-3 text-white"
     >
       <span className="font-mono text-[11px] text-white/45">
         {items.length === 1

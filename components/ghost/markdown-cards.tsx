@@ -22,10 +22,8 @@ const CARD_LABEL_CLASS = "truncate text-[length:var(--message-text)] text-[#9A9A
 export const CARD_ICON_BUTTON_CLASS =
   "flex size-7 items-center justify-center rounded-[8px] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3]"
 
-export const TABLE_CARD_CLASS =
-  "my-3 w-full max-w-[540px] rounded-[20px] bg-[#1A1A1D] px-4 pt-1.5 pb-1 text-[#F2F2F3]"
-export const CODE_CARD_CLASS =
-  "my-3 w-full max-w-full overflow-hidden rounded-[20px] bg-[#1A1A1D] px-4 pt-1.5 pb-3.5 text-[#F2F2F3]"
+export const TABLE_CARD_CLASS = "w-full max-w-[540px] text-[#F2F2F3]"
+export const CODE_CARD_CLASS = "w-full max-w-full overflow-hidden text-[#F2F2F3]"
 export const TABLE_CLASS =
   "w-full border-collapse text-[length:var(--message-text)] tabular-nums"
 export const TH_CLASS =

@@ -430,6 +430,20 @@ function buildSteps(ctx) {
           what: `the reply "${STUB_FINAL_TEXT}"`,
         })
         await testId(page, "message-copy").last().waitFor()
+        // The to-do list is its own bubble, apart from the reply's text bubble
+        await page.locator('[data-bubble="todo"]').last().waitFor()
+        const ownBubble = await page.evaluate((finalText) => {
+          const todo = [...document.querySelectorAll('[data-bubble="todo"]')].at(-1)
+          const text = [...document.querySelectorAll('[data-bubble="text"]')].find((el) =>
+            el.textContent.includes(finalText)
+          )
+          return Boolean(todo && text && todo !== text && !text.contains(todo))
+        }, STUB_FINAL_TEXT)
+        assert(
+          ownBubble,
+          "the to-do list is not its own bubble apart from the reply text"
+        )
+        await page.screenshot({ path: path.join(ctx.outDir, "send-reply.png") })
         // The whole composer stays above the bottom edge of the window
         const box = await testId(page, "composer").boundingBox()
         const innerHeight = await page.evaluate(() => window.innerHeight)

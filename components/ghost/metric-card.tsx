@@ -80,10 +80,7 @@ export function metricTrendOf(item: MetricItem): MetricTrend {
 export function MetricCard({ title, items }: MetricCardData) {
   const shown = items.slice(0, METRIC_CARD_MAX_ITEMS)
   return (
-    <section
-      data-ghost-card="metric"
-      className="w-full max-w-[540px] rounded-[20px] bg-[#1A1A1D] px-4 py-3.5 text-[#F2F2F3]"
-    >
+    <section data-ghost-card="metric" className="w-full max-w-[540px] text-[#F2F2F3]">
       {title && <div className="mb-2.5 text-[12px] text-[#9A9AA0]">{title}</div>}
       <div className={cn("grid gap-x-4 gap-y-3", GRID_COLUMNS[shown.length])}>
         {shown.map((item, i) => (

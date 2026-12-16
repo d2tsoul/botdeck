@@ -15,6 +15,7 @@ import {
   FileTextIcon,
   SendIcon,
 } from "lucide-react"
+import { parseMarkdownIntoBlocks } from "streamdown"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { BotThinkingSticker } from "@/components/ghost/bot-thinking-sticker"
@@ -137,9 +138,15 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 // One bubble shape for both sides of the chat; only the shade differs
 export const MESSAGE_BUBBLE_CLASS =
   "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
-export const USER_BUBBLE_CLASS = `max-w-[78%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]`
-// The whole reply (text, steps, cards, pictures) sits in one left bubble
-export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[80%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} bg-[var(--fill-strong)] text-[#F2F2F3]`
+export const USER_BUBBLE_CLASS = `max-w-[70%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[1.5] whitespace-pre-wrap text-[#F2F2F3]`
+// The one background every bot bubble uses
+export const BUBBLE_BG_CLASS = "bg-[var(--fill-strong)]"
+// Each piece of a reply is its own left bubble: text runs at most 70% wide
+export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[70%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
+// Cards (tables, code, to-dos, pictures, steps) may use the full width
+export const BOT_CARD_BUBBLE_CLASS = `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
+// The bubbles of one reply stack in order
+export const BOT_STACK_CLASS = "flex w-full min-w-0 flex-col items-start gap-1.5"
 // Prose inside the bot bubble
 export const BOT_BUBBLE_CLASS = "w-full min-w-0 leading-[1.55] text-[#F2F2F3]"
 
@@ -710,6 +717,61 @@ export function splitRichAssistantText(text: string): TranscriptTextSegment[] {
 /** @deprecated kept for existing callers: same as `splitRichAssistantText` */
 export const splitTextWithPriceCards = splitRichAssistantText
 
+export type BubbleKind =
+  | "text"
+  | "table"
+  | "code"
+  | "todo"
+  | "details"
+  | "task"
+  | "metric"
+  | "price"
+  | "picture"
+  | "reasoning"
+
+export type MarkdownBlock = { kind: "text" | "table" | "code"; text: string }
+
+const FENCE_RE = /^(```|~~~)/
+const TABLE_DELIMITER_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+
+function markdownBlockKind(block: string): MarkdownBlock["kind"] {
+  const trimmed = block.trim()
+  if (FENCE_RE.test(trimmed)) return "code"
+  const [head, delimiter] = trimmed.split("\n")
+  if (head?.includes("|") && delimiter && TABLE_DELIMITER_RE.test(delimiter)) {
+    return "table"
+  }
+  return "text"
+}
+
+// Cuts markdown into prose, tables and code blocks in source order; neighbouring
+// prose blocks stay together so each table or code block gets its own bubble
+export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
+  const out: MarkdownBlock[] = []
+  for (const block of parseMarkdownIntoBlocks(text)) {
+    const kind = markdownBlockKind(block)
+    const last = out[out.length - 1]
+    if (kind === "text" && last?.kind === "text") last.text += block
+    else out.push({ kind, text: block })
+  }
+  return out
+    .map((item) => ({ ...item, text: item.text.trim() }))
+    .filter((item) => item.text !== "")
+}
+
+function Bubble({ kind, children }: { kind: BubbleKind; children: React.ReactNode }) {
+  return (
+    <div
+      data-testid="bot-bubble"
+      data-bubble={kind}
+      className={kind === "text" ? BOT_MESSAGE_BUBBLE_CLASS : BOT_CARD_BUBBLE_CLASS}
+    >
+      {children}
+    </div>
+  )
+}
+
+// One reply segment as items of the reply's bubble stack, in part order
 function Parts({
   parts,
   streaming,
@@ -741,7 +803,7 @@ function Parts({
   const { openSrc, viewer } = useMessageViewer(messageImages(parts, formedUrls))
 
   return (
-    <div className="flex min-w-0 flex-col items-start gap-3">
+    <>
       {blocks.map((block, i) => {
         const isLast = i === blocks.length - 1
         if (block.kind === "tools") {
@@ -752,37 +814,38 @@ function Parts({
             (part) => !INTERACTIVE_TOOLS.has(toolName(part))
           )
           return (
-            <div key={`tools-${i}`} className="flex w-full flex-col gap-2">
+            <React.Fragment key={`tools-${i}`}>
               {plain.length > 0 && (
-                <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />
+                <Bubble kind="todo">
+                  <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />
+                </Bubble>
               )}
               {plain.length > 0 && (
-                <Collapsible className="group/steps">
-                  <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
-                    Details
-                    <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="-mx-2 mt-1 flex flex-col gap-0.5">
-                    {plain.map((part) => (
-                      <ToolCall
-                        key={part.toolCallId}
-                        part={part}
-                        live={streaming}
-                        awaiting={awaiting}
-                      />
-                    ))}
-                  </CollapsibleContent>
-                </Collapsible>
+                <Bubble kind="details">
+                  <Collapsible className="group/steps">
+                    <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
+                      Details
+                      <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="-mx-2 mt-1 flex flex-col gap-0.5">
+                      {plain.map((part) => (
+                        <ToolCall
+                          key={part.toolCallId}
+                          part={part}
+                          live={streaming}
+                          awaiting={awaiting}
+                        />
+                      ))}
+                    </CollapsibleContent>
+                  </Collapsible>
+                </Bubble>
               )}
               {interactive.map((part) => (
-                <ToolCall
-                  key={part.toolCallId}
-                  part={part}
-                  live={streaming}
-                  awaiting={awaiting}
-                />
+                <div key={part.toolCallId} className="w-full min-w-0">
+                  <ToolCall part={part} live={streaming} awaiting={awaiting} />
+                </div>
               ))}
-            </div>
+            </React.Fragment>
           )
         }
         const { part, index } = block
@@ -791,43 +854,66 @@ function Parts({
           if (!text) return null
           const textSegments = splitRichAssistantText(text)
           if (textSegments.length === 0) return null
+          const partStreaming = streaming && isLast
           return (
             <React.Fragment key={index}>
-              {textSegments.map((seg, segIdx) =>
-                seg.kind === "markdown" ? (
-                  <div key={`${index}-md-${segIdx}`} className={BOT_BUBBLE_CLASS}>
-                    <Markdown
-                      streaming={
-                        streaming && isLast && segIdx === textSegments.length - 1
-                      }
-                    >
-                      {seg.text}
-                    </Markdown>
-                  </div>
-                ) : seg.kind === "task-card" ? (
-                  <TaskCard key={`${index}-task-${segIdx}`} items={seg.items} />
-                ) : seg.kind === "metric-card" ? (
-                  <MetricCard
-                    key={`${index}-metric-${segIdx}`}
-                    title={seg.title}
-                    items={seg.items}
-                  />
-                ) : (
-                  <PriceCard
-                    key={`${index}-price-${segIdx}-${seg.symbol}`}
-                    symbol={seg.symbol}
-                    initialWindow={seg.window}
-                    initialData={seg.initialData}
-                  />
+              {textSegments.map((seg, segIdx) => {
+                if (seg.kind === "markdown") {
+                  const items = splitMarkdownBlocks(seg.text)
+                  const lastSeg = segIdx === textSegments.length - 1
+                  return items.map((item, itemIdx) => (
+                    <Bubble key={`${index}-md-${segIdx}-${itemIdx}`} kind={item.kind}>
+                      <div className={BOT_BUBBLE_CLASS}>
+                        <Markdown
+                          streaming={
+                            partStreaming && lastSeg && itemIdx === items.length - 1
+                          }
+                        >
+                          {item.text}
+                        </Markdown>
+                      </div>
+                    </Bubble>
+                  ))
+                }
+                if (seg.kind === "task-card") {
+                  return (
+                    <Bubble key={`${index}-task-${segIdx}`} kind="task">
+                      <TaskCard items={seg.items} />
+                    </Bubble>
+                  )
+                }
+                if (seg.kind === "metric-card") {
+                  return (
+                    <Bubble key={`${index}-metric-${segIdx}`} kind="metric">
+                      <MetricCard title={seg.title} items={seg.items} />
+                    </Bubble>
+                  )
+                }
+                return (
+                  <Bubble key={`${index}-price-${segIdx}-${seg.symbol}`} kind="price">
+                    <PriceCard
+                      symbol={seg.symbol}
+                      initialWindow={seg.window}
+                      initialData={seg.initialData}
+                    />
+                  </Bubble>
                 )
-              )}
+              })}
             </React.Fragment>
           )
         }
         if (part.type === "file") {
           // Already shown in place of its forming card
           if (formedUrls.has(part.url)) return null
-          return <FilePart key={index} part={part} onOpen={openSrc} />
+          const file = <FilePart part={part} onOpen={openSrc} />
+          // Pictures sit in a bubble; other files are plain cards in the stack
+          return part.mediaType.startsWith("image/") ? (
+            <Bubble key={index} kind="picture">
+              {file}
+            </Bubble>
+          ) : (
+            <React.Fragment key={index}>{file}</React.Fragment>
+          )
         }
         const imageForming = imageFormingOf(part)
         if (imageForming) {
@@ -836,32 +922,37 @@ function Parts({
           const url = imageForming.status === "done" ? imageForming.url : undefined
           if (!live && !url) return null
           return (
-            <ImageCard
-              key={index}
-              forming={live}
-              src={url}
-              onOpen={url ? (trigger) => openSrc(url, trigger) : undefined}
-              alt={
-                imageForming.prompt
-                  ? imageForming.prompt.slice(0, 120)
-                  : "Generated picture"
-              }
-            />
+            <Bubble key={index} kind="picture">
+              <ImageCard
+                forming={live}
+                src={url}
+                onOpen={url ? (trigger) => openSrc(url, trigger) : undefined}
+                alt={
+                  imageForming.prompt
+                    ? imageForming.prompt.slice(0, 120)
+                    : "Generated picture"
+                }
+              />
+            </Bubble>
           )
         }
         if (part.type === "reasoning") {
+          if (!part.text.trim() && !(streaming && isLast && part.state === "streaming")) {
+            return null
+          }
           return (
-            <Reasoning
-              key={index}
-              text={part.text}
-              streaming={streaming && isLast && part.state === "streaming"}
-            />
+            <Bubble key={index} kind="reasoning">
+              <Reasoning
+                text={part.text}
+                streaming={streaming && isLast && part.state === "streaming"}
+              />
+            </Bubble>
           )
         }
         return null
       })}
       {viewer}
-    </div>
+    </>
   )
 }
 
@@ -1007,47 +1098,44 @@ export function AgentMessage({
       />
     </div>
   )
-  if (working) return <div className="flex flex-col items-start gap-3">{indicator}</div>
+  if (working) {
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <div className={BOT_STACK_CLASS}>{indicator}</div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col items-start gap-3">
-      <div data-testid="bot-bubble" className={BOT_MESSAGE_BUBBLE_CLASS}>
-        <div className="flex min-w-0 flex-col gap-4">
-          {parts.map((segment, i) => (
-            <div key={i} className="flex min-w-0 flex-col gap-2.5">
-              {segment.via && (
-                <div className="flex items-center gap-2 font-mono text-[11px] text-betelgeuse">
-                  <CornerDownRightIcon className="size-3.5" />
-                  {segment.via.name} delegated to {segment.author.name}
-                  <span className="h-px flex-1 bg-betelgeuse/25" />
-                </div>
-              )}
-              {showAuthor && (
-                <div className="flex items-center gap-2">
-                  <Glyph seed={segment.author.glyph} className="size-[22px]" />
-                  <span className="text-[13px] font-semibold">{segment.author.name}</span>
-                  <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                    {segment.author.role}
-                  </span>
-                </div>
-              )}
-              <div
-                className={cn(
-                  "min-w-0 text-[length:var(--message-text)] text-[var(--ink)]",
-                  showAuthor && "pl-[30px]"
-                )}
-              >
-                <Parts
-                  parts={segment.parts}
-                  streaming={streaming && i === parts.length - 1}
-                  awaiting={awaiting && i === parts.length - 1}
-                />
+      <div className={BOT_STACK_CLASS}>
+        {parts.map((segment, i) => (
+          <React.Fragment key={i}>
+            {segment.via && (
+              <div className="flex w-full items-center gap-2 font-mono text-[11px] text-betelgeuse">
+                <CornerDownRightIcon className="size-3.5" />
+                {segment.via.name} delegated to {segment.author.name}
+                <span className="h-px flex-1 bg-betelgeuse/25" />
               </div>
-            </div>
-          ))}
-        </div>
+            )}
+            {showAuthor && (
+              <div className="flex items-center gap-2">
+                <Glyph seed={segment.author.glyph} className="size-[22px]" />
+                <span className="text-[13px] font-semibold">{segment.author.name}</span>
+                <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                  {segment.author.role}
+                </span>
+              </div>
+            )}
+            <Parts
+              parts={segment.parts}
+              streaming={streaming && i === parts.length - 1}
+              awaiting={awaiting && i === parts.length - 1}
+            />
+          </React.Fragment>
+        ))}
+        {indicator}
       </div>
-      {indicator}
       {!streaming && <CopyReplyButton message={message} />}
     </div>
   )

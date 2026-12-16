@@ -84,11 +84,13 @@ describe("isNumericTableCell", () => {
 })
 
 describe("GhostTableCard", () => {
-  it("renders Markdown tables as a quiet #1A1A1D card with no Streamdown chrome", () => {
+  it("renders Markdown tables as a bare card with no Streamdown chrome", () => {
     const out = md(PRICE_TABLE)
     expect(out).toContain('data-ghost-card="table"')
     expect(out).toContain(TABLE_CARD_CLASS)
-    expect(TABLE_CARD_CLASS).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(TABLE_CARD_CLASS).not.toMatch(
+      /\bbg-|\bborder\b|rounded-\[20px\]|\bpx-|\bmy-3\b/
+    )
     expect(TABLE_CARD_CLASS).toContain("max-w-[540px]")
     expect(out).toContain("tabular-nums")
     expect(out).toContain("border-[#2B2B2E]")
@@ -233,11 +235,13 @@ describe("writeClipboard", () => {
 })
 
 describe("GhostCodeCard", () => {
-  it("renders fenced code as a #1A1A1D card with a language header and actions", () => {
+  it("renders fenced code as a bare card with a language header and actions", () => {
     const out = md("Run this:\n\n```bash\nnpm run build\n```")
     expect(out).toContain('data-ghost-card="code"')
     expect(out).toContain(CODE_CARD_CLASS)
-    expect(CODE_CARD_CLASS).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(CODE_CARD_CLASS).not.toMatch(
+      /\bbg-|\bborder\b|rounded-\[20px\]|\bpx-|\bmy-3\b/
+    )
     expect(out).toContain(">bash<")
     expect(out).toContain('aria-label="Copy code"')
     expect(out).toContain('aria-label="Expand code"')
@@ -276,7 +280,8 @@ describe("MetricCard", () => {
     expect(data.items).toHaveLength(3)
     const out = html(React.createElement(MetricCard, data))
     expect(out).toContain('data-ghost-card="metric"')
-    expect(out).toContain("rounded-[20px] bg-[#1A1A1D]")
+    expect(out).not.toContain("rounded-[20px]")
+    expect(out).not.toContain("bg-[#1A1A1D]")
     expect(out).toContain("tabular-nums")
     expect(out).toContain("text-[#34D17A]")
     expect(out).toContain("text-[#FF7A4D]")

@@ -355,7 +355,9 @@ describe("TaskCard in the transcript", () => {
     expect(html).toContain("Ship it")
     expect(html).toContain("high priority")
     expect(html).toContain("Open in Issues")
-    expect(html).toContain("bg-[#1A1A1D]")
+    // The card sits in a bot bubble, so it adds no background of its own
+    expect(html).not.toContain("bg-[#1A1A1D]")
+    expect(html).not.toContain("rounded-[20px]")
   })
 
   it("openIssuesTab dispatches ghost:open-issues", () => {

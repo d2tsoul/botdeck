@@ -18,8 +18,8 @@ import {
 import { cn } from "@/lib/utils"
 
 // Ghost PriceCard (docs/ghost-library.md, Part 1 "PriceCard" + Part 4 Bencho
-// "Pull to refresh"), mapped strictly to Ghost tokens: #1A1A1D surface, 20px
-// corners, --up (#34D17A) / --up-line (#1F9D55) / --down (#FF7A4D), zero blue.
+// "Pull to refresh"), mapped strictly to Ghost tokens: it sits in a bot bubble and
+// takes the bubble colour as its surface, --up (#34D17A) / --up-line (#1F9D55) / --down (#FF7A4D), zero blue.
 
 export const PRICE_PULL_THRESHOLD = 58
 const PULL_RESISTANCE = 510
@@ -296,7 +296,7 @@ export function PriceCard({
       onPointerUp={finishPull}
       onPointerCancel={finishPull}
       className={cn(
-        "gh-price relative w-full max-w-[360px] overflow-hidden rounded-[20px] bg-[var(--surface,#1A1A1D)] p-4 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[var(--ink,#F2F2F3)] select-none",
+        "gh-price relative w-full max-w-[360px] overflow-hidden font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[var(--ink,#F2F2F3)] select-none [--surface:var(--fill-strong)]",
         className
       )}
     >
