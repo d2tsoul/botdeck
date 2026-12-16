@@ -55,6 +55,7 @@ import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
 import { parseModelSpec } from "@/lib/providers/catalog"
+import { harnessTurnValues, type HarnessUsage } from "@/lib/harnesses/usage"
 import { toMicros } from "@/lib/providers/pricing"
 import {
   findHarnessBinary,
@@ -1663,6 +1664,7 @@ function startHarnessRun({
     let postImageText: string | null = null
     let failure: string | null = null
     let exitCode = 1
+    let usage: HarnessUsage | null = null
     const imageParts: {
       type: "file"
       mediaType: string
@@ -1797,6 +1799,7 @@ function startHarnessRun({
       })
       exitCode = result.exitCode
       failure = result.error
+      usage = result.usage ?? null
       const note = result.permissionFallback ? permissionFallbackNote(agent) : null
       if (note) onText(`${pieceText ? "\n\n" : ""}${note}`)
     } catch (error) {
@@ -1808,7 +1811,8 @@ function startHarnessRun({
     try {
       if (textId) publish(run, { type: "text-end", id: textId })
       if (failure) publish(run, { type: "error", errorText: failure })
-      const metadata = { agentId: agent.id, model, cost: 0, durationMs }
+      const spent = harnessTurnValues(usage)
+      const metadata = { agentId: agent.id, model, cost: spent.costUsd, durationMs }
       publish(run, { type: "finish", messageMetadata: metadata })
 
       // The image cards show the pictures: drop the pre-image narration and
@@ -1854,14 +1858,16 @@ function startHarnessRun({
           threadId,
           agentId: agent.id,
           model,
-          inputTokens: 0,
-          outputTokens: 0,
+          inputTokens: spent.inputTokens,
+          outputTokens: spent.outputTokens,
           reasoningTokens: 0,
-          cachedTokens: 0,
+          cachedTokens: spent.cachedTokens,
           steps: 1,
           toolCalls: 0,
           durationMs,
-          costMicros: 0,
+          costMicros: spent.costMicros,
+          contextTokens: spent.contextTokens,
+          contextWindow: spent.contextWindow,
           status: failure ? "failed" : aborted ? "stopped" : "completed",
           error: failure,
         })

@@ -10,6 +10,11 @@ import {
   resolveAgyModelForEffort,
   type EffortLevel,
 } from "@/lib/harnesses/models"
+import {
+  parseClaudeUsage,
+  sumHarnessUsage,
+  type HarnessUsage,
+} from "@/lib/harnesses/usage"
 
 // Runs one agent turn through a native CLI harness (Claude Code `claude`,
 // Antigravity `agy`) in non-interactive mode, streaming its NDJSON output.
@@ -19,8 +24,9 @@ export type HarnessSpec = { harness: HarnessId; model?: string }
 export type HarnessStreamEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; delta: string }
-  | { type: "result"; text: string; sessionId: string | null }
-  | { type: "error"; message: string }
+  // claude: the turn's tokens, cost and context, when it reports them
+  | { type: "result"; text: string; sessionId: string | null; usage?: HarnessUsage }
+  | { type: "error"; message: string; usage?: HarnessUsage }
   // A file a tool wrote, e.g. agy's `generate_image` (Nano Banana)
   | { type: "image"; path: string }
   // An image tool (agy's `image-generator` subagent / `generate_image`) started
@@ -368,7 +374,9 @@ function errorMessageOf(value: unknown): string | null {
 // lines (tool calls, stats, stray log output) yield nothing.
 export function parseHarnessStreamLine(
   harness: HarnessId,
-  line: string
+  line: string,
+  // claude: the model the turn ran on, to find its context window
+  model?: string | null
 ): HarnessStreamEvent[] {
   const trimmed = line.trim()
   if (!trimmed.startsWith("{")) return []
@@ -418,6 +426,8 @@ export function parseHarnessStreamLine(
     // claude: {"type":"result","subtype":"success","is_error":false,"result":…}
     // agy:    {"type":"result","status":"success"|"error","error":{…}}
     case "result": {
+      const reported = harness === "claude" ? parseClaudeUsage(event, model) : null
+      const usage = reported ? { usage: reported } : {}
       const failed =
         event.is_error === true ||
         event.status === "error" ||
@@ -427,9 +437,9 @@ export function parseHarnessStreamLine(
           errorMessageOf(event.error) ??
           str(event.result) ??
           `${harness} ended with ${str(event.subtype) ?? "an error"}`
-        return [{ type: "error", message }]
+        return [{ type: "error", message, ...usage }]
       }
-      return [{ type: "result", text: str(event.result) ?? "", sessionId }]
+      return [{ type: "result", text: str(event.result) ?? "", sessionId, ...usage }]
     }
 
     case "error":
@@ -609,6 +619,9 @@ export type HarnessTurnResult = {
   exitCode: number
   error: string | null
   images: string[]
+  // What claude reported, summed over every result in the run; null when
+  // it reported nothing (agy, an abort, a crash)
+  usage?: HarnessUsage | null
   // The CLI doesn't take the bot's permission mode, so it ran in Ask mode
   permissionFallback?: boolean
 }
@@ -626,7 +639,14 @@ export async function runHarnessTurn(
 ): Promise<HarnessTurnResult> {
   const binary = input.binaryPath ?? findHarnessBinary(input.harness)
   if (!binary) throw new Error(`The \`${input.harness}\` CLI isn't installed.`)
-  const aborted = { text: "", sessionId: null, exitCode: 130, error: null, images: [] }
+  const aborted = {
+    text: "",
+    sessionId: null,
+    exitCode: 130,
+    error: null,
+    images: [],
+    usage: null,
+  }
   if (input.signal?.aborted) return aborted
   // An older claude without the bot's mode runs in Ask mode instead of failing
   const permission =
@@ -714,6 +734,8 @@ function spawnHarnessTurn(
     let text = ""
     let resultText = ""
     let sessionId: string | null = null
+    let usage: HarnessUsage | null = null
+    const model = input.model?.trim() || DEFAULT_HARNESS_MODELS[harness]
     let error: string | null = null
     let stderr = ""
     let buffer = ""
@@ -740,7 +762,9 @@ function spawnHarnessTurn(
     }
     const handle = (line: string) => {
       if (IMAGE_TOOL.test(line) && harness === "agy") sawImageGen = true
-      for (const event of parseHarnessStreamLine(harness, line)) {
+      for (const event of parseHarnessStreamLine(harness, line, model)) {
+        if ((event.type === "result" || event.type === "error") && event.usage)
+          usage = sumHarnessUsage(usage, event.usage)
         if (event.type === "session") setSession(event.sessionId)
         else if (event.type === "text") {
           // claude sends whole messages, one per step: keep them apart
@@ -823,7 +847,7 @@ function spawnHarnessTurn(
       const exitCode = code ?? (signal?.aborted ? 130 : 1)
       if (exitCode !== 0 && !error && !signal?.aborted)
         error = stderr.trim() || `${harness} exited with code ${exitCode}`
-      resolve({ text, sessionId, exitCode, error, images })
+      resolve({ text, sessionId, exitCode, error, images, usage })
     })
   })
 }

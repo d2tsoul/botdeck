@@ -25,6 +25,8 @@ export type ContextMeterData = {
   breakdown: ContextBreakdown
   messageCount?: number
   canCompact?: boolean
+  // Claude Code reported the total and limit; only the split is a guess
+  estimatedBreakdown?: boolean
 }
 
 export type ContextKindMeta = {
@@ -285,6 +287,12 @@ export function ContextMeterCard({
           }}
         />
       </div>
+
+      {data.estimatedBreakdown && (
+        <p className="gh-meter-estimate mt-2 mb-0 text-[12px] text-[var(--ink-muted,#9A9AA0)]">
+          Breakdown is estimated
+        </p>
+      )}
 
       {/* Labelled interactive category chips */}
       <div

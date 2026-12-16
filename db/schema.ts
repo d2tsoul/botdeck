@@ -167,6 +167,10 @@ export const turns = sqliteTable(
     // What the turn cost in millionths of a dollar, priced when it ran. Zero
     // on local models; null when the model's price isn't known.
     costMicros: integer(),
+    // Claude Code only: how full its context window was after the turn, as
+    // it reported it. Null on AI SDK turns, whose context is estimated.
+    contextTokens: integer(),
+    contextWindow: integer(),
     status: text({ enum: ["completed", "stopped", "failed"] }).notNull(),
     error: text(),
     createdAt: timestamp(),
