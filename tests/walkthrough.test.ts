@@ -232,6 +232,24 @@ describe("scripts/walkthrough.mjs", () => {
     expect(composer).toContain('data-testid="composer"')
   })
 
+  it("checks in send-reply that the to-do list is its own bubble and saves send-reply.png", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const step = script.slice(
+      script.indexOf('name: "send-reply"'),
+      script.indexOf('name: "steer"')
+    )
+    const wait = step.indexOf(`page.locator('[data-bubble="todo"]').last().waitFor()`)
+    expect(wait).toBeGreaterThan(step.indexOf('testId(page, "message-copy")'))
+    expect(step).toContain(`document.querySelectorAll('[data-bubble="text"]')`)
+    expect(step).toContain("el.textContent.includes(finalText)")
+    expect(step).toContain("todo !== text && !text.contains(todo)")
+    expect(step).toContain("STUB_FINAL_TEXT)")
+    expect(step).toContain(
+      "the to-do list is not its own bubble apart from the reply text"
+    )
+    expect(step.indexOf("send-reply.png")).toBeGreaterThan(wait)
+  })
+
   it("checks in stop that the send slot holds only Stop while busy and saves stop-busy.png", () => {
     const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
     const step = script.slice(

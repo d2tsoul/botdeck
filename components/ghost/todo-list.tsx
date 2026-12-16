@@ -85,13 +85,13 @@ export function TodoList({
     <section
       aria-label="To-do list"
       className={[
-        "w-full max-w-[360px] rounded-[20px] bg-[#1A1A1D] px-4 pt-3 pb-3.5 font-[Helvetica_Neue,Helvetica,Arial,sans-serif]",
+        "w-[360px] max-w-full font-[Helvetica_Neue,Helvetica,Arial,sans-serif]",
         className,
       ]
         .filter(Boolean)
         .join(" ")}
     >
-      <div className="flex items-center justify-between pb-2 text-[12px] text-[var(--ink-muted)]">
+      <div className="flex items-center justify-between gap-3 pb-2 text-[12px] text-[var(--ink-muted)]">
         <span className="font-medium text-[var(--ink)]">{title}</span>
         <span className="tabular-nums">{todoSummary(steps)}</span>
       </div>
