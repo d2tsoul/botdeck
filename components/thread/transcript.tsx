@@ -468,6 +468,9 @@ export function splitAtSteers(messages: readonly XirynMessage[]): XirynMessage[]
       }
       const side = sideReplyOf(part)
       if (side !== null) {
+        if (side.status === "done" && !side.text.trim() && !side.error) {
+          continue
+        }
         flush()
         const sideParts: Part[] = []
         if (side.text.trim()) {
