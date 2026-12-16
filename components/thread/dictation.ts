@@ -44,16 +44,64 @@ function concat(chunks: Float32Array[]): Float32Array {
   return output
 }
 
-export function whisperDownloadMessage(status: Pick<WhisperStatus, "progress">) {
-  return `Downloading Whisper medium (${status.progress}%) — try again in a moment.`
+export function voiceReadyLabel(status?: Pick<WhisperStatus, "progress"> | null) {
+  return `Getting voice ready… ${status?.progress ?? 0}%`
 }
 
-export async function fetchWhisperStatus(ensure = false): Promise<WhisperStatus | null> {
+export async function fetchWhisperStatus(
+  ensure = false,
+  signal?: AbortSignal
+): Promise<WhisperStatus | null> {
+  const url = `/api/voice/whisper${ensure ? "?ensure=1" : ""}`
   try {
-    const response = await fetch(`/api/voice/whisper${ensure ? "?ensure=1" : ""}`)
+    const response = signal ? await fetch(url, { signal }) : await fetch(url)
     return response.ok ? ((await response.json()) as WhisperStatus) : null
   } catch {
     return null
+  }
+}
+
+function waitForPoll(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve(true)
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
+// Ensures the local Whisper model is ready on first use. Resolves right away
+// with one ?ensure=1 call when the model is already cached (loading/ready);
+// otherwise reports download progress and polls until loading, ready, error,
+// or abort.
+export async function prepareWhisper({
+  onProgress,
+  signal,
+  pollMs = STATUS_POLL_MS,
+}: {
+  onProgress?: (status: WhisperStatus) => void
+  signal?: AbortSignal
+  pollMs?: number
+} = {}): Promise<WhisperStatus | null> {
+  if (signal?.aborted) return null
+  let status = await fetchWhisperStatus(true, signal)
+  for (;;) {
+    if (signal?.aborted) return null
+    if (!status) throw new Error("Couldn't check local voice status.")
+    if (status.state === "ready" || status.state === "loading") return status
+    if (status.state === "error") {
+      throw new Error(status.error ?? "Couldn't load Whisper medium.")
+    }
+    onProgress?.(status)
+    const waited = await waitForPoll(pollMs, signal)
+    if (!waited) return null
+    status = await fetchWhisperStatus(false, signal)
   }
 }
 
@@ -65,7 +113,7 @@ export async function transcribeWithWhisper(
   language: WhisperLanguage = "auto"
 ): Promise<string> {
   const status = await fetchWhisperStatus()
-  if (status?.state === "downloading") throw new Error(whisperDownloadMessage(status))
+  if (status?.state === "downloading") throw new Error(voiceReadyLabel(status))
   const response = await fetch(`/api/voice/whisper?language=${language}`, {
     method: "POST",
     headers: { "content-type": "application/octet-stream" },
@@ -181,7 +229,7 @@ export function recordUtterances(
 }
 
 export type DictationState =
-  "unsupported" | "idle" | "starting" | "listening" | "transcribing"
+  "unsupported" | "idle" | "preparing" | "starting" | "listening" | "transcribing"
 
 type Recording = {
   context: AudioContext
@@ -202,6 +250,7 @@ export function useDictation({
   const [state, setState] = React.useState<DictationState>("idle")
   const [whisperStatus, setWhisperStatus] = React.useState<WhisperStatus | null>(null)
   const recording = React.useRef<Recording | null>(null)
+  const prepareAbort = React.useRef<AbortController | null>(null)
   const startId = React.useRef(0)
   const handlers = React.useRef({ onText, onProblem })
   React.useEffect(() => {
@@ -218,50 +267,41 @@ export function useDictation({
     return current
   }, [])
 
-  // Start downloading Whisper medium on first launch
+  // Check browser audio support on mount; never download the voice model until used
   React.useEffect(() => {
-    let disposed = false
     if (!audioContextClass() || !navigator.mediaDevices?.getUserMedia) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setState("unsupported")
-    } else {
-      void fetchWhisperStatus(true).then((status) => {
-        if (!disposed && status) setWhisperStatus(status)
-      })
-    }
-    return () => {
-      disposed = true
     }
   }, [])
 
-  // Follow the download (or the load from disk) until it's done
-  React.useEffect(() => {
-    if (whisperStatus?.state !== "downloading" && whisperStatus?.state !== "loading")
-      return
-    let disposed = false
-    const timer = setTimeout(() => {
-      void fetchWhisperStatus().then((status) => {
-        if (!disposed && status) setWhisperStatus(status)
-      })
-    }, STATUS_POLL_MS)
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-    }
-  }, [whisperStatus])
-
   const start = React.useCallback(async () => {
     const AudioCtx = audioContextClass()
-    if (!AudioCtx || recording.current) return
-    if (whisperStatus?.state === "downloading") {
-      handlers.current.onProblem(whisperDownloadMessage(whisperStatus))
+    if (!AudioCtx || recording.current || prepareAbort.current) return
+    const id = ++startId.current
+    const abort = new AbortController()
+    prepareAbort.current = abort
+    try {
+      const ready = await prepareWhisper({
+        signal: abort.signal,
+        onProgress: (status) => {
+          if (id !== startId.current) return
+          setWhisperStatus(status)
+          setState("preparing")
+        },
+      })
+      if (prepareAbort.current === abort) prepareAbort.current = null
+      if (!ready || id !== startId.current) return
+      setWhisperStatus(ready)
+    } catch (error) {
+      if (prepareAbort.current === abort) prepareAbort.current = null
+      if (id !== startId.current) return
+      setState("idle")
+      handlers.current.onProblem(
+        error instanceof Error ? error.message : "Couldn't load Whisper medium."
+      )
       return
     }
-    if (whisperStatus?.state === "error") {
-      // Try the download again; recording can go ahead meanwhile
-      void fetchWhisperStatus(true).then((status) => status && setWhisperStatus(status))
-    }
-    const id = ++startId.current
     setState("starting")
     let stream: MediaStream
     try {
@@ -292,11 +332,13 @@ export function useDictation({
     const stopCapture = capturePcm(context, stream, (chunk) => chunks.push(chunk))
     recording.current = { context, stream, chunks, stopCapture }
     setState("listening")
-  }, [whisperStatus])
+  }, [])
 
-  // Discards the recording
+  // Discards the recording or stops waiting for the voice model
   const cancel = React.useCallback(() => {
     startId.current++
+    prepareAbort.current?.abort()
+    prepareAbort.current = null
     release()
     setState((current) => (current === "unsupported" ? current : "idle"))
   }, [release])

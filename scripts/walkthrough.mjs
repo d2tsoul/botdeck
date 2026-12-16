@@ -151,6 +151,7 @@ export function newReport(startedAt = new Date()) {
     latencies: Object.fromEntries(LATENCY_ACTIONS.map((action) => [action, null])),
     pageErrors: [],
     consoleErrors: [],
+    whisperEnsureRequests: [],
   }
 }
 
@@ -408,6 +409,15 @@ function buildSteps(ctx) {
         )
         await page.waitForURL(`**/a/${ctx.agentId}**`)
         await testId(page, "composer-input").waitFor()
+        const composerText = (await testId(page, "composer").textContent()) ?? ""
+        assert(
+          composerText.includes("Return to send · Shift + Return for a new line"),
+          `composer hint missing, got: "${composerText}"`
+        )
+        assert(
+          !composerText.includes("Downloading Whisper medium"),
+          `composer unexpectedly shows Whisper download line: "${composerText}"`
+        )
       },
     },
     {
@@ -1339,6 +1349,10 @@ function buildSteps(ctx) {
           unexpected.length === 0,
           `page errors: ${unexpected.map((e) => e.message).join(" | ")}`
         )
+        assert(
+          ctx.whisperEnsureRequests.length === 0,
+          `unexpected /api/voice/whisper?ensure=1 requests: ${ctx.whisperEnsureRequests.map((r) => `${r.step ?? "launch"}: ${r.url}`).join(" | ")}`
+        )
       },
     },
   ]
@@ -1413,6 +1427,7 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
   const report = newReport(startedAt)
   const ctx = {
     pageErrors: [],
+    whisperEnsureRequests: [],
     currentStep: null,
     latencies: report.latencies,
     outDir,
@@ -1462,6 +1477,19 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
       if (message.type() === "error")
         report.consoleErrors.push({ step: ctx.currentStep, message: message.text() })
     })
+    page.on("request", (request) => {
+      try {
+        const parsed = new URL(request.url())
+        if (
+          parsed.pathname === "/api/voice/whisper" &&
+          parsed.searchParams.get("ensure") === "1"
+        ) {
+          const entry = { step: ctx.currentStep, url: request.url() }
+          ctx.whisperEnsureRequests.push(entry)
+          report.whisperEnsureRequests.push(entry)
+        }
+      } catch {}
+    })
     // The first window lands on / once the unlock redirect is done
     await page.waitForURL((url) => !url.pathname.startsWith("/unlock"), {
       timeout: 120_000,
@@ -1510,7 +1538,8 @@ export async function runWalkthrough({ outRoot = path.join(ROOT, "walkthrough") 
   removeTempDirs(dirs ?? {})
 
   report.durationMs = Date.now() - startedAt.getTime()
-  const failed = report.steps.some((step) => !step.ok)
+  const failed =
+    report.steps.some((step) => !step.ok) || report.whisperEnsureRequests.length > 0
   const tooSlow = report.durationMs > MAX_DURATION_MS
   if (tooSlow) report.timeoutExceeded = true
   fs.writeFileSync(

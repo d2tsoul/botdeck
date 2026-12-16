@@ -9,7 +9,7 @@ import { CreateMenu, type CreateActionId } from "@/components/ghost/create-menu"
 import { useImageViewer } from "@/components/ghost/image-viewer"
 import { SlingshotSend } from "@/components/ghost/slingshot-send"
 import { Glyph } from "@/components/glyph"
-import { useDictation } from "@/components/thread/dictation"
+import { useDictation, voiceReadyLabel } from "@/components/thread/dictation"
 import type { AgentLite } from "@/components/thread/transcript"
 import type { HarnessId } from "@/db/schema"
 import {
@@ -318,11 +318,9 @@ export function Composer({
     onProblem: (message) => toast.add({ type: "error", title: message }),
   })
   const listening = dictation.state === "listening" || dictation.state === "starting"
+  const preparing = dictation.state === "preparing"
   const transcribing = dictation.state === "transcribing"
-  const whisperDownload =
-    dictation.whisperStatus?.state === "downloading"
-      ? dictation.whisperStatus.progress
-      : null
+  const readyLabel = preparing ? voiceReadyLabel(dictation.whisperStatus) : null
 
   const startDictation = () => {
     spokenAfter.current = text && !/\s$/.test(text) ? `${text} ` : text
@@ -374,7 +372,7 @@ export function Composer({
   const submit = () => {
     const value = text.trim()
     if (!canSend || disabled || uploading || (busy && !onSteer)) return
-    if (listening) {
+    if (listening || preparing) {
       spokenAfter.current = null
       dictation.cancel()
     }
@@ -540,7 +538,7 @@ export function Composer({
             aria-label={placeholder}
             onChange={(event) => {
               // Typing takes over from the microphone
-              if (listening) {
+              if (listening || preparing) {
                 spokenAfter.current = null
                 dictation.cancel()
               }
@@ -597,21 +595,27 @@ export function Composer({
           {dictation.state !== "unsupported" && (
             <button
               type="button"
-              onClick={() => (listening ? void dictation.stop() : startDictation())}
-              aria-label={listening ? "Stop dictation" : "Dictate"}
-              aria-pressed={listening}
-              title={
+              onClick={() =>
+                listening
+                  ? void dictation.stop()
+                  : preparing
+                    ? dictation.cancel()
+                    : startDictation()
+              }
+              aria-label={
                 listening
                   ? "Stop dictation"
-                  : whisperDownload !== null
-                    ? `Downloading Whisper medium · ${whisperDownload}%`
+                  : preparing
+                    ? "Cancel voice preparation"
                     : "Dictate"
               }
+              aria-pressed={listening || preparing}
+              title={listening ? "Stop dictation" : (readyLabel ?? "Dictate")}
               disabled={disabled || transcribing}
               className={cn(
                 ROUND_BUTTON,
                 "relative",
-                listening && "bg-[var(--fill)] text-[var(--ink)]"
+                (listening || preparing) && "bg-[var(--fill)] text-[var(--ink)]"
               )}
             >
               {listening && (
@@ -633,10 +637,10 @@ export function Composer({
           ? dictation.state === "starting"
             ? "Starting dictation…"
             : "Listening…"
-          : transcribing
-            ? "Transcribing…"
-            : whisperDownload !== null
-              ? `Downloading Whisper medium · ${whisperDownload}%`
+          : readyLabel
+            ? readyLabel
+            : transcribing
+              ? "Transcribing…"
               : COMPOSER_HINT}
       </span>
     </div>

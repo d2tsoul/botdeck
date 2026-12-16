@@ -4,6 +4,10 @@ All notable changes to Xiryn are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- **The local voice model now downloads on first use.** Opening Ghost no longer downloads Whisper medium in the background. The download starts only the first time you press the microphone or a voice call needs local Whisper, showing "Getting voice ready… N%" until it's ready and then starting to listen automatically.
+
 ### Fixed
 
 - **Claude Code bots now read steers mid-answer.** A steer reaches the bot at its next step and the bot follows it, instead of brushing it off as text a tool printed. A steer sent before the bot has started is written the moment it starts, and one that can't go in until the answer ends says "Will be sent after this answer". Every step of a steer is written to `ghost.log`.

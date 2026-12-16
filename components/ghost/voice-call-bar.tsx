@@ -11,10 +11,10 @@ import {
 } from "lucide-react"
 
 import {
-  fetchWhisperStatus,
+  prepareWhisper,
   recordUtterances,
   transcribeWithWhisper,
-  whisperDownloadMessage,
+  voiceReadyLabel,
 } from "@/components/thread/dictation"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -374,6 +374,8 @@ export function VoiceCallBar({
     recognition: Recognition | null
     // Local Whisper instead of the browser's recognition (Electron)
     whisper: boolean
+    whisperReady: boolean
+    whisperAbort: AbortController | null
     stopWhisper: (() => void) | null
     pauseTimer: ReturnType<typeof setTimeout> | null
     pending: string
@@ -387,6 +389,8 @@ export function VoiceCallBar({
     playerUrl: null,
     recognition: null,
     whisper: false,
+    whisperReady: false,
+    whisperAbort: null,
     stopWhisper: null,
     pauseTimer: null,
     pending: "",
@@ -487,6 +491,9 @@ export function VoiceCallBar({
     if (a.pauseTimer) clearTimeout(a.pauseTimer)
     a.recognition?.abort()
     a.recognition = null
+    a.whisperAbort?.abort()
+    a.whisperAbort = null
+    a.whisperReady = false
     a.stopWhisper?.()
     a.stopWhisper = null
     a.micStream?.getTracks().forEach((track) => track.stop())
@@ -598,10 +605,18 @@ export function VoiceCallBar({
           if (!disposed) setNotice(error instanceof Error ? error.message : String(error))
         })
     }
-    // Starts once both Whisper is wanted and the microphone is open. The
+    // Starts once Whisper is ready and the microphone is open. The
     // bot's own voice is ignored so it can't answer itself.
     const attachWhisper = () => {
-      if (disposed || !a.whisper || a.stopWhisper || !a.context || !a.micStream) return
+      if (
+        disposed ||
+        !a.whisper ||
+        !a.whisperReady ||
+        a.stopWhisper ||
+        !a.context ||
+        !a.micStream
+      )
+        return
       if (a.context.state === "suspended") void a.context.resume().catch(() => {})
       a.stopWhisper = recordUtterances(
         a.context,
@@ -622,12 +637,29 @@ export function VoiceCallBar({
         setNotice("This browser can't record audio: type in Show chat instead.")
         return
       }
-      void fetchWhisperStatus(true).then((status) => {
-        if (disposed) return
-        if (status?.state === "downloading") setNotice(whisperDownloadMessage(status))
-        else if (status?.state === "error") setNotice(status.error)
+      const abort = new AbortController()
+      a.whisperAbort = abort
+      void prepareWhisper({
+        signal: abort.signal,
+        onProgress: (status) => {
+          if (!disposed && !live.current.ended) setNotice(voiceReadyLabel(status))
+        },
       })
-      attachWhisper()
+        .then((ready) => {
+          if (a.whisperAbort === abort) a.whisperAbort = null
+          if (!ready || disposed || live.current.ended) return
+          a.whisperReady = true
+          setNotice((current) =>
+            current?.startsWith("Getting voice ready") ? null : current
+          )
+          attachWhisper()
+        })
+        .catch((error: unknown) => {
+          if (a.whisperAbort === abort) a.whisperAbort = null
+          if (!disposed && !live.current.ended) {
+            setNotice(error instanceof Error ? error.message : String(error))
+          }
+        })
     }
 
     if (a.context && navigator.mediaDevices?.getUserMedia) {
@@ -725,9 +757,12 @@ export function VoiceCallBar({
       if (a.pauseTimer) clearTimeout(a.pauseTimer)
       a.recognition?.abort()
       a.recognition = null
+      a.whisperAbort?.abort()
+      a.whisperAbort = null
       a.stopWhisper?.()
       a.stopWhisper = null
       a.whisper = false
+      a.whisperReady = false
       a.request?.abort()
       a.player?.pause()
       if (a.playerUrl) URL.revokeObjectURL(a.playerUrl)
