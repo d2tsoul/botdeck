@@ -163,10 +163,12 @@ const BotRow = React.memo(function BotRow({
   agent,
   active,
   onSelect,
+  onEdit,
 }: {
   agent: NavAgent
   active: boolean
   onSelect: (agentId: string) => void
+  onEdit: (agent: NavAgent) => void
 }) {
   const router = useRouter()
   const href = `/a/${agent.id}`
@@ -177,6 +179,12 @@ const BotRow = React.memo(function BotRow({
       href={href}
       prefetch={true}
       onClick={() => onSelect(agent.id)}
+      // Double-click opens the bot's settings; the first click already navigated
+      onDoubleClick={() => onEdit(agent)}
+      // Keep a double-click from selecting the bot's name
+      onMouseDown={(e) => {
+        if (e.detail > 1) e.preventDefault()
+      }}
       onMouseEnter={prefetch}
       onFocus={prefetch}
       aria-current={active ? "page" : undefined}
@@ -502,6 +510,10 @@ export const Sidebar = React.memo(function Sidebar({
     },
     [onNavigate]
   )
+  const handleEditAgent = React.useCallback(
+    (agent: NavAgent) => openAgentDialog({ agent }),
+    [openAgentDialog]
+  )
 
   const resizeHandle = !inSheet && (
     <ResizeHandle
@@ -630,6 +642,7 @@ export const Sidebar = React.memo(function Sidebar({
                 agent={agent}
                 active={pathname.startsWith(`/a/${agent.id}`)}
                 onSelect={handleSelectAgent}
+                onEdit={handleEditAgent}
               />
             ))
           )}

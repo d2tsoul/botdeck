@@ -242,6 +242,17 @@ describe("memoized Left Sidebar wiring", () => {
     expect(sidebar).toContain("onFocus={prefetch}")
   })
 
+  it("opens the bot's edit dialog on double-click without delaying the single click", () => {
+    const sidebar = read("components/workspace/sidebar.tsx")
+    expect(sidebar).toContain("onDoubleClick={() => onEdit(agent)}")
+    expect(sidebar).toContain("openAgentDialog({ agent })")
+    const start = sidebar.indexOf("const BotRow = React.memo(")
+    const end = sidebar.indexOf("const RailBot = React.memo(")
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    expect(sidebar.slice(start, end)).not.toContain("setTimeout(")
+  })
+
   it("reads NowPlaying and ContextMeter through the client cache", () => {
     const player = read("components/ghost/now-playing.tsx")
     expect(player).toContain("export const NowPlaying = React.memo(")

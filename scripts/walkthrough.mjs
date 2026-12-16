@@ -384,6 +384,32 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "edit-bot-dblclick",
+      run: async () => {
+        // Double-clicking the active bot opens its settings and stays in its chat
+        await page
+          .locator(`[data-testid="bot-item"][href="/a/${ctx.agentId}"]`)
+          .first()
+          .dblclick()
+        const dialog = page.getByRole("dialog").filter({ hasText: "Edit bot" })
+        await dialog.waitFor()
+        // Proof: the filled Edit bot dialog, once its open animation settles
+        await dialog.evaluate((el) =>
+          Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))
+        )
+        await page.screenshot({ path: path.join(ctx.outDir, "edit-bot-dblclick.png") })
+        await page.keyboard.press("Escape")
+        await dialog.waitFor({ state: "hidden" })
+        await page.waitForURL(`**/a/${ctx.agentId}**`)
+        await page
+          .locator(
+            `[data-testid="bot-item"][href="/a/${ctx.agentId}"][aria-current="page"]`
+          )
+          .first()
+          .waitFor()
+      },
+    },
+    {
       name: "send-reply",
       run: async () => {
         await testId(page, "composer-input").fill("Hello from the walkthrough.")
