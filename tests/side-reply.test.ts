@@ -85,6 +85,10 @@ type StubOptions = {
   failSideReply?: boolean
   // Hold forked side-reply processes until `<dir>/release-side-<n>` or `release-side-all`
   holdSideReply?: boolean
+  // After echoing buffered steers on `release("main")`, wait for `release("main-end")`
+  holdAfterEcho?: boolean
+  // Steer ids to keep buffered on `release("main")` and echo only on `release("main-end")`
+  deferEchoIds?: string[]
   // Extra delay (ms) inside each side reply so concurrency can be detected
   sideDelayMs?: number
   // Custom text for side replies
@@ -105,10 +109,12 @@ function createSideReplyStub(dir: string, options: StubOptions = {}) {
   const file = path.join(dir, "claude")
   const mainStdinLog = path.join(dir, "main-stdin.log")
   const sideLog = path.join(dir, "side-calls.log")
+  const sideKilledLog = path.join(dir, "side-killed.log")
   const activeSideFile = path.join(dir, "side-active.txt")
   const overlapFile = path.join(dir, "side-overlap.txt")
   fs.writeFileSync(mainStdinLog, "")
   fs.writeFileSync(sideLog, "")
+  fs.writeFileSync(sideKilledLog, "")
 
   const script = `
 const fs = require("node:fs")
@@ -119,6 +125,7 @@ const dir = ${JSON.stringify(dir)}
 const opts = ${JSON.stringify(options)}
 const mainStdinLog = ${JSON.stringify(mainStdinLog)}
 const sideLog = ${JSON.stringify(sideLog)}
+const sideKilledLog = ${JSON.stringify(sideKilledLog)}
 const activeSideFile = ${JSON.stringify(activeSideFile)}
 const overlapFile = ${JSON.stringify(overlapFile)}
 const MAIN_SESSION = ${JSON.stringify(MAIN_SESSION)}
@@ -144,6 +151,19 @@ const rl = readline.createInterface({ input: process.stdin })
 
 if (isFork) {
   let handled = false
+  let currentCallIndex = 0
+  const cleanup = () => {
+    try {
+      if (fs.existsSync(activeSideFile) && fs.readFileSync(activeSideFile, "utf8") === String(process.pid)) {
+        fs.rmSync(activeSideFile, { force: true })
+      }
+    } catch {}
+  }
+  process.on("SIGTERM", () => {
+    cleanup()
+    fs.appendFileSync(sideKilledLog, JSON.stringify({ callIndex: currentCallIndex, pid: process.pid }) + "\\n")
+    process.exit(143)
+  })
   rl.on("line", async (line) => {
     if (handled) return
     handled = true
@@ -160,9 +180,10 @@ if (isFork) {
 
     const existing = fs.readFileSync(sideLog, "utf8").trim().split("\\n").filter(Boolean)
     const callIndex = existing.length + 1
+    currentCallIndex = callIndex
     fs.appendFileSync(
       sideLog,
-      JSON.stringify({ callIndex, args, prompt, startedAt: Date.now() }) + "\\n"
+      JSON.stringify({ callIndex, pid: process.pid, args, prompt, startedAt: Date.now() }) + "\\n"
     )
 
     if (opts.holdSideReply) {
@@ -170,14 +191,6 @@ if (isFork) {
     }
     if (opts.sideDelayMs) {
       await new Promise((r) => setTimeout(r, opts.sideDelayMs))
-    }
-
-    const cleanup = () => {
-      try {
-        if (fs.existsSync(activeSideFile) && fs.readFileSync(activeSideFile, "utf8") === String(process.pid)) {
-          fs.rmSync(activeSideFile, { force: true })
-        }
-      } catch {}
     }
 
     if (opts.failSideReply) {
@@ -235,7 +248,22 @@ rl.on("line", async (line) => {
     }
     // Simulated 60 s long tool call
     await until("main", 60_000)
+    const deferIds = new Set(opts.deferEchoIds || [])
+    const deferred = []
     for (const queued of buffered.splice(0)) {
+      const parsed = JSON.parse(queued)
+      const content = typeof parsed.message?.content === "string" ? parsed.message.content : ""
+      const match = /^\\[steer:([^\\]:]+)\\]/.exec(content)
+      if (match && deferIds.has(match[1])) {
+        deferred.push(queued)
+      } else {
+        out(parsed)
+      }
+    }
+    if (opts.holdAfterEcho) {
+      await until("main-end", 60_000)
+    }
+    for (const queued of [...deferred, ...buffered.splice(0)]) {
       out(JSON.parse(queued))
     }
     out({ type: "assistant", message: { content: [{ type: "text", text: "Main finished" }] } })
@@ -276,11 +304,18 @@ rl.on("close", () => {
           (line) =>
             JSON.parse(line) as {
               callIndex: number
+              pid: number
               args: string[]
               prompt: string
               startedAt: number
             }
         ),
+    killedSideCalls: () =>
+      (fs.existsSync(sideKilledLog) ? fs.readFileSync(sideKilledLog, "utf8") : "")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { callIndex: number; pid: number }),
     hadOverlap: () => fs.existsSync(overlapFile),
   }
 }
@@ -387,14 +422,17 @@ describe.skipIf(process.platform === "win32")(
       const threadRow = current.conn!.db.select().from(schema.threads).get()
       expect(threadRow?.externalSessionId).toBe(MAIN_SESSION)
 
-      // Answered note reached main stdin with [steer:s1:answered] and <=200-char summary
+      // Answered note reached main stdin with [steer:s1:answered] AFTER the plain [steer:s1] line
       await waitFor(
         () => stub.mainStdinLines().some((l) => l.startsWith("[steer:s1:answered]")),
         "answered note on main stdin"
       )
-      const noteLine = stub
-        .mainStdinLines()
-        .find((l) => l.startsWith("[steer:s1:answered]"))!
+      const stdinLines = stub.mainStdinLines()
+      const plainIdx = stdinLines.findIndex((l) => l.startsWith("[steer:s1]\n"))
+      const answeredIdx = stdinLines.findIndex((l) => l.startsWith("[steer:s1:answered]"))
+      expect(plainIdx).toBeGreaterThan(-1)
+      expect(answeredIdx).toBeGreaterThan(plainIdx)
+      const noteLine = stdinLines[answeredIdx]
       expect(noteLine).toContain("Already answered in a side reply:")
       expect(noteLine).toContain(
         "Don't repeat it; change course only if it asked you to."
@@ -413,8 +451,21 @@ describe.skipIf(process.platform === "win32")(
       stub.release("main")
       await run.ended
 
-      // Only one data-steer was emitted (the answered note's echo was never shown)
-      expect(run.chunks.filter((c) => c.type === "data-steer")).toHaveLength(1)
+      // Exactly one data-steer and one done data-side-reply for s1; later echo started no second fork
+      expect(
+        run.chunks.filter(
+          (c) => c.type === "data-steer" && (c as { id?: string }).id === "s1"
+        )
+      ).toHaveLength(1)
+      expect(
+        run.chunks.filter(
+          (c) =>
+            c.type === "data-side-reply" &&
+            (c as { id?: string; data?: { status?: string } }).id === "s1" &&
+            (c as { data?: { status?: string } }).data?.status === "done"
+        )
+      ).toHaveLength(1)
+      expect(stub.sideCalls()).toHaveLength(1)
       expect(getActiveRun(threadId)).toBeUndefined()
       expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
 
@@ -541,7 +592,7 @@ describe.skipIf(process.platform === "win32")(
       ])
     })
 
-    it("(criterion 8) keeps run active until side reply finishes and aborts both on Stop", async () => {
+    it("(criterion 8) aborts both main and side-reply processes on Stop", async () => {
       const stub = createSideReplyStub(dir, { holdSideReply: true })
       const run = await startTurn({ threadId, message: userMessage("u1", "build") })
       await waitFor(
@@ -555,16 +606,234 @@ describe.skipIf(process.platform === "win32")(
       steerRun(threadId, "still running?", "s-stop")
       await waitFor(() => stub.sideCalls().length === 1, "side reply process to spawn")
 
-      // Main finishes while side reply is still held -> run stays active
-      stub.release("main")
-      await new Promise((r) => setTimeout(r, 200))
+      // Both main and side reply are still running
       expect(run.done).toBe(false)
 
-      // Stop aborts the remaining side reply and ends the run
+      // Stop aborts both main and the forked side-reply process and ends the run
       expect(stopRun(threadId)).toBe(true)
       await run.ended
       expect(run.done).toBe(true)
       expect(run.controller.signal.aborted).toBe(true)
+      expect(stub.killedSideCalls().map((c) => c.callIndex)).toContain(1)
+    })
+
+    it("cancels a running side reply when main echoes the steer first (race)", async () => {
+      const stub = createSideReplyStub(dir, {
+        holdSideReply: true,
+        holdAfterEcho: true,
+      })
+      const run = await startTurn({ threadId, message: userMessage("u1", "build") })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "quick question", "s1")
+      await waitFor(() => stub.sideCalls().length === 1, "side call 1 to start")
+
+      // Main echoes s1 before side call 1 finishes
+      stub.release("main")
+
+      // Live stream publishes a blank done part to clear the streaming bubble, and fork is killed
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { id?: string }).id === "s1" &&
+              (c as { data?: { status?: string; text?: string } }).data?.status ===
+                "done" &&
+              (c as { data?: { text?: string } }).data?.text === ""
+          ),
+        "blank done side-reply chunk after race cancel"
+      )
+      await waitFor(
+        () => stub.killedSideCalls().some((c) => c.callIndex === 1),
+        "forked side-reply process to be killed"
+      )
+
+      // No answered note written to main stdin, and no error bubble shown
+      expect(stub.mainStdinLines().some((l) => l.startsWith("[steer:s1:answered]"))).toBe(
+        false
+      )
+      expect(
+        run.chunks.some(
+          (c) =>
+            c.type === "data-side-reply" &&
+            (c as { data?: { status?: string } }).data?.status === "error"
+        )
+      ).toBe(false)
+
+      // DB row has readAt set and sideReplyStatus reset to null before saveReply deletes it
+      const pendingRow = current.conn!.db.select().from(schema.pendingSteers).get()
+      expect(pendingRow).toMatchObject({
+        id: "s1",
+        sideReplyStatus: null,
+      })
+      expect(pendingRow?.readAt).toBeInstanceOf(Date)
+
+      // Finish main turn and verify saved messages have the steer bubble and no side reply
+      stub.release("main-end")
+      await run.ended
+
+      expect(
+        run.chunks.filter(
+          (c) => c.type === "data-steer" && (c as { id?: string }).id === "s1"
+        )
+      ).toHaveLength(1)
+      expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+
+      const saved = loadMessages(threadId)
+      expect(saved.some((m) => m.id === sideReplyMessageId("s1"))).toBe(false)
+      expect(saved.some((m) => m.parts.some((p) => p.type === "data-side-reply"))).toBe(
+        false
+      )
+      expect(saved.map((m) => [m.role, m.id])).toEqual([
+        ["user", "u1"],
+        ["assistant", expect.any(String)],
+        ["user", "s1"],
+        ["assistant", expect.any(String)],
+      ])
+    })
+
+    it("recovers a race-cancelled steer as a normal read steer with no side reply and no re-dispatch", async () => {
+      const stub = createSideReplyStub(dir, {
+        holdSideReply: true,
+        holdAfterEcho: true,
+      })
+      const run = await startTurn({ threadId, message: userMessage("u1", "build") })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "race then crash", "s-race-rec")
+      await waitFor(() => stub.sideCalls().length === 1, "side call 1 to start")
+      stub.release("main")
+      await waitFor(() => {
+        const row = current.conn!.db.select().from(schema.pendingSteers).get()
+        return Boolean(row && row.readAt !== null && row.sideReplyStatus === null)
+      }, "pending_steers updated after race cancel")
+
+      // Simulate a crash before the main turn finishes
+      stopRun(threadId)
+      const g = globalThis as unknown as { __xirynRuns?: Map<string, unknown> }
+      g.__xirynRuns?.clear()
+      const callsBefore = stub.sideCalls().length
+
+      await recoverSteers()
+
+      expect(getActiveRun(threadId)).toBeUndefined()
+      expect(stub.sideCalls()).toHaveLength(callsBefore)
+      expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+
+      const saved = loadMessages(threadId)
+      expect(saved.find((m) => m.id === "s-race-rec")).toMatchObject({
+        role: "user",
+        parts: [{ type: "text", text: "race then crash" }],
+      })
+      expect(saved.some((m) => m.id === sideReplyMessageId("s-race-rec"))).toBe(false)
+    })
+
+    it("continues the side-reply queue for a second steer after the first side reply is race-cancelled", async () => {
+      const stub = createSideReplyStub(dir, {
+        holdSideReply: true,
+        holdAfterEcho: true,
+        deferEchoIds: ["s2"],
+      })
+      const run = await startTurn({ threadId, message: userMessage("u1", "build") })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "first question", "s1")
+      await waitFor(() => stub.sideCalls().length === 1, "side call 1 to start")
+
+      steerRun(threadId, "second question", "s2")
+      await new Promise((r) => setTimeout(r, 200))
+
+      // Main echoes s1 (cancelling side call 1) while s2 remains unread by main
+      stub.release("main")
+      await waitFor(() => stub.sideCalls().length === 2, "side call 2 to start")
+
+      // Release side call 2 so it finishes cleanly
+      stub.release("side-2")
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) =>
+              c.type === "data-side-reply" &&
+              (c as { id?: string }).id === "s2" &&
+              (c as { data?: { status?: string; text?: string } }).data?.status ===
+                "done" &&
+              Boolean((c as { data?: { text?: string } }).data?.text)
+          ),
+        "side reply 2 to finish"
+      )
+
+      stub.release("main-end")
+      await run.ended
+
+      expect(stub.sideCalls().map((c) => c.prompt)).toEqual([
+        "first question",
+        "second question",
+      ])
+      const saved = loadMessages(threadId)
+      expect(saved.some((m) => m.id === sideReplyMessageId("s1"))).toBe(false)
+      expect(saved.find((m) => m.id === sideReplyMessageId("s2"))).toMatchObject({
+        role: "assistant",
+        parts: [{ type: "text", text: "Side answer 2 for: second question" }],
+      })
+    })
+
+    it("gives no side reply to a second steer echoed by main while the first side reply is running", async () => {
+      const stub = createSideReplyStub(dir, { holdSideReply: true })
+      const run = await startTurn({ threadId, message: userMessage("u1", "build") })
+      await waitFor(
+        () =>
+          run.chunks.some(
+            (c) => c.type === "text-delta" && String(c.delta).includes("Main started")
+          ),
+        "main turn to start"
+      )
+
+      steerRun(threadId, "first question", "s1")
+      await waitFor(() => stub.sideCalls().length === 1, "side call 1 to start")
+
+      steerRun(threadId, "second question", "s2")
+      // Wait past XIRYN_SIDE_REPLY_AFTER_MS (120 ms) so s2 enters the side-reply queue
+      await new Promise((r) => setTimeout(r, 200))
+
+      // Main echoes both s1 and s2 and finishes
+      stub.release("main")
+      await run.ended
+
+      // Exactly 1 fork call (s1 only); s2 was marked read with no side reply
+      expect(stub.sideCalls()).toHaveLength(1)
+      expect(
+        run.chunks.some(
+          (c) => c.type === "data-side-reply" && (c as { id?: string }).id === "s2"
+        )
+      ).toBe(false)
+      expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+
+      const saved = loadMessages(threadId)
+      expect(saved.find((m) => m.id === "s2")).toMatchObject({
+        role: "user",
+        parts: [{ type: "text", text: "second question" }],
+      })
+      expect(saved.some((m) => m.id === sideReplyMessageId("s1"))).toBe(false)
+      expect(saved.some((m) => m.id === sideReplyMessageId("s2"))).toBe(false)
     })
 
     it("(criterion 9) shows a short error when a side reply fails, continues main, and delivers the steer unanswered", async () => {
@@ -702,6 +971,56 @@ describe.skipIf(process.platform === "win32")(
         "assistant",
       ])
       expect(modelSplit[2].parts).toEqual([{ type: "text", text: "Quick answer." }])
+    })
+
+    it("omits a blank done data-side-reply part in splitAtSteers while keeping streaming and error parts", () => {
+      const blankDone: XirynMessage = {
+        id: "m1",
+        role: "assistant",
+        parts: [
+          { type: "text", text: "Before" },
+          { type: "data-steer", id: "s1", data: { id: "s1", text: "Question?" } },
+          {
+            type: "data-side-reply",
+            id: "s1",
+            data: { id: "s1", status: "done", text: "" },
+          },
+          {
+            type: "data-side-reply",
+            id: "s2",
+            data: { id: "s2", status: "done", text: "   \n  " },
+          },
+          { type: "text", text: "After" },
+        ] as XirynMessage["parts"],
+      }
+
+      const splitBlank = splitAtSteers([blankDone])
+      expect(splitBlank.map((m) => [m.role, m.id])).toEqual([
+        ["assistant", "m1"],
+        ["user", "s1"],
+        ["assistant", "m1:2"],
+      ])
+      expect(splitBlank.some((m) => m.id.endsWith(":side-reply"))).toBe(false)
+
+      const streamingAndError: XirynMessage = {
+        id: "m2",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-side-reply",
+            id: "s3",
+            data: { id: "s3", status: "streaming", text: "" },
+          },
+          {
+            type: "data-side-reply",
+            id: "s4",
+            data: { id: "s4", status: "done", text: "", error: "failed" },
+          },
+        ] as XirynMessage["parts"],
+      }
+
+      const splitKeep = splitAtSteers([streamingAndError])
+      expect(splitKeep.map((m) => m.id)).toEqual(["s3:side-reply", "s4:side-reply"])
     })
 
     it("passes main-turn text and tool names in the forked system prompt while keeping prompt equal to steer text", async () => {

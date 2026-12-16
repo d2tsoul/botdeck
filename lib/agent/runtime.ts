@@ -2089,6 +2089,11 @@ function startHarnessRun({
     const sideReplyTimers = new Map<string, ReturnType<typeof setTimeout>>()
     const sideReplyQueue: Steer[] = []
     let sideReplyActive: Promise<void> | null = null
+    let runningSideReply: {
+      id: string
+      controller: AbortController
+      cancelled: boolean
+    } | null = null
 
     const clearSideReplyTimer = (id: string) => {
       const timer = sideReplyTimers.get(id)
@@ -2102,7 +2107,7 @@ function startHarnessRun({
     const updatePendingSideReply = (
       id: string,
       values: {
-        sideReplyStatus: "running" | "done" | "failed"
+        sideReplyStatus: "running" | "done" | "failed" | null
         sideReplyText?: string | null
         sideReplySummary?: string | null
         readAt?: Date
@@ -2141,13 +2146,26 @@ function startHarnessRun({
           status: "streaming",
           text: "",
         }
-        pieces.push({ kind: "side-reply", data: sideData })
+        const sidePiece: Piece = { kind: "side-reply", data: sideData }
+        pieces.push(sidePiece)
         publish(run, sideReplyPart({ ...sideData }))
 
+        const sideController = new AbortController()
+        const onRunAbort = () => sideController.abort()
+        if (run.controller.signal.aborted) sideController.abort()
+        else run.controller.signal.addEventListener("abort", onRunAbort, { once: true })
+        const currentSide = {
+          id: steer.id,
+          controller: sideController,
+          cancelled: false,
+        }
+        runningSideReply = currentSide
+
         let sideError: string | null = null
+        let sideResult: Awaited<ReturnType<typeof runHarnessTurn>> | null = null
         try {
           const turnNote = runningTurnNote(mainText, mainTools)
-          const sideResult = await runHarnessTurn({
+          sideResult = await runHarnessTurn({
             harness: "claude",
             model: harness.model,
             prompt: steer.text,
@@ -2160,47 +2178,62 @@ function startHarnessRun({
             effort,
             permissionMode: agent.permissionMode,
             cwd: worker?.cwd,
-            signal: run.controller.signal,
+            signal: sideController.signal,
             inputIdleMs: 0,
             onText: (delta) => {
+              if (currentSide.cancelled) return
               sideData.text += delta
               publish(run, sideReplyPart({ ...sideData }))
             },
           })
-          if (run.controller.signal.aborted) break
-          if (sideResult.error || sideResult.exitCode !== 0) {
-            sideError =
-              sideResult.error ?? `claude exited with code ${sideResult.exitCode}`
-          } else {
-            const finalText = cleanHarnessImageReply(
-              sideData.text || sideResult.text,
-              null,
-              new Set()
-            )
-            sideData.text = finalText
-            sideData.status = "done"
-            publish(run, sideReplyPart({ ...sideData }))
-
-            const summary = sideReplySummary(finalText)
-            sideRepliedIds.add(steer.id)
-            const sentIdx = run.sent.findIndex((s) => s.id === steer.id)
-            if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
-            updatePendingSideReply(steer.id, {
-              readAt: new Date(),
-              sideReplyStatus: "done",
-              sideReplyText: finalText,
-              sideReplySummary: summary,
-            })
-            logSteer(run, "side-reply-done", steer.id)
-            const noteSent = run.pushAnsweredNote?.(
-              steer.id,
-              sideReplyAnsweredNote(summary)
-            )
-            logSteer(run, "answered-note", steer.id, ` sent=${Boolean(noteSent)}`)
-          }
         } catch (error) {
-          if (run.controller.signal.aborted) break
-          sideError = error instanceof Error ? error.message : String(error)
+          if (!currentSide.cancelled && !run.controller.signal.aborted) {
+            sideError = error instanceof Error ? error.message : String(error)
+          }
+        } finally {
+          run.controller.signal.removeEventListener("abort", onRunAbort)
+          if (runningSideReply === currentSide) runningSideReply = null
+        }
+
+        if (currentSide.cancelled) {
+          const pieceIdx = pieces.indexOf(sidePiece)
+          if (pieceIdx !== -1) pieces.splice(pieceIdx, 1)
+          sideData.status = "done"
+          sideData.text = ""
+          publish(run, sideReplyPart({ id: steer.id, status: "done", text: "" }))
+          continue
+        }
+
+        if (run.controller.signal.aborted) break
+
+        if (sideResult && (sideResult.error || sideResult.exitCode !== 0)) {
+          sideError = sideResult.error ?? `claude exited with code ${sideResult.exitCode}`
+        } else if (sideResult && !sideError) {
+          const finalText = cleanHarnessImageReply(
+            sideData.text || sideResult.text,
+            null,
+            new Set()
+          )
+          sideData.text = finalText
+          sideData.status = "done"
+          publish(run, sideReplyPart({ ...sideData }))
+
+          const summary = sideReplySummary(finalText)
+          sideRepliedIds.add(steer.id)
+          const sentIdx = run.sent.findIndex((s) => s.id === steer.id)
+          if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+          updatePendingSideReply(steer.id, {
+            readAt: new Date(),
+            sideReplyStatus: "done",
+            sideReplyText: finalText,
+            sideReplySummary: summary,
+          })
+          logSteer(run, "side-reply-done", steer.id)
+          const noteSent = run.pushAnsweredNote?.(
+            steer.id,
+            sideReplyAnsweredNote(summary)
+          )
+          logSteer(run, "answered-note", steer.id, ` sent=${Boolean(noteSent)}`)
         }
 
         if (sideError && !run.controller.signal.aborted) {
@@ -2316,10 +2349,26 @@ function startHarnessRun({
     const onSteerRead = (id: string) => {
       clearSideReplyTimer(id)
       const queuedIdx = sideReplyQueue.findIndex((steer) => steer.id === id)
-      if (queuedIdx !== -1) sideReplyQueue.splice(queuedIdx, 1)
+      if (queuedIdx !== -1) {
+        sideReplyQueue.splice(queuedIdx, 1)
+        logSteer(run, "side-reply-skipped", id, " reason=main-read")
+      }
       if (sideRepliedIds.has(id)) {
         const sentIdx = run.sent.findIndex((steer) => steer.id === id)
         if (sentIdx !== -1) run.sent.splice(sentIdx, 1)
+        return
+      }
+      if (runningSideReply && runningSideReply.id === id) {
+        runningSideReply.cancelled = true
+        runningSideReply.controller.abort()
+        logSteer(run, "side-reply-cancelled", id, " reason=main-read")
+        const at = run.sent.findIndex((steer) => steer.id === id)
+        if (at !== -1) run.sent.splice(at, 1)
+        updatePendingSideReply(id, {
+          readAt: new Date(),
+          sideReplyStatus: null,
+        })
+        logSteer(run, "read", id)
         return
       }
       const at = run.sent.findIndex((steer) => steer.id === id)
