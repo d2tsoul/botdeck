@@ -55,6 +55,7 @@ const { clearAllThreads } = await import("@/actions/threads")
 const createAgentThread = async (agentId: string) =>
   current.conn!.db.insert(schema.threads).values({ agentId }).returning().get().id
 const { greetingText, memoryPrompt } = await import("@/lib/agent/instructions")
+const { createMemoryTools } = await import("@/lib/agent/tools")
 const { POST: upload } = await import("@/app/api/uploads/route")
 const { GET: media } = await import("@/app/api/media/[...path]/route")
 const { parseExaMcpResponse } = await import("@/lib/web")
@@ -178,6 +179,149 @@ describe("2-level memory", () => {
     expect(await memory.listMemories(a.id)).toHaveLength(1)
     await memory.clearMemories(b.id)
     expect(await memory.listMemories(a.id)).toHaveLength(1)
+  })
+
+  it('marks owner adds with origin "owner" and no sourceMessageId', async () => {
+    const { agent } = await newBot("Ada")
+    const [botNote] = await memory.addMemory(agent.id, "Prefers dark mode")
+    const [sharedNote] = await memory.addSharedMemory("Timezone is CET")
+
+    expect(botNote).toMatchObject({
+      origin: "owner",
+      sourceMessageId: null,
+      sourceThreadId: null,
+    })
+    expect(sharedNote).toMatchObject({
+      origin: "owner",
+      sourceMessageId: null,
+      sourceThreadId: null,
+    })
+  })
+
+  it("updates memory content while preserving createdAt, origin, and source", async () => {
+    const { agent, threadId } = await newBot("Ada")
+    const { db } = current.conn!
+    const createdAt = new Date("2026-12-10T10:00:00.000Z")
+    db.insert(schema.messages)
+      .values({
+        id: "msg_source_1",
+        threadId,
+        role: "user",
+        parts: [{ type: "text", text: "Remember I use pnpm" }],
+        createdAt,
+      })
+      .run()
+    db.insert(schema.memories)
+      .values({
+        id: "mem_edit_1",
+        agentId: agent.id,
+        scope: "bot",
+        content: "Uses npm",
+        origin: "bot",
+        sourceMessageId: "msg_source_1",
+        createdAt,
+      })
+      .run()
+
+    const updated = await memory.updateMemory("mem_edit_1", "Uses pnpm")
+    expect(updated).toMatchObject({
+      id: "mem_edit_1",
+      content: "Uses pnpm",
+      origin: "bot",
+      sourceMessageId: "msg_source_1",
+      sourceThreadId: threadId,
+    })
+    expect(updated?.createdAt.getTime()).toBe(createdAt.getTime())
+    expect(memoryPrompt(agent.id)).toContain("Uses pnpm")
+    expect(memoryPrompt(agent.id)).not.toContain("Uses npm")
+
+    await expect(memory.updateMemory("mem_edit_1", "   ")).rejects.toThrow(
+      /Write something to remember/
+    )
+    await expect(memory.updateMemory("mem_edit_1", "x".repeat(2001))).rejects.toThrow()
+  })
+
+  it("restores a deleted memory with the same id, createdAt, origin, and source", async () => {
+    const { agent, threadId } = await newBot("Ada")
+    const { db } = current.conn!
+    const createdAt = new Date("2026-12-11T15:30:00.000Z")
+    db.insert(schema.messages)
+      .values({
+        id: "msg_restore_1",
+        threadId,
+        role: "user",
+        parts: [{ type: "text", text: "Always use TypeScript" }],
+        createdAt,
+      })
+      .run()
+    db.insert(schema.memories)
+      .values({
+        id: "mem_restore_1",
+        agentId: agent.id,
+        scope: "bot",
+        content: "Always use TypeScript",
+        origin: "bot",
+        sourceMessageId: "msg_restore_1",
+        createdAt,
+      })
+      .run()
+
+    const [before] = await memory.listMemories(agent.id)
+    expect(await memory.deleteMemory(agent.id, before.id)).toEqual([])
+    expect(memoryPrompt(agent.id)).not.toContain("Always use TypeScript")
+
+    const restored = await memory.restoreMemory({
+      id: before.id,
+      agentId: before.agentId,
+      scope: before.scope,
+      content: before.content,
+      createdAt: before.createdAt,
+      origin: before.origin,
+      sourceMessageId: before.sourceMessageId,
+    })
+    expect(restored).toMatchObject({
+      id: "mem_restore_1",
+      agentId: agent.id,
+      scope: "bot",
+      content: "Always use TypeScript",
+      origin: "bot",
+      sourceMessageId: "msg_restore_1",
+      sourceThreadId: threadId,
+    })
+    expect(restored?.createdAt.getTime()).toBe(createdAt.getTime())
+    expect(memoryPrompt(agent.id)).toContain("Always use TypeScript")
+  })
+
+  it("memory_write saves sourceMessageId from ToolEnv and joins sourceThreadId on read", async () => {
+    const { agent, threadId } = await newBot("Ada")
+    const { db } = current.conn!
+    db.insert(schema.messages)
+      .values({
+        id: "msg_turn_1",
+        threadId,
+        role: "user",
+        parts: [{ type: "text", text: "My dog is named Pixel" }],
+      })
+      .run()
+
+    const tools = createMemoryTools({
+      current: () => agent,
+      threadId,
+      sourceMessageId: "msg_turn_1",
+    })
+    const result = await tools.memory_write.execute!(
+      { note: "Owner's dog is named Pixel", scope: "bot" },
+      { toolCallId: "tc_1", messages: [], context: {} as never }
+    )
+    expect(result).toMatchObject({ scope: "bot", saved: "Owner's dog is named Pixel" })
+
+    const [saved] = await memory.listMemories(agent.id)
+    expect(saved).toMatchObject({
+      content: "Owner's dog is named Pixel",
+      origin: "bot",
+      sourceMessageId: "msg_turn_1",
+      sourceThreadId: threadId,
+    })
   })
 })
 

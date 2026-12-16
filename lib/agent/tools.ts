@@ -74,6 +74,8 @@ export type SecretRequest = {
 export type ToolEnv = {
   current: () => Agent
   threadId: string
+  // The user message that started the current turn, for memory provenance
+  sourceMessageId?: string
   // Lets the person know, wherever they are, that the desktop is theirs
   onTakeoverRequested?: (agent: Agent, reason: string) => Promise<void> | void
   // A payment waiting for their decision
@@ -560,6 +562,8 @@ export function createMemoryTools(env: ToolEnv) {
             agentId: scope === "shared" ? null : env.current().id,
             scope,
             content: note.trim(),
+            origin: "bot",
+            sourceMessageId: env.sourceMessageId ?? null,
           })
           .returning({ id: memories.id })
           .all()

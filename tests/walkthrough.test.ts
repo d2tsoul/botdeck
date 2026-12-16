@@ -710,6 +710,18 @@ describe("walkthrough steps match the app", () => {
     }
   })
 
+  it("includes memory-panel step opening Memory tab, adding, editing, deleting with Undo toast, and saving memory-panel.png", () => {
+    const idx = script.indexOf('name: "memory-panel"')
+    expect(idx).toBeGreaterThan(-1)
+    const step = script.slice(idx, script.indexOf('name: "update-check"'))
+    expect(step).toContain('getByRole("button", { name: "Memory" })')
+    expect(step).toContain('testId(page, "memory-add-input")')
+    expect(step).toContain('testId(page, "memory-edit-input")')
+    expect(step).toContain('getByTestId("memory-delete")')
+    expect(step).toContain('getByRole("button", { name: "Undo" })')
+    expect(step).toContain("memory-panel.png")
+  })
+
   it.skipIf(process.platform === "win32")(
     "walkthrough stub claude toggles auth status via its flag file",
     () => {

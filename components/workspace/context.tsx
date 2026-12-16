@@ -17,7 +17,7 @@ type DialogState =
   | { kind: "plans" }
   | null
 
-export type RightPanelTab = "activity" | "files"
+export type RightPanelTab = "activity" | "files" | "memory"
 
 type WorkspaceContextValue = {
   nav: Navigation

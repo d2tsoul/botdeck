@@ -1357,6 +1357,60 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "memory-panel",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.agentId}`)
+        await testId(page, "composer-input").waitFor()
+        const panel = page.locator('[data-slot="persistent-right-panel"]')
+        await panel.waitFor()
+        await panel.getByRole("button", { name: "Memory" }).click()
+        await testId(page, "memory-panel").waitFor()
+        await testId(page, "memory-group-bot").waitFor({ timeout: 10_000 })
+
+        const keptText = "Prefers concise bullet summaries"
+        await testId(page, "memory-add-input").fill(keptText)
+        await testId(page, "memory-add-submit").click()
+        await testId(page, "memory-item")
+          .filter({ hasText: keptText })
+          .first()
+          .waitFor({ timeout: 10_000 })
+
+        const initialText = "Walkthrough remembers concise bullets"
+        const editedText = "Walkthrough remembers concise bullet points"
+
+        await testId(page, "memory-add-input").fill(initialText)
+        await testId(page, "memory-add-submit").click()
+        const addedItem = testId(page, "memory-item")
+          .filter({ hasText: initialText })
+          .first()
+        await addedItem.waitFor({ timeout: 10_000 })
+
+        await addedItem.getByTestId("memory-content").click()
+        const editInput = testId(page, "memory-edit-input")
+        await editInput.waitFor({ timeout: 5_000 })
+        await editInput.fill(editedText)
+        await editInput.press("Enter")
+        const editedItem = testId(page, "memory-item")
+          .filter({ hasText: editedText })
+          .first()
+        await editedItem.waitFor({ timeout: 10_000 })
+
+        await editedItem.hover()
+        await editedItem.getByTestId("memory-delete").click()
+        await page.getByRole("button", { name: "Undo" }).waitFor({ timeout: 5_000 })
+        await waitFor(
+          async () =>
+            (await testId(page, "memory-item")
+              .filter({ hasText: editedText })
+              .count()) === 0,
+          { timeoutMs: 5_000, what: "deleted memory to disappear" }
+        )
+        // Let the toast finish its slide-in transition before capturing
+        await sleep(500)
+        await captureWindow(electronApp, path.join(ctx.outDir, "memory-panel.png"))
+      },
+    },
+    {
       name: "update-check",
       run: async () => {
         const status = await page.evaluate(

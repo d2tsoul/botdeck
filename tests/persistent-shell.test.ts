@@ -129,7 +129,11 @@ describe("parseRightPanelRoute", () => {
 
   it("matches the Ghost library panel spec", () => {
     expect(RIGHT_PANEL_WIDTH).toBe(336)
-    expect(RIGHT_PANEL_TABS.map((tab) => tab.label)).toEqual(["Activity", "Files"])
+    expect(RIGHT_PANEL_TABS.map((tab) => tab.label)).toEqual([
+      "Activity",
+      "Files",
+      "Memory",
+    ])
     const panel = code("components/workbench/persistent-right-panel.tsx")
     expect(panel).toContain("React.memo(function PersistentRightPanel")
     expect(panel).toContain("border-l border-[var(--line)]")
@@ -139,9 +143,10 @@ describe("parseRightPanelRoute", () => {
     expect(panel).toContain(
       "React.startTransition(() => router.push(workerSessionHref(worker)))"
     )
-    // Both tabs stay mounted; hidden via CSS rather than conditional rendering
+    // All tabs stay mounted; hidden via CSS rather than conditional rendering
     expect(panel).toContain('rightPanelTab !== "activity" && "hidden"')
     expect(panel).toContain('rightPanelTab !== "files" && "hidden"')
+    expect(panel).toContain('rightPanelTab !== "memory" && "hidden"')
   })
 
   it("shows the Orchestrator section on every route without remounting the panel", () => {

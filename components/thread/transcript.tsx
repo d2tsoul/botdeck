@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import type { ChatStatus } from "ai"
 import {
   AlarmClockIcon,
@@ -1321,6 +1322,41 @@ function WorkingIndicator({
   )
 }
 
+function MessageJump({
+  messageCount,
+  onHighlight,
+}: {
+  messageCount: number
+  onHighlight: (id: string | null) => void
+}) {
+  const searchParams = useSearchParams()
+  const targetId = searchParams?.get("message") ?? null
+  const scrolledForRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (!targetId) {
+      scrolledForRef.current = null
+      return
+    }
+    if (scrolledForRef.current === targetId) return
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(targetId)
+        : targetId.replace(/["\\]/g, "\\$&")
+    const el = document.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
+    if (!el) return
+    scrolledForRef.current = targetId
+    el.scrollIntoView({ behavior: "smooth", block: "center" })
+    onHighlight(targetId)
+    const timer = setTimeout(() => {
+      onHighlight(null)
+    }, 2200)
+    return () => clearTimeout(timer)
+  }, [targetId, messageCount, onHighlight])
+
+  return null
+}
+
 export function Transcript({
   messages,
   members,
@@ -1341,6 +1377,7 @@ export function Transcript({
   // Set while older messages are left to load
   onLoadOlder?: () => Promise<unknown>
 }) {
+  const [highlightedId, setHighlightedId] = React.useState<string | null>(null)
   const busy = status === "submitted" || status === "streaming"
   const shown = React.useMemo(() => splitAtSteers(messages), [messages])
   const last = shown[shown.length - 1]
@@ -1350,6 +1387,9 @@ export function Transcript({
 
   return (
     <Conversation className="relative min-h-0 flex-1" resize="smooth" initial="instant">
+      <React.Suspense fallback={null}>
+        <MessageJump messageCount={shown.length} onHighlight={setHighlightedId} />
+      </React.Suspense>
       <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
@@ -1361,7 +1401,6 @@ export function Transcript({
           const body =
             message.role === "user" ? (
               <UserMessage
-                key={message.id}
                 message={message}
                 addressee={
                   isSquad
@@ -1371,7 +1410,6 @@ export function Transcript({
               />
             ) : message.role === "assistant" ? (
               <AgentMessage
-                key={message.id}
                 message={message}
                 members={members}
                 streaming={busy && message === last}
@@ -1379,11 +1417,24 @@ export function Transcript({
                 showAuthor={isSquad}
               />
             ) : null
-          if (voiceMs === null && !divider) return body
+          const wrapped = body ? (
+            <div
+              key={message.id}
+              data-message-id={message.id}
+              data-highlighted={highlightedId === message.id ? "true" : undefined}
+              className={cn(
+                "scroll-mt-6 rounded-2xl transition-colors duration-700",
+                highlightedId === message.id && "bg-rigel/15 ring-1 ring-rigel/40"
+              )}
+            >
+              {body}
+            </div>
+          ) : null
+          if (voiceMs === null && !divider) return wrapped
           return (
             <React.Fragment key={message.id}>
               {divider && <TimeDivider date={divider} />}
-              {body}
+              {wrapped}
               {voiceMs !== null && <VoiceChatMarker durationMs={voiceMs} />}
             </React.Fragment>
           )

@@ -10,6 +10,7 @@ import {
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 import { FileViewer } from "@/components/workbench/file-viewer"
+import { MemoryPanel } from "@/components/workbench/memory"
 import {
   OrchestratorSection,
   useOrchestratorWorkers,
@@ -22,6 +23,7 @@ export const RIGHT_PANEL_WIDTH = 336
 export const RIGHT_PANEL_TABS = [
   { id: "activity", label: "Activity" },
   { id: "files", label: "Files" },
+  { id: "memory", label: "Memory" },
 ] as const satisfies ReadonlyArray<{ id: RightPanelTab; label: string }>
 
 export type RightPanelRoute = { agentId: string; threadId: string | null }
@@ -151,6 +153,14 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
             )}
           >
             <FileViewer threadFiles={activeThreadFiles} />
+          </div>
+          <div
+            className={cn(
+              "min-h-0 min-w-0 flex-1 overflow-hidden",
+              rightPanelTab !== "memory" && "hidden"
+            )}
+          >
+            {agentId && <MemoryPanel agentId={agentId} refreshKey={refreshWorkersKey} />}
           </div>
         </>
       )}
