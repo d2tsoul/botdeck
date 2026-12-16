@@ -314,7 +314,7 @@ function WorkerBadge({
             }}
           />
         }
-        className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] transition-colors hover:bg-transparent hover:text-[#F2F2F3] dark:hover:bg-transparent"
+        className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] transition-colors hover:bg-transparent hover:text-[#F2F2F3] focus-visible:border-transparent focus-visible:ring-0 dark:hover:bg-transparent"
       >
         {inner}
       </Badge>
