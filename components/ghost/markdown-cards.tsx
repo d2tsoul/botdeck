@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils"
    Streamdown's own table/code chrome is replaced by these components. */
 
 const CARD_HEADER_CLASS = "flex h-9 items-center justify-between"
-const CARD_LABEL_CLASS = "truncate text-[12px] text-[#9A9AA0]"
+const CARD_LABEL_CLASS = "truncate text-[length:var(--message-text)] text-[#9A9AA0]"
 export const CARD_ICON_BUTTON_CLASS =
   "flex size-7 items-center justify-center rounded-[8px] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3]"
 
@@ -26,9 +26,10 @@ export const TABLE_CARD_CLASS =
   "my-3 w-full max-w-[540px] rounded-[20px] bg-[#1A1A1D] px-4 pt-1.5 pb-1 text-[#F2F2F3]"
 export const CODE_CARD_CLASS =
   "my-3 w-full max-w-full overflow-hidden rounded-[20px] bg-[#1A1A1D] px-4 pt-1.5 pb-3.5 text-[#F2F2F3]"
-export const TABLE_CLASS = "w-full border-collapse text-[14px] tabular-nums"
+export const TABLE_CLASS =
+  "w-full border-collapse text-[length:var(--message-text)] tabular-nums"
 export const TH_CLASS =
-  "h-8 border-b border-[#2B2B2E] px-2 text-left text-[12px] font-normal text-[#9A9AA0] first:pl-0 last:pr-0"
+  "h-8 border-b border-[#2B2B2E] px-2 text-left text-[length:var(--message-text)] font-normal text-[#9A9AA0] first:pl-0 last:pr-0"
 export const TD_CLASS =
   "h-10 border-b border-[#222226] px-2 text-[#F2F2F3] first:pl-0 last:pr-0 [tbody_tr:last-child_&]:border-b-0"
 const MODAL_CLASS =
@@ -210,7 +211,9 @@ export function GhostCardModal({
     >
       <div role="dialog" aria-modal="true" aria-label={title} className={MODAL_CLASS}>
         <div className="mb-3 flex items-center justify-between gap-3">
-          <span className="truncate text-[13px] text-[#9A9AA0]">{title}</span>
+          <span className="truncate text-[length:var(--message-text)] text-[#9A9AA0]">
+            {title}
+          </span>
           <div className="flex items-center gap-1">
             {actions}
             <IconButton label="Close" onClick={onClose}>
@@ -375,7 +378,7 @@ function useHighlightedLines(code: string, language: string): Token[][] | null {
 function CodeBody({ code, language }: { code: string; language: string }) {
   const lines = useHighlightedLines(code, language)
   return (
-    <pre className="overflow-x-auto font-mono text-[13px] leading-[1.55] text-[#ADBAC7]">
+    <pre className="overflow-x-auto font-mono text-[length:var(--message-text)] leading-[1.55] text-[#ADBAC7]">
       <code>
         {lines
           ? lines.map((line, i) => (
@@ -436,7 +439,7 @@ function GhostPre({ children }: React.ComponentProps<"pre"> & { node?: unknown }
 }
 
 export const INLINE_CODE_CLASS =
-  "rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[0.86em] text-[#F2F2F3]"
+  "rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[1em] text-[#F2F2F3]"
 
 // Inline code only: fenced blocks are read straight from `GhostPre`
 function GhostCode({

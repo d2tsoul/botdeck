@@ -57,6 +57,8 @@
   --radius-lg: 20px;
   --radius-xl: 24px;
   --radius-full: 999px;
+  /* one text size for everything inside a chat message */
+  --message-text: 17px;
   /* shadow */
   --shadow-pop: 0 0 0 1px #2b2b2e, 0 12px 32px rgba(0, 0, 0, 0.5);
   /* font */
@@ -640,7 +642,7 @@
 /* Markdown inside agent replies: flat prose on the ground, structured
    output (tables, code) renders as Ghost cards from markdown-cards.tsx */
 .prose-xiryn {
-  @apply text-[17px] leading-[1.55] text-[#F2F2F3];
+  @apply text-[length:var(--message-text)] leading-[1.55] text-[#F2F2F3];
 }
 .prose-xiryn :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4) + :where(*) {
   margin-top: 0.75em;
@@ -649,13 +651,13 @@
   @apply font-semibold tracking-tight;
 }
 .prose-xiryn :where(h1) {
-  @apply text-[24px] leading-[1.3];
+  @apply leading-[1.3];
 }
 .prose-xiryn :where(h2) {
-  @apply text-[21px] leading-[1.35];
+  @apply leading-[1.35];
 }
 .prose-xiryn :where(h3, h4) {
-  @apply text-[18px] leading-[1.4];
+  @apply leading-[1.4];
 }
 .prose-xiryn :where(ul) {
   @apply list-disc pl-5;
@@ -670,7 +672,7 @@
   @apply text-[#F2F2F3] underline decoration-[#8F8F91]/60 underline-offset-[3px] hover:decoration-[#F2F2F3];
 }
 .prose-xiryn :where(:not(pre) > code) {
-  @apply rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[0.86em] text-[#F2F2F3];
+  @apply rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[1em] text-[#F2F2F3];
 }
 .prose-xiryn :where(blockquote) {
   @apply border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC];

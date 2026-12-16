@@ -507,7 +507,7 @@ describe("Ghost chat transcript", () => {
     expect(USER_BUBBLE_CLASS).toContain("max-w-[78%]")
     expect(USER_BUBBLE_CLASS).toContain("rounded-[22px]")
     expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
-    expect(USER_BUBBLE_CLASS).toContain("text-[17px]")
+    expect(USER_BUBBLE_CLASS).toContain("text-[length:var(--message-text)]")
     expect(USER_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
     expect(out).toContain("justify-end")
     expect(out).toContain(USER_BUBBLE_CLASS)
@@ -542,13 +542,15 @@ describe("Ghost chat transcript", () => {
     expect(out.match(new RegExp(escape(BOT_MESSAGE_BUBBLE_CLASS), "g"))).toHaveLength(1)
   })
 
-  it("keeps every message cloud and file card borderless at 17px", () => {
+  it("keeps every message cloud and file card borderless at the message text size", () => {
     const src = read("components/thread/transcript.tsx")
     expect(src).not.toContain("border-white/")
     expect(src).not.toContain("text-[15px]")
     expect(src).toMatch(/rounded-\[20px\] bg-\[#1A1A1D\] px-4 py-3\.5/)
-    expect(read("app/globals.css")).toContain(
-      "@apply text-[17px] leading-[1.55] text-[#F2F2F3];"
+    const css = read("app/globals.css")
+    expect(css).toContain("--message-text: 17px;")
+    expect(css).toContain(
+      "@apply text-[length:var(--message-text)] leading-[1.55] text-[#F2F2F3];"
     )
   })
 })
@@ -762,7 +764,9 @@ describe("bot reply bubble", () => {
     )
 
   it("shares the bubble shape with the user bubble, in a different shade", () => {
-    expect(MESSAGE_BUBBLE_CLASS).toBe("rounded-[22px] px-4 py-2.5 text-[17px]")
+    expect(MESSAGE_BUBBLE_CLASS).toBe(
+      "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
+    )
     expect(USER_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
     expect(BOT_MESSAGE_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
     expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
