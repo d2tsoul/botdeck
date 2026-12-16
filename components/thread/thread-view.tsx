@@ -127,6 +127,12 @@ export function signInHarnessOfError(error: Error | undefined): HarnessId | null
   }
 }
 
+// True for HTTP 428 refusals (missing or signed-out CLI) where the server
+// saved nothing and the optimistic user message must stay for resend
+export function isHarnessRefusalError(error: Error | undefined): boolean {
+  return Boolean(signInHarnessOfError(error) || missingHarnessOfError(error))
+}
+
 export const DEFAULT_COMPOSER_MODEL = "harness:claude/claude-opus-5-5"
 
 /* ─────────────────────────── middle pane ───────────────────────── */
@@ -515,6 +521,8 @@ function ChatSession({
     [api]
   )
 
+  const lastErrorRef = React.useRef<Error | undefined>(undefined)
+
   const {
     messages,
     sendMessage,
@@ -530,10 +538,15 @@ function ChatSession({
     messages: initialMessages,
     transport,
     resume: true,
+    onError: (err) => {
+      lastErrorRef.current = err
+    },
     onFinish: ({ isError }) => {
-      // Keep the optimistic user message in place when a turn fails (e.g. 428
-      // sign-in / install) so the card can resend it via regenerate()
-      if (isError) return
+      const turnError = isError ? lastErrorRef.current : undefined
+      lastErrorRef.current = undefined
+      // Keep the optimistic user message in place when a turn is refused with
+      // 428 (sign-in / install) so the card can resend it via regenerate()
+      if (isHarnessRefusalError(turnError)) return
       // Steering the bot never read starts the next turn on the server
       const unreadSteering = pendingSteersRef.current.length > 0
       // The server settles the run (ledger, preview) just after the last chunk

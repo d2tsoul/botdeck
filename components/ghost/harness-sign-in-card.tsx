@@ -66,8 +66,10 @@ export function HarnessSignInCard({
   const [state, setState] = React.useState<SignInState>({ kind: "idle" })
   const pollRef = React.useRef<SignInPollHandle | null>(null)
   const mountedRef = React.useRef(true)
+  const attemptRef = React.useRef(0)
 
   const stopPolling = React.useCallback(() => {
+    attemptRef.current += 1
     pollRef.current?.stop()
     pollRef.current = null
   }, [])
@@ -82,6 +84,7 @@ export function HarnessSignInCard({
 
   const startSignIn = async (method?: ClaudeLoginMethod) => {
     stopPolling()
+    const attempt = attemptRef.current
     setState({ kind: "waiting" })
     try {
       const response = await fetch("/api/harnesses/login", {
@@ -89,7 +92,7 @@ export function HarnessSignInCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(method ? { harness, method } : { harness }),
       })
-      if (!mountedRef.current) return
+      if (!mountedRef.current || attemptRef.current !== attempt) return
       if (!response.ok) {
         setState({ kind: "idle", error: "Couldn't open sign-in. Try again." })
         return
@@ -102,18 +105,18 @@ export function HarnessSignInCard({
         onStatuses: () => {},
         onSignedIn: () => {
           pollRef.current = null
-          if (!mountedRef.current) return
+          if (!mountedRef.current || attemptRef.current !== attempt) return
           setState({ kind: "signed-in" })
           onSignedIn(harness)
         },
         onTimeout: () => {
           pollRef.current = null
-          if (!mountedRef.current) return
+          if (!mountedRef.current || attemptRef.current !== attempt) return
           setState({ kind: "idle", error: "Sign-in didn't finish in time." })
         },
       })
     } catch {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || attemptRef.current !== attempt) return
       setState({ kind: "idle", error: "Couldn't open sign-in. Try again." })
     }
   }

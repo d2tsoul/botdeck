@@ -6,7 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import { HarnessSignInCard } from "@/components/ghost/harness-sign-in-card"
-import { signInHarnessOfError } from "@/components/thread/thread-view"
+import {
+  isHarnessRefusalError,
+  signInHarnessOfError,
+} from "@/components/thread/thread-view"
 import { CLAUDE_LOGIN_OPTIONS } from "@/lib/harnesses/models"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -49,6 +52,20 @@ describe("signInHarnessOfError", () => {
     expect(
       signInHarnessOfError(new Error(JSON.stringify({ signInHarness: 123 })))
     ).toBeNull()
+  })
+
+  it("identifies only 428 harness refusal errors for skipping onFinish refresh", () => {
+    expect(
+      isHarnessRefusalError(new Error(JSON.stringify({ signInHarness: "claude" })))
+    ).toBe(true)
+    expect(
+      isHarnessRefusalError(new Error(JSON.stringify({ missingHarness: "agy" })))
+    ).toBe(true)
+    expect(isHarnessRefusalError(new Error("Internal Server Error"))).toBe(false)
+    expect(
+      isHarnessRefusalError(new Error(JSON.stringify({ error: "Model failed" })))
+    ).toBe(false)
+    expect(isHarnessRefusalError(undefined)).toBe(false)
   })
 })
 
@@ -103,6 +120,7 @@ describe("HarnessSignInCard", () => {
   it("wires polling, resend via regenerate, and post-install sign-in check", () => {
     const cardSource = read("components/ghost/harness-sign-in-card.tsx")
     expect(cardSource).toContain("startSignInPoll")
+    expect(cardSource).toContain("attemptRef")
     expect(cardSource).toContain('fetch("/api/harnesses/login"')
     expect(cardSource).toContain('fetch("/api/harnesses/status"')
     expect(cardSource).toContain("Finish signing in in your browser")
@@ -113,6 +131,7 @@ describe("HarnessSignInCard", () => {
     const threadSource = read("components/thread/thread-view.tsx")
     expect(threadSource).toContain("<HarnessSignInCard")
     expect(threadSource).toContain("regenerate({ body: turnBody })")
+    expect(threadSource).toContain("isHarnessRefusalError")
     expect(threadSource).toContain('fetch("/api/harnesses/status"')
   })
 })
