@@ -323,6 +323,50 @@ describe("2-level memory", () => {
       sourceThreadId: threadId,
     })
   })
+
+  it("applies 0019_memory_source when upgrading a database already at 0018_side_replies and preserves existing rows", () => {
+    const sqlite = new Database(":memory:")
+    try {
+      sqlite.exec(
+        "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)"
+      )
+      sqlite.exec(
+        "CREATE TABLE memories (id text PRIMARY KEY NOT NULL, agent_id text, scope text DEFAULT 'bot' NOT NULL, content text NOT NULL, created_at integer NOT NULL)"
+      )
+      sqlite
+        .prepare(
+          "INSERT INTO memories (id, agent_id, scope, content, created_at) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(
+          "mem_legacy_1",
+          "agent_1",
+          "bot",
+          "Legacy memory before upgrade",
+          1700000000000
+        )
+      sqlite
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run("0018_side_replies", 1798100000000)
+
+      const db = drizzle({ client: sqlite, schema, casing: "snake_case" })
+      migrate(db, {
+        migrationsFolder: path.resolve(import.meta.dirname, "../db/migrations"),
+      })
+
+      const rows = db.select().from(schema.memories).all()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        id: "mem_legacy_1",
+        agentId: "agent_1",
+        scope: "bot",
+        content: "Legacy memory before upgrade",
+        origin: "bot",
+        sourceMessageId: null,
+      })
+    } finally {
+      sqlite.close()
+    }
+  })
 })
 
 const PNG = Buffer.concat([

@@ -470,6 +470,9 @@ describe("steering persistence across restarts", () => {
       sqlite.exec(
         "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)"
       )
+      sqlite.exec(
+        "CREATE TABLE memories (id text PRIMARY KEY NOT NULL, agent_id text, scope text DEFAULT 'bot' NOT NULL, content text NOT NULL, created_at integer NOT NULL)"
+      )
       sqlite
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run("0016_turn_context", 1797900000000)
