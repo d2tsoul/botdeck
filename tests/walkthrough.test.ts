@@ -644,6 +644,22 @@ describe("walkthrough steps match the app", () => {
     expect(seed).not.toContain('source: "ghost"')
   })
 
+  it("captures first-run-setup.png before seed() and checks it in the first-run-setup step", () => {
+    const waitSetup = script.indexOf(
+      `page.locator('[data-slot="first-run-setup"]').waitFor(`
+    )
+    const saveShot = script.indexOf(`path.join(outDir, "first-run-setup.png")`)
+    const seedCall = script.indexOf("await seed(")
+    expect(waitSetup).toBeGreaterThan(-1)
+    expect(saveShot).toBeGreaterThan(waitSetup)
+    expect(seedCall).toBeGreaterThan(saveShot)
+    const stepIdx = script.indexOf('name: "first-run-setup"')
+    expect(stepIdx).toBeGreaterThan(-1)
+    const step = script.slice(stepIdx, script.indexOf('name: "sidebar-bots"'))
+    expect(step).toContain("first-run-setup.png")
+    expect(step).toContain('[data-slot="first-run-setup"]')
+  })
+
   it("includes coding-agents and coding-agents-signed-out steps saving both screenshots", () => {
     const missingIdx = script.indexOf('name: "coding-agents"')
     const signedOutIdx = script.indexOf('name: "coding-agents-signed-out"')
