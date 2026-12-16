@@ -14,6 +14,7 @@ All notable changes to Xiryn are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Build works again on Next.js 16.5.2**, fixing the seven moderate Next.js security advisories that blocked `next build` (GHSA-mfr8-8qww-v76h, GHSA-vc7v-qv4w-wrv8, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-pc58-hwjq-p385, GHSA-rhh4-g77r-r9qj, GHSA-vvgp-ww4w-46vf).
 - **Claude Code bots now read steers mid-answer.** A steer reaches the bot at its next step and the bot follows it, instead of brushing it off as text a tool printed. A steer sent before the bot has started is written the moment it starts, and one that can't go in until the answer ends says "Will be sent after this answer". Every step of a steer is written to `ghost.log`.
 
 ## [0.7.0] — 2026-11-02
