@@ -4,6 +4,10 @@ All notable changes to Xiryn are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Bots now learn from each chat automatically.** After a completed turn, a quiet background pass saves durable facts and preferences (skipping duplicates and anything that looks like a secret), updates superseded memories in place, and adds a clickable `Remembered: …` line that opens the Memory panel at that item.
+
 ### Changed
 
 - **The local voice model now downloads on first use.** Opening Ghost no longer downloads Whisper medium in the background. The download starts only the first time you press the microphone or a voice call needs local Whisper, showing "Getting voice ready… N%" until it's ready and then starting to listen automatically.

@@ -54,7 +54,7 @@ type Kind = "done" | "attention" | "error"
 function describe(
   event: Exclude<
     XirynEvent,
-    { type: "turn-started" | "issues-changed" | "worker-updated" }
+    { type: "turn-started" | "issues-changed" | "worker-updated" | "memory-saved" }
   >
 ) {
   if (event.type !== "turn-finished") {
@@ -122,11 +122,12 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       // refresh, notification or sound
       if (event.type === "worker-updated") return
       router.refresh()
-      // A turn starting is news only for the page showing it; issue changes
-      // only refresh the Issues tab
+      // A turn starting is news only for the page showing it; issue and memory
+      // changes only refresh their open panels
       if (
         event.type === "turn-started" ||
         event.type === "issues-changed" ||
+        event.type === "memory-saved" ||
         !here.current.enabled
       )
         return

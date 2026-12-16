@@ -11,6 +11,8 @@ import http from "node:http"
 
 export const STUB_MODEL = "walkthrough-stub"
 export const STUB_FINAL_TEXT = "Walkthrough reply done."
+export const STUB_MEMORY_EXTRACT_MARKER = "XIRYN_MEMORY_EXTRACT"
+export const STUB_LEARNED_MEMORY = "Prefers answers in Russian"
 export const STUB_LIST_MARKDOWN = [
   "- **First check:** issues are loaded",
   "- Second item with no bullet marker",
@@ -38,6 +40,36 @@ export function turnHasToolResult(messages = []) {
   return messages.slice(start).some((message) => message?.role === "tool")
 }
 
+function messageText(message) {
+  if (typeof message?.content === "string") return message.content
+  if (Array.isArray(message?.content)) {
+    return message.content.map((part) => part?.text ?? "").join("")
+  }
+  return ""
+}
+
+export function isMemoryExtractRequest(messages = []) {
+  return messages.some((message) =>
+    messageText(message).includes(STUB_MEMORY_EXTRACT_MARKER)
+  )
+}
+
+export function stubMemoryExtractContent(messages = []) {
+  const full = messages.map(messageText).join("\n")
+  const existingIdx = full.indexOf("Existing memories:")
+  const ownerIdx = full.indexOf("Owner message:")
+  const existingSection =
+    existingIdx >= 0 && ownerIdx > existingIdx ? full.slice(existingIdx, ownerIdx) : ""
+  const ownerSection = ownerIdx >= 0 ? full.slice(ownerIdx) : full
+  if (
+    /prefer answers in russian/i.test(ownerSection) &&
+    !existingSection.toLowerCase().includes(STUB_LEARNED_MEMORY.toLowerCase())
+  ) {
+    return JSON.stringify({ items: [{ content: STUB_LEARNED_MEMORY }] })
+  }
+  return JSON.stringify({ items: [] })
+}
+
 // The ordered SSE payloads (without the "data: " framing) for one request
 export function stubReply(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : []
@@ -59,6 +91,14 @@ export function stubReply(body) {
     model,
     choices: [],
     usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+  }
+  if (isMemoryExtractRequest(messages)) {
+    return [
+      chunk({ role: "assistant", content: "" }),
+      chunk({ content: stubMemoryExtractContent(messages) }),
+      chunk({}, "stop"),
+      usage,
+    ]
   }
   if (hasTool) {
     const lastUser = [...messages].reverse().find((m) => m?.role === "user")
@@ -136,6 +176,32 @@ export async function startStubModel({ chunkDelayMs = STUB_CHUNK_DELAY_MS } = {}
       res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }))
       return
     }
+    const messages = Array.isArray(body.messages) ? body.messages : []
+    if (!body.stream) {
+      const content = isMemoryExtractRequest(messages)
+        ? stubMemoryExtractContent(messages)
+        : stubReply(body)
+            .map((payload) => payload.choices?.[0]?.delta?.content ?? "")
+            .join("")
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          id: `chatcmpl-walkthrough-${Date.now()}`,
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: typeof body.model === "string" ? body.model : STUB_MODEL,
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        })
+      )
+      return
+    }
     res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache",
@@ -144,9 +210,7 @@ export async function startStubModel({ chunkDelayMs = STUB_CHUNK_DELAY_MS } = {}
     let closed = false
     res.on("close", () => (closed = true))
     const payloads = stubReply(body)
-    const pacedStep = !turnHasToolResult(
-      Array.isArray(body.messages) ? body.messages : []
-    )
+    const pacedStep = !isMemoryExtractRequest(messages) && !turnHasToolResult(messages)
     for (const [index, payload] of payloads.entries()) {
       if (closed) return
       // Pace the step-one text and the tool call so a steer can land mid-stream

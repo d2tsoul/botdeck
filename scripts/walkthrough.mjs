@@ -27,7 +27,12 @@ import {
   STUB_CLAUDE_SIDE_REPLY_TEXT,
   STUB_CLAUDE_START_TEXT,
 } from "./walkthrough-stub-claude.mjs"
-import { STUB_FINAL_TEXT, STUB_MODEL, startStubModel } from "./walkthrough-stub-model.mjs"
+import {
+  STUB_FINAL_TEXT,
+  STUB_LEARNED_MEMORY,
+  STUB_MODEL,
+  startStubModel,
+} from "./walkthrough-stub-model.mjs"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 export const MAIN_ENTRY = path.join(ROOT, "electron", "main.mjs")
@@ -1408,6 +1413,36 @@ function buildSteps(ctx) {
         // Let the toast finish its slide-in transition before capturing
         await sleep(500)
         await captureWindow(electronApp, path.join(ctx.outDir, "memory-panel.png"))
+      },
+    },
+    {
+      name: "memory-learn",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.agentId}`)
+        await testId(page, "composer-input").waitFor()
+        const panel = page.locator('[data-slot="persistent-right-panel"]')
+        await panel.waitFor()
+        // Switch away from Memory so clicking "Remembered:" proves it opens the Memory tab
+        await panel.getByRole("button", { name: "Activity" }).click()
+        await send("I prefer answers in Russian", { viaEnter: true })
+        const remembered = testId(page, "memory-saved-line")
+          .filter({ hasText: `Remembered: ${STUB_LEARNED_MEMORY}` })
+          .last()
+        await remembered.waitFor({ timeout: 30_000 })
+        const memoryId = await remembered.getAttribute("data-memory-id")
+        assert(memoryId, "Remembered line is missing data-memory-id")
+        await remembered.click()
+        await testId(page, "memory-panel").waitFor({ timeout: 10_000 })
+        const focusedItem = page.locator(
+          `[data-testid="memory-item"][data-memory-id="${memoryId}"]`
+        )
+        await focusedItem.waitFor({ state: "visible", timeout: 10_000 })
+        const itemText = (await focusedItem.textContent()) ?? ""
+        assert(
+          itemText.includes(STUB_LEARNED_MEMORY),
+          `expected focused memory item to include "${STUB_LEARNED_MEMORY}", got "${itemText}"`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "memory-learn.png"))
       },
     },
     {

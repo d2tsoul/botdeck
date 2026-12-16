@@ -12,6 +12,7 @@ import {
   memoryInputSchema,
   messages,
 } from "@/db/schema"
+import { insertBotMemory, updateMemoryContent } from "@/lib/memory"
 import { getMemories, getMemoryById, getSharedMemories } from "@/queries/workspace"
 
 // Two levels, both kept only in Xiryn's own database:
@@ -37,16 +38,7 @@ export async function listMemories(agentId: string) {
 }
 
 export async function addMemory(agentId: string, content: string) {
-  const data = memoryInputSchema.parse({ content })
-  db.insert(memories)
-    .values({
-      agentId,
-      scope: "bot",
-      content: data.content,
-      origin: "owner",
-      sourceMessageId: null,
-    })
-    .run()
+  insertBotMemory({ agentId, content, origin: "owner", sourceMessageId: null })
   revalidatePath("/", "layout")
   return getMemories(agentId)
 }
@@ -105,11 +97,7 @@ export async function deleteSharedMemory(memoryId: string) {
 /* ──────────────────────── edit & undo restore ───────────────────── */
 
 export async function updateMemory(memoryId: string, content: string) {
-  const data = memoryInputSchema.parse({ content })
-  db.update(memories)
-    .set({ content: data.content })
-    .where(eq(memories.id, memoryId))
-    .run()
+  updateMemoryContent(memoryId, content)
   revalidatePath("/", "layout")
   return getMemoryById(memoryId)
 }

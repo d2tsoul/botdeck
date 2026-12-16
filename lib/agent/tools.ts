@@ -1005,12 +1005,19 @@ export type SideReplyData = {
   error?: string
 }
 
+export type MemorySavedData = {
+  memoryId: string
+  content: string
+}
+
 // Data parts a message can carry. `steer`: what the person sent while the
 // bot worked, at the point the bot read it. `side-reply`: a forked answer
 // streamed right after an unread steer while the main turn stays busy.
+// `memory-saved`: a fact saved by background learning after the turn ended.
 export type XirynDataTypes = UIDataTypes & {
   steer: { id: string; text: string }
   "side-reply": SideReplyData
+  "memory-saved": MemorySavedData
 }
 
 export type XirynMessage = UIMessage<

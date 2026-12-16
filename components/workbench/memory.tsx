@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useNotifications } from "@/components/workspace/notifier"
 import { memoryInputSchema, type MemoryOrigin, type MemoryScope } from "@/db/schema"
 import { cn } from "@/lib/utils"
 
@@ -41,6 +42,38 @@ export type MemorySourceDisplay =
   | null
 
 export const UNDO_TOAST_TIMEOUT_MS = 5_000
+export const MEMORY_HIGHLIGHT_MS = 2_200
+export const OPEN_MEMORY_EVENT = "ghost:open-memory"
+export type OpenMemoryDetail = { memoryId: string }
+
+let pendingFocusMemoryId: string | null = null
+
+export function setPendingMemoryFocus(memoryId: string) {
+  pendingFocusMemoryId = memoryId
+}
+
+export function consumePendingMemoryFocus(): string | null {
+  const id = pendingFocusMemoryId
+  pendingFocusMemoryId = null
+  return id
+}
+
+export function openMemoryInPanel(memoryId: string) {
+  setPendingMemoryFocus(memoryId)
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<OpenMemoryDetail>(OPEN_MEMORY_EVENT, {
+        detail: { memoryId },
+      })
+    )
+  }
+}
+
+export function escapeCssAttrValue(value: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, "\\$&")
+}
 
 /* ─────────────────────────── pure helpers ───────────────────────── */
 
@@ -161,6 +194,43 @@ export const MemoryPanel = React.memo(function MemoryPanel({
   const [editDraft, setEditDraft] = React.useState("")
   const [editError, setEditError] = React.useState<string | null>(null)
   const cancellingRef = React.useRef(false)
+  const panelRef = React.useRef<HTMLDivElement>(null)
+  const [reloadTick, setReloadTick] = React.useState(0)
+  const [focusTargetId, setFocusTargetId] = React.useState<string | null>(() =>
+    consumePendingMemoryFocus()
+  )
+  const [highlightedId, setHighlightedId] = React.useState<string | null>(null)
+  const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { listen } = useNotifications()
+
+  React.useEffect(
+    () => () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+    },
+    []
+  )
+
+  React.useEffect(() => {
+    const onOpenMemory = (event: Event) => {
+      const memoryId = (event as CustomEvent<OpenMemoryDetail>).detail?.memoryId
+      if (!memoryId) return
+      consumePendingMemoryFocus()
+      setFocusTargetId(memoryId)
+      setReloadTick((tick) => tick + 1)
+    }
+    window.addEventListener(OPEN_MEMORY_EVENT, onOpenMemory)
+    return () => window.removeEventListener(OPEN_MEMORY_EVENT, onOpenMemory)
+  }, [])
+
+  React.useEffect(
+    () =>
+      listen((event) => {
+        if (event.type === "memory-saved" && event.agentId === agentId) {
+          setReloadTick((tick) => tick + 1)
+        }
+      }),
+    [listen, agentId]
+  )
 
   React.useEffect(() => {
     let live = true
@@ -183,7 +253,30 @@ export const MemoryPanel = React.memo(function MemoryPanel({
     return () => {
       live = false
     }
-  }, [agentId, refreshKey])
+  }, [agentId, refreshKey, reloadTick])
+
+  React.useEffect(() => {
+    if (!focusTargetId || botNotes === null || sharedNotes === null) return
+    const exists =
+      botNotes.some((item) => item.id === focusTargetId) ||
+      sharedNotes.some((item) => item.id === focusTargetId)
+    if (!exists) return
+    const targetId = focusTargetId
+    const frame = requestAnimationFrame(() => {
+      const root = panelRef.current ?? document
+      const selector = `[data-memory-id="${escapeCssAttrValue(targetId)}"]`
+      const el = root.querySelector<HTMLElement>(selector)
+      if (!el) return
+      el.scrollIntoView({ behavior: "smooth", block: "center" })
+      setFocusTargetId(null)
+      setHighlightedId(targetId)
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = setTimeout(() => {
+        setHighlightedId((current) => (current === targetId ? null : current))
+      }, MEMORY_HIGHLIGHT_MS)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusTargetId, botNotes, sharedNotes])
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -361,6 +454,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
 
   return (
     <div
+      ref={panelRef}
       data-testid="memory-panel"
       className="flex h-full min-h-0 flex-col overflow-hidden"
     >
@@ -447,6 +541,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
               testId="memory-group-bot"
               emptyText="Nothing remembered for this bot yet."
               items={botNotes}
+              highlightedId={highlightedId}
               editingId={editingId}
               editDraft={editDraft}
               editError={editError}
@@ -464,6 +559,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
               testId="memory-group-shared"
               emptyText="No shared memories yet."
               items={sharedNotes}
+              highlightedId={highlightedId}
               editingId={editingId}
               editDraft={editDraft}
               editError={editError}
@@ -488,6 +584,7 @@ function MemoryGroup({
   testId,
   emptyText,
   items,
+  highlightedId,
   editingId,
   editDraft,
   editError,
@@ -501,6 +598,7 @@ function MemoryGroup({
   testId: string
   emptyText: string
   items: readonly MemoryPanelItem[]
+  highlightedId: string | null
   editingId: string | null
   editDraft: string
   editError: string | null
@@ -535,7 +633,12 @@ function MemoryGroup({
                 key={note.id}
                 data-testid="memory-item"
                 data-memory-id={note.id}
-                className="group/note flex flex-col gap-1 px-3 py-2 transition-colors hover:bg-[var(--fill)]"
+                data-highlighted={highlightedId === note.id ? "true" : undefined}
+                className={cn(
+                  "group/note flex flex-col gap-1 px-3 py-2 transition-colors duration-700 hover:bg-[var(--fill)]",
+                  highlightedId === note.id &&
+                    "bg-rigel/15 ring-1 ring-rigel/40 ring-inset"
+                )}
               >
                 {isEditing ? (
                   <div className="flex flex-col gap-1">
