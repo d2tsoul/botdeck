@@ -5,20 +5,188 @@ import { cn } from "@/lib/utils"
 import type { UIMessage } from "ai"
 import { ArrowDownIcon, DownloadIcon } from "lucide-react"
 import type { ComponentProps } from "react"
-import { useCallback } from "react"
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import {
+  type GetTargetScrollTop,
+  StickToBottom,
+  useStickToBottomContext,
+} from "use-stick-to-bottom"
 
-export type ConversationProps = ComponentProps<typeof StickToBottom>
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect
 
-export const Conversation = ({ className, ...props }: ConversationProps) => (
-  <StickToBottom
-    className={cn("relative flex-1 overflow-y-hidden", className)}
-    initial="smooth"
-    resize="smooth"
-    role="log"
-    {...props}
-  />
+const REAL_BOTTOM_OFFSET_PX = 70
+
+export type AnchoredScrollTopOptions = {
+  anchorTop: number
+  replyTop: number
+  viewportHeight: number
+  gap?: number
+}
+
+export function anchoredScrollTop(
+  target: number,
+  { anchorTop, replyTop, viewportHeight, gap = 16 }: AnchoredScrollTopOptions
+): number {
+  const questionFits = replyTop - anchorTop + gap <= viewportHeight
+  const cap = questionFits ? anchorTop - gap : replyTop - gap
+  return Math.max(0, Math.min(target, cap))
+}
+
+function offsetTopRelativeTo(element: HTMLElement, container: HTMLElement): number {
+  let top = 0
+  let current: HTMLElement | null = element
+  while (current && current !== container) {
+    top += current.offsetTop
+    current = current.offsetParent as HTMLElement | null
+  }
+  if (current === container) return top
+  return (
+    element.getBoundingClientRect().top -
+    container.getBoundingClientRect().top +
+    container.scrollTop
+  )
+}
+
+type ConversationAnchorContextValue = {
+  isBelowViewport: boolean
+  releaseCap: () => void
+}
+
+const ConversationAnchorContext = createContext<ConversationAnchorContextValue | null>(
+  null
 )
+
+function ConversationOverflowTracker({
+  onChange,
+}: {
+  onChange: (below: boolean) => void
+}) {
+  const { scrollRef, contentRef } = useStickToBottomContext()
+
+  useEffect(() => {
+    const scrollEl = scrollRef.current
+    const contentEl = contentRef.current
+    if (!scrollEl || !contentEl) return
+
+    const update = () => {
+      const remaining = scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop
+      onChange(remaining > REAL_BOTTOM_OFFSET_PX)
+    }
+
+    update()
+    scrollEl.addEventListener("scroll", update, { passive: true })
+    const observer = new ResizeObserver(update)
+    observer.observe(contentEl)
+    observer.observe(scrollEl)
+    return () => {
+      scrollEl.removeEventListener("scroll", update)
+      observer.disconnect()
+    }
+  }, [scrollRef, contentRef, onChange])
+
+  return null
+}
+
+export type ConversationProps = ComponentProps<typeof StickToBottom> & {
+  anchorSelector?: string
+  replySelector?: string
+  anchorGap?: number
+  anchorKey?: string | null
+}
+
+export const Conversation = ({
+  className,
+  anchorSelector,
+  replySelector,
+  anchorGap = 16,
+  anchorKey,
+  targetScrollTop,
+  children,
+  ...props
+}: ConversationProps) => {
+  const effectiveAnchorKey = anchorKey === undefined ? "__default__" : anchorKey
+  const anchorSelectorRef = useRef(anchorSelector)
+  const replySelectorRef = useRef(replySelector)
+  const anchorGapRef = useRef(anchorGap)
+  const anchorKeyRef = useRef<string | null>(effectiveAnchorKey)
+  const uncappedKeyRef = useRef<string | null>(null)
+  const userTargetScrollTopRef = useRef<GetTargetScrollTop | undefined>(targetScrollTop)
+  const [isBelowViewport, setIsBelowViewport] = useState(false)
+
+  useIsomorphicLayoutEffect(() => {
+    anchorSelectorRef.current = anchorSelector
+    replySelectorRef.current = replySelector
+    anchorGapRef.current = anchorGap
+    anchorKeyRef.current = effectiveAnchorKey
+    userTargetScrollTopRef.current = targetScrollTop
+  }, [anchorSelector, replySelector, anchorGap, effectiveAnchorKey, targetScrollTop])
+
+  const releaseCap = useCallback(() => {
+    uncappedKeyRef.current = anchorKeyRef.current
+  }, [])
+
+  const resolvedTargetScrollTop = useCallback<GetTargetScrollTop>((target, elements) => {
+    const baseTarget = userTargetScrollTopRef.current?.(target, elements) ?? target
+    const selector = anchorSelectorRef.current
+    const activeKey = anchorKeyRef.current
+    if (!selector || !activeKey || uncappedKeyRef.current === activeKey) {
+      return baseTarget
+    }
+    const { scrollElement, contentElement } = elements
+    const anchorEl = contentElement.querySelector<HTMLElement>(selector)
+    if (!anchorEl) return baseTarget
+    const anchorTop = offsetTopRelativeTo(anchorEl, scrollElement)
+    const replyEl = replySelectorRef.current
+      ? contentElement.querySelector<HTMLElement>(replySelectorRef.current)
+      : null
+    const replyTop = replyEl
+      ? offsetTopRelativeTo(replyEl, scrollElement)
+      : anchorTop + anchorEl.offsetHeight
+    return anchoredScrollTop(baseTarget, {
+      anchorTop,
+      replyTop,
+      viewportHeight: scrollElement.clientHeight,
+      gap: anchorGapRef.current,
+    })
+  }, [])
+
+  const anchorContext = useMemo(
+    () => ({ isBelowViewport, releaseCap }),
+    [isBelowViewport, releaseCap]
+  )
+
+  return (
+    <ConversationAnchorContext.Provider value={anchorContext}>
+      <StickToBottom
+        className={cn("relative flex-1 overflow-y-hidden", className)}
+        initial="smooth"
+        resize="smooth"
+        role="log"
+        targetScrollTop={resolvedTargetScrollTop}
+        {...props}
+      >
+        {typeof children === "function" ? (
+          children
+        ) : (
+          <>
+            <ConversationOverflowTracker onChange={setIsBelowViewport} />
+            {children}
+          </>
+        )}
+      </StickToBottom>
+    </ConversationAnchorContext.Provider>
+  )
+}
 
 export type ConversationContentProps = ComponentProps<typeof StickToBottom.Content>
 
@@ -69,16 +237,27 @@ export type ConversationScrollButtonProps = ComponentProps<typeof Button>
 
 export const ConversationScrollButton = ({
   className,
+  onClick,
   ...props
 }: ConversationScrollButtonProps) => {
   const { isAtBottom, scrollToBottom } = useStickToBottomContext()
+  const anchor = useContext(ConversationAnchorContext)
 
-  const handleScrollToBottom = useCallback(() => {
-    scrollToBottom()
-  }, [scrollToBottom])
+  const handleScrollToBottom = useCallback<
+    NonNullable<ConversationScrollButtonProps["onClick"]>
+  >(
+    (event) => {
+      anchor?.releaseCap()
+      void scrollToBottom()
+      onClick?.(event)
+    },
+    [anchor, onClick, scrollToBottom]
+  )
+
+  const show = !isAtBottom || (anchor?.isBelowViewport ?? false)
 
   return (
-    !isAtBottom && (
+    show && (
       <Button
         className={cn(
           "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",

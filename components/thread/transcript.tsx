@@ -1492,28 +1492,23 @@ function WorkingIndicator({
   batchSize: number
   scrollKey: string
 }) {
-  const ref = React.useRef<HTMLDivElement>(null)
   const { state, scrollRef, scrollToBottom } = useStickToBottomContext()
   const mounted = React.useRef(false)
 
   React.useEffect(() => {
     if (!mounted.current || state.isAtBottom) {
       mounted.current = true
-      const el = ref.current
       const scroller = scrollRef.current
-      if (el && scroller) {
-        const elRect = el.getBoundingClientRect()
-        const scrollerRect = scroller.getBoundingClientRect()
-        if (elRect.bottom > scrollerRect.bottom) {
-          el.scrollIntoView({ block: "end" })
-        }
+      const target = state.calculatedTargetScrollTop
+      if (scroller && scroller.scrollTop < target) {
+        scroller.scrollTop = target
       }
       void scrollToBottom("instant")
     }
   }, [scrollKey, scrollRef, scrollToBottom, state])
 
   return (
-    <div ref={ref} data-testid="bot-thinking" className="flex">
+    <div data-testid="bot-thinking" className="flex">
       <BotThinkingSticker
         botName={author?.name}
         glyph={author?.glyph}
@@ -1601,8 +1596,55 @@ export function Transcript({
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
   const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
 
+  let latestQuestionIndex = -1
+  for (let i = shown.length - 1; i >= 0; i--) {
+    if (shown[i].role === "user") {
+      latestQuestionIndex = i
+      break
+    }
+  }
+  let latestReplyIndex = -1
+  if (latestQuestionIndex >= 0) {
+    for (let i = latestQuestionIndex + 1; i < shown.length; i++) {
+      if (shown[i].role === "assistant") {
+        latestReplyIndex = i
+        if (hasVisibleContent(shown[i], busy && shown[i] === last)) break
+      }
+    }
+  }
+  const latestQuestionId = latestQuestionIndex >= 0 ? shown[latestQuestionIndex].id : null
+
+  const [anchorState, setAnchorState] = React.useState(() => ({
+    questionId: latestQuestionId,
+    wasBusy: busy,
+    turn: 0,
+    anchorKey: null as string | null,
+  }))
+  if (anchorState.wasBusy !== busy || anchorState.questionId !== latestQuestionId) {
+    const becameBusy = busy && !anchorState.wasBusy
+    const questionChanged =
+      latestQuestionId !== null && latestQuestionId !== anchorState.questionId
+    const nextTurn = becameBusy ? anchorState.turn + 1 : anchorState.turn
+    setAnchorState({
+      questionId: latestQuestionId,
+      wasBusy: busy,
+      turn: nextTurn,
+      anchorKey:
+        latestQuestionId !== null && (becameBusy || questionChanged)
+          ? `${latestQuestionId}:${nextTurn}`
+          : anchorState.anchorKey,
+    })
+  }
+
   return (
-    <Conversation className="relative min-h-0 flex-1" resize="smooth" initial="instant">
+    <Conversation
+      className="relative min-h-0 flex-1"
+      resize="smooth"
+      initial="instant"
+      anchorSelector='[data-anchor="latest-question"]'
+      replySelector='[data-anchor="latest-reply"]'
+      anchorKey={anchorState.anchorKey}
+    >
       <React.Suspense fallback={null}>
         <MessageJump messageCount={shown.length} onHighlight={setHighlightedId} />
       </React.Suspense>
@@ -1634,10 +1676,17 @@ export function Transcript({
                 showAuthor={isSquad}
               />
             ) : null
+          const anchor =
+            index === latestQuestionIndex
+              ? "latest-question"
+              : index === latestReplyIndex
+                ? "latest-reply"
+                : undefined
           const wrapped = body ? (
             <div
               key={message.id}
               data-message-id={message.id}
+              data-anchor={anchor}
               data-highlighted={highlightedId === message.id ? "true" : undefined}
               className={cn(
                 "scroll-mt-6 rounded-2xl transition-colors duration-700",

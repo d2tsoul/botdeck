@@ -11,6 +11,8 @@ import http from "node:http"
 
 export const STUB_MODEL = "walkthrough-stub"
 export const STUB_FINAL_TEXT = "Walkthrough reply done."
+export const STUB_LONG_REPLY_MARKER = "WALKTHROUGH_LONG_REPLY"
+export const STUB_LONG_REPLY_FIRST_LINE = "Long walkthrough reply opening line."
 export const STUB_MEMORY_EXTRACT_MARKER = "XIRYN_MEMORY_EXTRACT"
 export const STUB_LEARNED_MEMORY = "Prefers answers in Russian"
 export const STUB_RECALL_REPLY = "Привет! Чем я могу тебе помочь сегодня?"
@@ -124,6 +126,24 @@ export function stubReply(body) {
         : Array.isArray(lastUser?.content)
           ? lastUser.content.map((p) => p?.text ?? "").join("")
           : ""
+    if (lastUserText.includes(STUB_LONG_REPLY_MARKER)) {
+      const paragraphs = [
+        STUB_LONG_REPLY_FIRST_LINE,
+        ...Array.from(
+          { length: 79 },
+          (_, i) =>
+            `Section ${i + 2}: walkthrough filler paragraph so this reply extends well past the transcript viewport.`
+        ),
+      ]
+      return [
+        chunk({ role: "assistant", content: "" }),
+        ...paragraphs.map((paragraph, i) =>
+          chunk({ content: i === 0 ? paragraph : `\n\n${paragraph}` })
+        ),
+        chunk({}, "stop"),
+        usage,
+      ]
+    }
     const batchPrefix =
       "The owner sent these messages in a row. Answer them together in one reply.\n"
     const batchLines = lastUserText.startsWith(batchPrefix)

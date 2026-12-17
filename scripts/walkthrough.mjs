@@ -30,6 +30,8 @@ import {
 import {
   STUB_FINAL_TEXT,
   STUB_LEARNED_MEMORY,
+  STUB_LONG_REPLY_FIRST_LINE,
+  STUB_LONG_REPLY_MARKER,
   STUB_MODEL,
   STUB_RECALL_REPLY,
   startStubModel,
@@ -836,6 +838,46 @@ function buildSteps(ctx) {
           .last()
           .waitFor({ timeout: 5_000 })
         await page.screenshot({ path: path.join(ctx.outDir, "react-reply.png") })
+      },
+    },
+    {
+      name: "long-reply-anchor",
+      run: async () => {
+        // Drop any picture the paste step left so the question stays compact
+        const remove = page.getByRole("button", { name: "Remove picture" })
+        while ((await remove.count()) > 0) await remove.first().click()
+        await send(`Write a long walkthrough reply (${STUB_LONG_REPLY_MARKER}).`)
+        await testId(page, "composer-stop").first().waitFor({ timeout: 10_000 })
+        await testId(page, "composer-stop").waitFor({
+          state: "detached",
+          timeout: 30_000,
+        })
+        const firstLine = page.getByText(STUB_LONG_REPLY_FIRST_LINE).last()
+        await firstLine.waitFor({ state: "visible", timeout: 10_000 })
+        await sleep(500)
+        const rectCheck = await firstLine.evaluate((el) => {
+          const log = el.closest('[role="log"]')
+          const scroller = log?.firstElementChild ?? log
+          if (!scroller) return null
+          const lineRect = el.getBoundingClientRect()
+          const scrollerRect = scroller.getBoundingClientRect()
+          return {
+            lineTop: lineRect.top,
+            lineBottom: lineRect.bottom,
+            scrollerTop: scrollerRect.top,
+            scrollerBottom: scrollerRect.bottom,
+            inside:
+              lineRect.top >= scrollerRect.top - 1 &&
+              lineRect.bottom <= scrollerRect.bottom + 1,
+          }
+        })
+        assert(
+          rectCheck?.inside,
+          `first line of long reply is outside the transcript viewport: ${JSON.stringify(rectCheck)}`
+        )
+        const scrollLatest = page.getByRole("button", { name: "Scroll to latest" })
+        await scrollLatest.waitFor({ state: "visible", timeout: 5_000 })
+        await page.screenshot({ path: path.join(ctx.outDir, "long-reply-anchor.png") })
       },
     },
     {
