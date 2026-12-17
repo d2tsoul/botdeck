@@ -1,4 +1,5 @@
-import { compactThreadContext, computeThreadContext } from "@/lib/agent/context"
+import { computeThreadContext } from "@/lib/agent/context"
+import { compactThread, TurnError } from "@/lib/agent/runtime"
 
 export async function GET(
   _request: Request,
@@ -19,11 +20,19 @@ export async function POST(
   ctx: { params: Promise<{ threadId: string }> }
 ) {
   const { threadId } = await ctx.params
-  const result = compactThreadContext(threadId)
-  if (!result) {
-    return Response.json({ error: "Thread not found." }, { status: 404 })
+  try {
+    const result = await compactThread(threadId)
+    if (!result) {
+      return Response.json({ error: "Thread not found." }, { status: 404 })
+    }
+    return Response.json(result, {
+      headers: { "Cache-Control": "no-store" },
+    })
+  } catch (error) {
+    if (error instanceof TurnError) {
+      return Response.json({ error: error.message }, { status: error.status })
+    }
+    const message = error instanceof Error ? error.message : "Could not compact context."
+    return Response.json({ error: message }, { status: 500 })
   }
-  return Response.json(result, {
-    headers: { "Cache-Control": "no-store" },
-  })
 }

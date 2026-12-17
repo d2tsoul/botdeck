@@ -14,7 +14,7 @@ import {
 import fs from "node:fs"
 import path from "node:path"
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 import { DATA_DIR, db } from "@/db"
@@ -56,7 +56,16 @@ import {
   type ToolEnv,
 } from "@/lib/agent/tools"
 import { learnFromTurn } from "@/lib/agent/learn"
-import { autoCompactThread, isModelInput } from "@/lib/agent/context"
+import {
+  AGY_COMPACT_UNAVAILABLE_REASON,
+  autoCompactThread,
+  compactThreadContext,
+  computeThreadContext,
+  isModelInput,
+  resolveAgentHarness,
+  resolveThreadAgent,
+  type CompactContextResult,
+} from "@/lib/agent/context"
 import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
@@ -78,10 +87,10 @@ import {
   isHarnessSimulatedMissing,
   isHarnessSimulatedSignedOut,
   parseHarnessSpec,
-  pickInstalledHarness,
   runHarnessTurn,
   cleanHarnessImageReply,
   SIDE_REPLY_SYSTEM_NOTE,
+  type HarnessCompactBoundary,
   type HarnessImage,
   type HarnessSpec,
   type HarnessSteer,
@@ -363,6 +372,7 @@ type PendingBatch = {
   routine?: { id: string; name: string }
   externalSessionId: string | null
   cancelled: boolean
+  onCancel?: () => void
   started: Promise<Run | null>
   listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>
 }
@@ -374,16 +384,25 @@ type LingeringHarness = {
   draining?: Promise<void>
 }
 
+type ActiveCompaction = {
+  controller: AbortController
+  ended: Promise<void>
+  end: () => void
+}
+
 const globalForRuns = globalThis as unknown as {
   __xirynRuns?: Map<string, Run>
   __xirynPendingBatches?: Map<string, PendingBatch>
   __xirynLingeringHarnesses?: Map<string, LingeringHarness>
+  __xirynActiveCompactions?: Map<string, ActiveCompaction>
 }
 const runs = () => (globalForRuns.__xirynRuns ??= new Map<string, Run>())
 const pendingBatches = () =>
   (globalForRuns.__xirynPendingBatches ??= new Map<string, PendingBatch>())
 const lingeringHarnesses = () =>
   (globalForRuns.__xirynLingeringHarnesses ??= new Map<string, LingeringHarness>())
+const activeCompactions = () =>
+  (globalForRuns.__xirynActiveCompactions ??= new Map<string, ActiveCompaction>())
 
 const LINGERING_SHUTDOWN_MS = 5_000
 
@@ -414,6 +433,31 @@ async function drainLingeringHarness(threadId: string) {
     })()
   }
   await lingering.draining
+}
+
+async function waitForActiveCompaction(threadId: string, pending?: PendingBatch) {
+  while (true) {
+    if (pending?.cancelled) return
+    const compaction = activeCompactions().get(threadId)
+    if (!compaction) return
+    if (!pending) {
+      await compaction.ended
+      continue
+    }
+    await new Promise<void>((resolve) => {
+      const prevOnCancel = pending.onCancel
+      const wake = () => {
+        if (pending.onCancel === onCancel) pending.onCancel = prevOnCancel
+        resolve()
+      }
+      const onCancel = () => {
+        prevOnCancel?.()
+        wake()
+      }
+      pending.onCancel = onCancel
+      void compaction.ended.then(wake)
+    })
+  }
 }
 
 export function getActiveRun(threadId: string) {
@@ -1043,6 +1087,7 @@ export function stopRun(threadId: string) {
   const pending = pendingBatches().get(threadId)
   if (pending) {
     pending.cancelled = true
+    pending.onCancel?.()
     closeListeners(pending.listeners)
   }
   const run = getActiveRun(threadId)
@@ -1065,6 +1110,7 @@ export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
   const pending = pendingBatches().get(threadId)
   if (pending) {
     pending.cancelled = true
+    pending.onCancel?.()
     closeListeners(pending.listeners)
   }
   const run = getActiveRun(threadId)
@@ -1073,6 +1119,16 @@ export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([
       run.ended,
+      new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
+    ])
+    clearTimeout(timer)
+  }
+  const compaction = activeCompactions().get(threadId)
+  if (compaction) {
+    compaction.controller.abort()
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      compaction.ended,
       new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
     ])
     clearTimeout(timer)
@@ -1841,12 +1897,206 @@ async function sightOf(members: Agent[]) {
 // ("harness:claude"), or when no BYOK model is set up but `claude` / `agy`
 // is installed on this computer
 export function resolveHarness(agent: Pick<Agent, "model">): HarnessSpec | null {
-  const spec = resolveModelSpec(agent.model)
-  const explicit = parseHarnessSpec(spec)
-  if (explicit) return explicit
-  if (spec) return null
-  const installed = pickInstalledHarness()
-  return installed ? { harness: installed } : null
+  return resolveAgentHarness(agent)
+}
+
+const CLAUDE_COMPACT_TIMEOUT_MS = 5 * 60_000
+
+function claudeCompactTimeoutMs() {
+  const raw = process.env.XIRYN_CLAUDE_COMPACT_TIMEOUT_MS
+  const ms = Number(raw)
+  return raw && Number.isFinite(ms) && ms > 0 ? ms : CLAUDE_COMPACT_TIMEOUT_MS
+}
+
+// Compacts a thread's context: Claude Code bots run `/compact` against their
+// resumed session and update the reported context meter from its boundary;
+// Antigravity bots are rejected (409); API-model bots mark older rows locally.
+export async function compactThread(
+  threadId: string
+): Promise<CompactContextResult | null> {
+  if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
+    throw new TurnError("This worker runs outside Ghost.", 409)
+  }
+
+  const thread = db.select().from(threads).where(eq(threads.id, threadId)).get()
+  if (!thread) return null
+
+  const agent = resolveThreadAgent(thread, db)
+  const harness = resolveAgentHarness(agent)
+
+  if (harness?.harness === "agy") {
+    throw new TurnError(AGY_COMPACT_UNAVAILABLE_REASON, 409)
+  }
+
+  if (
+    getActiveRun(threadId) ||
+    pendingBatches().has(threadId) ||
+    activeCompactions().has(threadId)
+  ) {
+    throw new TurnError("Wait for the bot to finish, then compact.", 409)
+  }
+
+  if (!harness) {
+    return compactThreadContext(threadId, db)
+  }
+
+  if (!thread.externalSessionId) {
+    const current = computeThreadContext(threadId, db)!
+    return {
+      ...current,
+      compacted: false,
+      removedCount: 0,
+      keptCount: current.messageCount,
+      summaryId: null,
+      reason: "no-session",
+    }
+  }
+
+  // Reserve synchronously before the first await so concurrent clicks return 409
+  // and incoming messages wait until this compaction exits.
+  let endCompaction = () => {}
+  const compaction: ActiveCompaction = {
+    controller: new AbortController(),
+    ended: new Promise<void>((resolve) => (endCompaction = resolve)),
+    end: () => endCompaction(),
+  }
+  activeCompactions().set(threadId, compaction)
+
+  let timedOut = false
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await drainLingeringHarness(threadId)
+    if (compaction.controller.signal.aborted) {
+      throw new TurnError("Compaction was stopped.", 409)
+    }
+
+    timeout = setTimeout(() => {
+      timedOut = true
+      compaction.controller.abort()
+    }, claudeCompactTimeoutMs())
+
+    const worker = getWorkerByThreadId(threadId)
+    let boundary: HarnessCompactBoundary | null = null
+    let processControls: { endInput: () => void; kill: () => void } | null = null
+
+    let result: Awaited<ReturnType<typeof runHarnessTurn>>
+    try {
+      result = await runHarnessTurn({
+        harness: "claude",
+        model: harness.model,
+        prompt: "/compact",
+        externalSessionId: thread.externalSessionId,
+        effort: null,
+        permissionMode: agent?.permissionMode,
+        cwd: worker?.cwd,
+        signal: compaction.controller.signal,
+        inputIdleMs: 0,
+        onProcessReady: (controls) => {
+          processControls = controls
+        },
+        onResult: () => {
+          processControls?.endInput()
+        },
+        onCompactBoundary: (event) => {
+          if (event.trigger === "manual") boundary = event
+        },
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new TurnError(message, 502)
+    }
+
+    if (timedOut) {
+      throw new TurnError("Compaction timed out.", 504)
+    }
+    if (compaction.controller.signal.aborted) {
+      throw new TurnError("Compaction was stopped.", 409)
+    }
+    if (result.error || result.exitCode !== 0) {
+      throw new TurnError(
+        result.error || `claude exited with code ${result.exitCode}`,
+        502
+      )
+    }
+
+    const matched = boundary as HarnessCompactBoundary | null
+    if (
+      !matched ||
+      matched.trigger !== "manual" ||
+      typeof matched.preTokens !== "number" ||
+      !Number.isFinite(matched.preTokens) ||
+      typeof matched.postTokens !== "number" ||
+      !Number.isFinite(matched.postTokens)
+    ) {
+      throw new TurnError("Claude Code did not report a compaction boundary.", 502)
+    }
+
+    const { preTokens, postTokens } = matched
+    const latestTurn = db
+      .select({ id: turns.id, contextWindow: turns.contextWindow })
+      .from(turns)
+      .where(eq(turns.threadId, threadId))
+      .orderBy(desc(turns.createdAt), desc(sql`rowid`))
+      .get()
+    const knownWindow =
+      latestTurn?.contextWindow ??
+      db
+        .select({ window: turns.contextWindow })
+        .from(turns)
+        .where(and(eq(turns.threadId, threadId), isNotNull(turns.contextWindow)))
+        .orderBy(desc(turns.createdAt), desc(sql`rowid`))
+        .get()?.window ??
+      null
+
+    if (latestTurn) {
+      db.update(turns)
+        .set({
+          contextTokens: postTokens,
+          ...(knownWindow != null && latestTurn.contextWindow == null
+            ? { contextWindow: knownWindow }
+            : {}),
+        })
+        .where(eq(turns.id, latestTurn.id))
+        .run()
+    } else {
+      db.insert(turns)
+        .values({
+          threadId,
+          agentId: agent?.id ?? null,
+          model: harnessSpecString(harness),
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cachedTokens: 0,
+          steps: 0,
+          toolCalls: 0,
+          durationMs: 0,
+          costMicros: null,
+          contextTokens: postTokens,
+          contextWindow: knownWindow,
+          status: "completed",
+          error: null,
+        })
+        .run()
+    }
+
+    const updated = computeThreadContext(threadId, db)!
+    return {
+      ...updated,
+      compacted: true,
+      removedCount: 0,
+      keptCount: updated.messageCount,
+      summaryId: null,
+      preTokens,
+      postTokens,
+    }
+  } finally {
+    clearTimeout(timeout)
+    if (activeCompactions().get(threadId) === compaction) {
+      activeCompactions().delete(threadId)
+    }
+    compaction.end()
+  }
 }
 
 function createRun(
@@ -2125,6 +2375,7 @@ export async function startTurn({
     const activePending = pendingBatch ?? own?.pending
     try {
       await drainLingeringHarness(threadId)
+      await waitForActiveCompaction(threadId, activePending)
       if (activePending?.cancelled) {
         throw new TurnError("Turn was stopped.", 409)
       }
@@ -2205,6 +2456,7 @@ export async function startTurn({
     // may wait, or two messages at once could both start a turn
     sight = await sightOf(members)
     await drainLingeringHarness(threadId)
+    await waitForActiveCompaction(threadId, activePending)
     if (activePending?.cancelled) {
       throw new TurnError("Turn was stopped.", 409)
     }

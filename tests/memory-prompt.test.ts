@@ -42,6 +42,7 @@ vi.mock("@/lib/harnesses/detect", async (importOriginal) => ({
 const { MEMORY_TOKEN_BUDGET, memoryPrompt, selectMemories } =
   await import("@/lib/agent/instructions")
 const { computeThreadContext } = await import("@/lib/agent/context")
+const { learnFromTurn } = await import("@/lib/agent/learn")
 const { harnessSystemPrompt } = await import("@/lib/agent/runtime")
 
 beforeEach(() => {
@@ -66,6 +67,7 @@ function insertMemory(values: {
   agentId: string | null
   scope: "bot" | "shared"
   content: string
+  origin?: "bot" | "owner"
   createdAt: Date
 }) {
   return current.conn!.db.insert(schema.memories).values(values).returning().get()
@@ -313,5 +315,77 @@ describe("memoryPrompt", () => {
     expect(snapshot.breakdown.memory).toBe(expectedMemoryTokens)
     // Uncapped 50 notes would be 50 * 56 = 2800 tokens
     expect(snapshot.breakdown.memory).toBeLessThan(2_000)
+  })
+
+  it("skips bot-origin legacy checkpoint notes before ranking and dropped count, keeps owner notes, and deletes nothing", async () => {
+    const agent = insertAgent()
+    const t1 = new Date("2026-12-01T10:00:00.000Z")
+    const t2 = new Date("2026-12-02T10:00:00.000Z")
+
+    insertMemory({
+      id: "m-legacy-bot",
+      agentId: agent.id,
+      scope: "bot",
+      origin: "bot",
+      content: "Compacted thread checkpoint (12 turns): Docker setup notes",
+      createdAt: t2,
+    })
+    insertMemory({
+      id: "m-owner-same-prefix",
+      agentId: agent.id,
+      scope: "bot",
+      origin: "owner",
+      content: "Compacted thread checkpoint (manual): owner-written note",
+      createdAt: t2,
+    })
+    insertMemory({
+      id: "m-normal",
+      agentId: agent.id,
+      scope: "bot",
+      origin: "bot",
+      content: "Prefers concise TypeScript examples",
+      createdAt: t1,
+    })
+
+    const { selected, dropped } = selectMemories(agent.id, current.conn!.db, {
+      query: "Docker setup",
+    })
+    expect(selected.map((n) => n.id)).toEqual(["m-owner-same-prefix", "m-normal"])
+    expect(dropped).toBe(0)
+
+    const prompt = memoryPrompt(agent.id, current.conn!.db, { query: "Docker setup" })
+    expect(prompt).not.toContain("m-legacy-bot")
+    expect(prompt).toContain("m-owner-same-prefix")
+    expect(prompt).not.toContain("less relevant notes are not shown")
+
+    // Nothing was deleted from the database
+    const allRows = current
+      .conn!.db.select()
+      .from(schema.memories)
+      .where(eq(schema.memories.agentId, agent.id))
+      .all()
+    expect(allRows).toHaveLength(3)
+
+    // learnFromTurn also filters out bot-origin legacy checkpoint notes from its prompt
+    let capturedPrompt = ""
+    await learnFromTurn({
+      threadId: "thr_learn",
+      agentId: agent.id,
+      sourceMessageId: "msg_1",
+      userText: "I prefer tabs over spaces.",
+      replyText: "Got it, I will use tabs.",
+      modelSpec: "openai/gpt-6-luna",
+      via: "web",
+      turnStatus: "completed",
+      database: current.conn!.db,
+      resolveModel: () => ({}) as never,
+      generate: (async (opts: { prompt?: string }) => {
+        capturedPrompt = String(opts.prompt ?? "")
+        return { text: '{"items":[]}' }
+      }) as never,
+    })
+    expect(capturedPrompt).not.toContain("m-legacy-bot")
+    expect(capturedPrompt).toContain("m-owner-same-prefix")
+    expect(capturedPrompt).toContain("m-normal")
   })
 })

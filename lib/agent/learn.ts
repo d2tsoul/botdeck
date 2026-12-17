@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { db, type DB } from "@/db"
 import { memories, memoryInputSchema } from "@/db/schema"
+import { isLegacyCompactCheckpointMemory } from "@/lib/agent/instructions"
 import type { MemorySavedData } from "@/lib/agent/tools"
 import { emit, type XirynEvent } from "@/lib/events"
 import { insertBotMemory, updateMemoryContent } from "@/lib/memory"
@@ -237,11 +238,16 @@ export async function learnFromTurn(
 
   try {
     const existingRows = database
-      .select({ id: memories.id, content: memories.content })
+      .select({
+        id: memories.id,
+        content: memories.content,
+        origin: memories.origin,
+      })
       .from(memories)
       .where(and(eq(memories.scope, "bot"), eq(memories.agentId, input.agentId)))
       .orderBy(asc(memories.createdAt))
       .all()
+      .filter((row) => !isLegacyCompactCheckpointMemory(row))
 
     const prompt = buildLearnPrompt({
       userText,

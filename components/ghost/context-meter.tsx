@@ -25,6 +25,8 @@ export type ContextMeterData = {
   breakdown: ContextBreakdown
   messageCount?: number
   canCompact?: boolean
+  // Set when this bot's runtime cannot compact yet (e.g. Antigravity)
+  compactUnavailableReason?: string | null
   // Claude Code reported the total and limit; only the split is a guess
   estimatedBreakdown?: boolean
 }
@@ -61,6 +63,35 @@ const EMPTY_DATA: ContextMeterData = {
   breakdown: { chat: 0, files: 0, tools: 0, system: 0, memory: 0 },
   messageCount: 0,
   canCompact: false,
+}
+
+const compactingThreads = new Set<string>()
+const compactingListeners = new Set<() => void>()
+
+function notifyCompacting() {
+  for (const listener of compactingListeners) listener()
+}
+
+function setThreadCompacting(threadId: string, active: boolean) {
+  const changed = active
+    ? !compactingThreads.has(threadId) && (compactingThreads.add(threadId), true)
+    : compactingThreads.delete(threadId)
+  if (changed) notifyCompacting()
+}
+
+function subscribeCompacting(listener: () => void) {
+  compactingListeners.add(listener)
+  return () => {
+    compactingListeners.delete(listener)
+  }
+}
+
+function useIsThreadCompacting(threadId: string | null): boolean {
+  return React.useSyncExternalStore(
+    subscribeCompacting,
+    () => Boolean(threadId && compactingThreads.has(threadId)),
+    () => false
+  )
 }
 
 export function threadContextKey(threadId: string): string {
@@ -196,7 +227,12 @@ export function ContextMeterCard({
 
   const limit = Math.max(1, data.limit || DEFAULT_CONTEXT_LIMIT)
   const remaining = Math.max(0, limit - data.total)
-  const canCompact = Boolean(data.threadId) && Boolean(onCompact) && !compacting
+  const compactUnavailableReason = data.compactUnavailableReason ?? undefined
+  const canCompact =
+    Boolean(data.threadId) &&
+    Boolean(onCompact) &&
+    !compacting &&
+    !compactUnavailableReason
 
   return (
     <section
@@ -218,6 +254,7 @@ export function ContextMeterCard({
         <button
           type="button"
           disabled={!canCompact}
+          title={compactUnavailableReason}
           onClick={onCompact}
           className="gh-btn gh-btn-primary inline-flex h-7 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] px-3 text-[13px] font-medium text-[var(--on-ink,#0E0E10)] transition-transform active:scale-95 disabled:opacity-40"
         >
@@ -374,7 +411,7 @@ export const ContextMeter = React.memo(function ContextMeter({
 
   const [hovered, setHovered] = React.useState(false)
   const [pinnedOpen, setPinnedOpen] = React.useState(false)
-  const [compacting, setCompacting] = React.useState(false)
+  const compacting = useIsThreadCompacting(threadId)
 
   const open = hovered || pinnedOpen
   const cacheKey = threadId ? threadContextKey(threadId) : null
@@ -439,17 +476,24 @@ export const ContextMeter = React.memo(function ContextMeter({
   }
 
   const handleCompact = async () => {
-    if (!threadId || compacting) return
-    setCompacting(true)
+    const targetThreadId = threadId
+    if (!targetThreadId || compactingThreads.has(targetThreadId)) return
+    setThreadCompacting(targetThreadId, true)
     const previousTotal = effectiveData.total
     try {
-      const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/context`, {
-        method: "POST",
-      })
+      const res = await fetch(
+        `/api/threads/${encodeURIComponent(targetThreadId)}/context`,
+        {
+          method: "POST",
+        }
+      )
       const payload = (await res.json().catch(() => null)) as
         | (ContextMeterData & {
             compacted?: boolean
             removedCount?: number
+            preTokens?: number
+            postTokens?: number
+            reason?: "no-session" | "too-few-messages"
             error?: string
           })
         | null
@@ -457,22 +501,41 @@ export const ContextMeter = React.memo(function ContextMeter({
         throw new Error(payload?.error || "Could not compact this thread.")
       }
       // Compacting changes this thread's context: drop the old snapshot, keep the fresh one
-      const key = threadContextKey(threadId)
+      const key = threadContextKey(targetThreadId)
       invalidateCache(key)
-      setCached<ContextMeterData>(key, { ...payload, threadId })
+      setCached<ContextMeterData>(key, { ...payload, threadId: targetThreadId })
       if (payload.compacted) {
-        const saved = Math.max(0, previousTotal - payload.total)
-        toast.add({
-          type: "success",
-          title: `Compacted ${payload.removedCount ?? 0} messages`,
-          description:
-            saved > 0
-              ? `Freed ${formatContextTokens(saved)} tokens and saved a memory checkpoint.`
-              : "Older messages condensed into a checkpoint.",
-        })
+        if (
+          typeof payload.preTokens === "number" &&
+          typeof payload.postTokens === "number"
+        ) {
+          toast.add({
+            type: "success",
+            title: "Session compacted",
+            description: `Reduced context from ${formatContextTokens(payload.preTokens)} to ${formatContextTokens(payload.postTokens)} tokens.`,
+          })
+        } else {
+          const saved = Math.max(0, previousTotal - payload.total)
+          toast.add({
+            type: "success",
+            title: `Compacted ${payload.removedCount ?? 0} messages`,
+            description:
+              saved > 0
+                ? `Freed ${formatContextTokens(saved)} tokens.`
+                : "Older messages condensed into a checkpoint.",
+          })
+        }
         window.dispatchEvent(
-          new CustomEvent("ghost:thread-compacted", { detail: { threadId } })
+          new CustomEvent("ghost:thread-compacted", {
+            detail: { threadId: targetThreadId },
+          })
         )
+      } else if (payload.reason === "no-session") {
+        toast.add({
+          type: "info",
+          title: "Nothing to compact yet",
+          description: "Start a conversation with Claude before compacting.",
+        })
       } else {
         toast.add({
           type: "info",
@@ -487,7 +550,7 @@ export const ContextMeter = React.memo(function ContextMeter({
         description: err instanceof Error ? err.message : "Could not compact context.",
       })
     } finally {
-      setCompacting(false)
+      setThreadCompacting(targetThreadId, false)
     }
   }
 

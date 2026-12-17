@@ -279,29 +279,29 @@ describe("the one chat at runtime", () => {
     expect(ensureCanonicalAgentThread("mira").id).toBe("new")
   })
 
-  it("auto-compacts at 80% of the context limit without deleting rows", () => {
+  it("auto-compacts API-model threads at 80% without deleting rows, and skips Claude and Antigravity bots", () => {
     expect(AUTO_COMPACT_RATIO).toBe(CONTEXT_WARNING_RATIO)
-    seedAgent()
+    seedAgent("mira", "openai/gpt-6-luna")
     const { db } = current.conn!
     db.insert(schema.threads)
       .values({ id: "t", agentId: "mira", externalSessionId: "sess-keep" })
       .run()
     // ~40K tokens per message, 4 of them below 80%, 5 above
     const big = "x".repeat(160_000)
-    const add = (i: number) =>
+    const add = (threadId: string, i: number) =>
       db
         .insert(schema.messages)
         .values({
-          id: `m${i}`,
-          threadId: "t",
+          id: `${threadId}-m${i}`,
+          threadId,
           role: i % 2 ? "assistant" : "user",
           parts: [{ type: "text", text: big }],
           createdAt: at(i),
         })
         .run()
-    for (let i = 0; i < 3; i++) add(i)
+    for (let i = 0; i < 3; i++) add("t", i)
     expect(autoCompactThread("t")).toBeNull()
-    for (let i = 3; i < 6; i++) add(i)
+    for (let i = 3; i < 6; i++) add("t", i)
     const before = computeThreadContext("t")!.total
     expect(before).toBeGreaterThanOrEqual(0.8 * 200_000)
 
@@ -318,9 +318,24 @@ describe("the one chat at runtime", () => {
         ?.externalSessionId
     ).toBe("sess-keep")
 
-    // Switched off in Settings, it leaves the chat alone
+    // Claude and Antigravity bots: autoCompactThread returns null and writes nothing
+    for (const [id, model] of [
+      ["claude-bot", "harness:claude"],
+      ["agy-bot", "harness:agy"],
+    ] as const) {
+      seedAgent(id, model)
+      const tid = `t-${id}`
+      db.insert(schema.threads)
+        .values({ id: tid, agentId: id, externalSessionId: `sess-${id}` })
+        .run()
+      for (let i = 0; i < 6; i++) add(tid, i)
+      expect(autoCompactThread(tid)).toBeNull()
+      expect(chat(tid)).toHaveLength(6)
+    }
+
+    // Switched off in Settings, it leaves the API chat alone too
     db.insert(schema.settings).values({ key: "ghost.auto_compact", value: "off" }).run()
-    for (let i = 6; i < 12; i++) add(i)
+    for (let i = 6; i < 12; i++) add("t", i)
     expect(autoCompactThread("t")).toBeNull()
   })
 })

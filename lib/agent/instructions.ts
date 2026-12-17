@@ -16,6 +16,17 @@ import {
 // squad delegates), so edits to an agent and new memories apply at once.
 
 export const MEMORY_TOKEN_BUDGET = 1_500
+export const COMPACT_CHECKPOINT_MEMORY_PREFIX = "Compacted thread checkpoint ("
+
+// Legacy bot-written compaction checkpoints polluted later prompts. Skip them
+// when selecting memories without deleting existing rows; keep owner notes.
+export function isLegacyCompactCheckpointMemory(
+  note: Pick<Memory, "origin" | "content">
+): boolean {
+  return (
+    note.origin === "bot" && note.content.startsWith(COMPACT_CHECKPOINT_MEMORY_PREFIX)
+  )
+}
 
 export type Capabilities = {
   workstation: boolean
@@ -85,7 +96,9 @@ export function selectMemories(
       )
     : []
   const sharedRows = listMemoriesWithRowId(eq(memories.scope, "shared"), database)
-  const combined = [...botRows, ...sharedRows]
+  const combined = [...botRows, ...sharedRows].filter(
+    ({ note }) => !isLegacyCompactCheckpointMemory(note)
+  )
 
   const queryWords = options?.query ? extractWords(options.query) : new Set<string>()
 

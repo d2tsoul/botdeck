@@ -4,7 +4,6 @@ import { nanoid } from "nanoid"
 import { db, type DB } from "@/db"
 import {
   agents,
-  memories,
   messages,
   settings,
   squadMembers,
@@ -14,10 +13,17 @@ import {
   type MessageRow,
 } from "@/db/schema"
 import { selectMemories } from "@/lib/agent/instructions"
+import {
+  parseHarnessSpec,
+  pickInstalledHarness,
+  type HarnessSpec,
+} from "@/lib/harnesses/runner"
 import { isCompacted, isThreadDivider } from "@/lib/one-chat"
+import { resolveModelSpec } from "@/lib/providers/registry"
 
 export const CONTEXT_LIMIT = 200_000
 const COMPACT_KEEP_RECENT = 4
+export const AGY_COMPACT_UNAVAILABLE_REASON = "Gemini bots can't compact yet"
 
 type ContextBreakdown = {
   chat: number
@@ -34,6 +40,8 @@ export type ThreadContextSnapshot = {
   breakdown: ContextBreakdown
   messageCount: number
   canCompact: boolean
+  // Set when this bot's runtime cannot compact yet (e.g. Antigravity)
+  compactUnavailableReason?: string
   // "reported": total and limit are what Claude Code said after its last
   // turn, and only the breakdown is estimated. "estimated": all of it is.
   source: "reported" | "estimated"
@@ -45,6 +53,9 @@ export type CompactContextResult = ThreadContextSnapshot & {
   removedCount: number
   keptCount: number
   summaryId: string | null
+  preTokens?: number
+  postTokens?: number
+  reason?: "no-session" | "too-few-messages"
 }
 
 // Fast, deterministic ~4 chars/token heuristic for local context accounting
@@ -97,7 +108,7 @@ function estimatePartTokens(
   }
 }
 
-function resolveThreadAgent(
+export function resolveThreadAgent(
   thread: typeof threads.$inferSelect,
   database: DB
 ): Agent | null {
@@ -121,6 +132,19 @@ function resolveThreadAgent(
     }
   }
   return null
+}
+
+// Same harness resolution as runtime.ts, kept here to avoid an import cycle
+export function resolveAgentHarness(
+  agent: Pick<Agent, "model"> | null
+): HarnessSpec | null {
+  if (!agent) return null
+  const spec = resolveModelSpec(agent.model)
+  const explicit = parseHarnessSpec(spec)
+  if (explicit) return explicit
+  if (spec) return null
+  const installed = pickInstalledHarness()
+  return installed ? { harness: installed } : null
 }
 
 // What the model still reads: merge dividers and messages already folded
@@ -231,10 +255,18 @@ export function computeThreadContext(
     breakdown.system +
     breakdown.memory
 
+  const harness = resolveAgentHarness(agent)
+  const isAgy = harness?.harness === "agy"
+  const isClaude = harness?.harness === "claude"
   const common = {
     threadId,
     messageCount: rows.length,
-    canCompact: rows.length > COMPACT_KEEP_RECENT,
+    canCompact: isAgy
+      ? false
+      : isClaude
+        ? Boolean(thread.externalSessionId)
+        : rows.length > COMPACT_KEEP_RECENT,
+    ...(isAgy ? { compactUnavailableReason: AGY_COMPACT_UNAVAILABLE_REASON } : {}),
   }
   const reported = reportedContext(threadId, database)
   if (reported?.tokens != null) {
@@ -278,10 +310,7 @@ function clip(text: string, max: number): string {
   return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`
 }
 
-function buildCompactSummary(older: MessageRow[]): {
-  checkpointText: string
-  memoryNote: string
-} {
+function buildCompactSummary(older: MessageRow[]): string {
   const highlights: string[] = []
   const maxHighlights = 4
   const step = Math.max(1, Math.floor(older.length / maxHighlights))
@@ -300,15 +329,7 @@ function buildCompactSummary(older: MessageRow[]): {
       ? highlights.join("\n")
       : "- Earlier conversation turns were condensed."
 
-  const checkpointText = clip(`${header}\n${body}`, 480)
-  const memoryNote = clip(
-    `Compacted thread checkpoint (${older.length} turns): ${highlights
-      .map((line) => line.replace(/^- /, ""))
-      .join(" | ")}`,
-    220
-  )
-
-  return { checkpointText, memoryNote }
+  return clip(`${header}\n${body}`, 480)
 }
 
 export function compactThreadContext(
@@ -327,6 +348,7 @@ export function compactThreadContext(
       removedCount: 0,
       keptCount: rows.length,
       summaryId: null,
+      reason: "too-few-messages",
     }
   }
 
@@ -335,7 +357,7 @@ export function compactThreadContext(
   const recent = rows.slice(splitAt)
   const olderIds = older.map((r) => r.id)
 
-  const { checkpointText, memoryNote } = buildCompactSummary(older)
+  const checkpointText = buildCompactSummary(older)
   const summaryId = `cmp_${nanoid(10)}`
   // Right between the last folded message and the first kept one
   const lastOlderTime = older[older.length - 1].createdAt.getTime()
@@ -367,18 +389,6 @@ export function compactThreadContext(
       })
       .run()
 
-    if (thread.agentId) {
-      tx.insert(memories)
-        .values({
-          agentId: thread.agentId,
-          scope: "bot",
-          content: memoryNote,
-          origin: "bot",
-          sourceMessageId: null,
-        })
-        .run()
-    }
-
     tx.update(threads).set({ activeAt: new Date() }).where(eq(threads.id, threadId)).run()
   })
 
@@ -407,10 +417,14 @@ export function autoCompactEnabled(database: DB = db) {
   return row?.value !== "off"
 }
 
-// After a turn: a chat near its context limit compacts instead of starting
-// over. Its session id stays, so Claude Code keeps resuming the same session.
+// After a turn: an API-model chat near its context limit compacts instead of
+// starting over. Native CLI harnesses manage their own session compaction.
 export function autoCompactThread(threadId: string, database: DB = db) {
   if (!autoCompactEnabled(database)) return null
+  const thread = database.select().from(threads).where(eq(threads.id, threadId)).get()
+  if (!thread) return null
+  const agent = resolveThreadAgent(thread, database)
+  if (resolveAgentHarness(agent)) return null
   const snapshot = computeThreadContext(threadId, database)
   if (!snapshot?.canCompact) return null
   if (snapshot.total < AUTO_COMPACT_RATIO * snapshot.limit) return null
