@@ -824,6 +824,19 @@ describe("walkthrough steps match the app", () => {
     }
   })
 
+  it("includes grouped-messages step after batch-idle and before batch-before-text with height check and screenshot", () => {
+    const batchIdleIdx = script.indexOf('name: "batch-idle"')
+    const groupedIdx = script.indexOf('name: "grouped-messages"')
+    const batchBeforeIdx = script.indexOf('name: "batch-before-text"')
+    expect(batchIdleIdx).toBeGreaterThan(-1)
+    expect(groupedIdx).toBeGreaterThan(batchIdleIdx)
+    expect(batchBeforeIdx).toBeGreaterThan(groupedIdx)
+    const step = script.slice(groupedIdx, batchBeforeIdx)
+    expect(step).toContain("grouped-messages.png")
+    expect(step).toContain("3 * maxBubbleHeight + 12")
+    expect(step).toContain("groupHeight <= maxGroupHeight")
+  })
+
   it("includes memory-panel step opening Memory tab, hiding Orchestrator, adding, editing, deleting with Undo toast, and saving memory-panel.png", () => {
     const idx = script.indexOf('name: "memory-panel"')
     expect(idx).toBeGreaterThan(-1)

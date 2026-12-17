@@ -163,7 +163,7 @@ export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[70%] min-w-0 self-start ${
 // Cards (tables, code, to-dos, pictures, steps) may use the full width
 export const BOT_CARD_BUBBLE_CLASS = `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
 // The bubbles of one reply stack in order
-export const BOT_STACK_CLASS = "flex w-full min-w-0 flex-col items-start gap-1.5"
+export const BOT_STACK_CLASS = "flex w-full min-w-0 flex-col items-start gap-1"
 // Prose inside the bot bubble
 export const BOT_BUBBLE_CLASS =
   "w-full min-w-0 leading-[var(--message-leading)] text-[#F2F2F3]"
@@ -810,14 +810,82 @@ export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
     .filter((item) => item.text !== "")
 }
 
-function Bubble({ kind, children }: { kind: BubbleKind; children: React.ReactNode }) {
+export type MessageGroupPosition = "single" | "first" | "middle" | "last"
+
+function isGroupableMessage(message: XirynMessage, streaming: boolean): boolean {
+  if (threadDividerOf(message) !== null) return false
+  if (message.role === "user") {
+    return !message.metadata?.handback && !message.metadata?.vault
+  }
+  if (message.role === "assistant") {
+    return hasVisibleContent(message, streaming)
+  }
+  return false
+}
+
+// Classifies consecutive same-sender messages into visual groups, breaking on
+// role changes, dividers, voice markers, handback/vault events, or empty replies
+export function messageGroupPositions(
+  shown: readonly XirynMessage[],
+  dividers: readonly (Date | null)[] = [],
+  streamingLast = false
+): MessageGroupPosition[] {
+  const lastIdx = shown.length - 1
+  const groupable = shown.map((message, i) =>
+    isGroupableMessage(message, streamingLast && i === lastIdx)
+  )
+  const joinsPrev = (i: number) =>
+    i > 0 &&
+    groupable[i] &&
+    groupable[i - 1] &&
+    shown[i].role === shown[i - 1].role &&
+    (dividers[i] ?? null) === null &&
+    voiceCallDuration(shown[i - 1]) === null
+
+  return shown.map((_, i) => {
+    const prev = joinsPrev(i)
+    const next = i < lastIdx && joinsPrev(i + 1)
+    if (prev && next) return "middle"
+    if (next) return "first"
+    if (prev) return "last"
+    return "single"
+  })
+}
+
+function bubbleCornerClass(
+  side: "left" | "right",
+  joinTop: boolean,
+  joinBottom: boolean
+): string {
+  if (!joinTop && !joinBottom) return ""
+  if (side === "right") {
+    return cn(
+      joinTop && "group-[.is-user]:rounded-tr-[6px]",
+      joinBottom && "group-[.is-user]:rounded-br-[6px]"
+    )
+  }
+  return cn(joinTop && "rounded-tl-[6px]", joinBottom && "rounded-bl-[6px]")
+}
+
+function Bubble({
+  kind,
+  joinTop = false,
+  joinBottom = false,
+  children,
+}: {
+  kind: BubbleKind
+  joinTop?: boolean
+  joinBottom?: boolean
+  children: React.ReactNode
+}) {
   return (
     <MessageContent
       data-testid="bot-bubble"
       data-bubble={kind}
       className={cn(
         "block gap-0 overflow-visible",
-        kind === "text" ? BOT_MESSAGE_BUBBLE_CLASS : BOT_CARD_BUBBLE_CLASS
+        kind === "text" ? BOT_MESSAGE_BUBBLE_CLASS : BOT_CARD_BUBBLE_CLASS,
+        bubbleCornerClass("left", joinTop, joinBottom)
       )}
     >
       {children}
@@ -830,10 +898,14 @@ function Parts({
   parts,
   streaming,
   awaiting = false,
+  joinTop = false,
+  joinBottom = false,
 }: {
   parts: Part[]
   streaming: boolean
   awaiting?: boolean
+  joinTop?: boolean
+  joinBottom?: boolean
 }) {
   // Consecutive tool calls are grouped into one block
   const blocks: (
@@ -856,195 +928,255 @@ function Parts({
   )
   const { openSrc, viewer } = useMessageViewer(messageImages(parts, formedUrls))
 
+  type StackItem =
+    | { type: "bubble"; key: string; kind: BubbleKind; content: React.ReactNode }
+    | { type: "other"; key: string; node: React.ReactNode }
+
+  const items: StackItem[] = []
+  blocks.forEach((block, i) => {
+    const isLast = i === blocks.length - 1
+    if (block.kind === "tools") {
+      const interactive = block.parts.filter((part) =>
+        INTERACTIVE_TOOLS.has(toolName(part))
+      )
+      const plain = block.parts.filter((part) => !INTERACTIVE_TOOLS.has(toolName(part)))
+      if (plain.length > 0) {
+        items.push({
+          type: "bubble",
+          key: `tools-${i}-todo`,
+          kind: "todo",
+          content: <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />,
+        })
+        items.push({
+          type: "bubble",
+          key: `tools-${i}-details`,
+          kind: "details",
+          content: (
+            <Collapsible className="group/steps">
+              <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
+                Details
+                <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="-mx-2 mt-1 flex flex-col gap-0.5">
+                {plain.map((part) => (
+                  <ToolCall
+                    key={part.toolCallId}
+                    part={part}
+                    live={streaming}
+                    awaiting={awaiting}
+                  />
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
+          ),
+        })
+      }
+      interactive.forEach((part) => {
+        items.push({
+          type: "other",
+          key: part.toolCallId,
+          node: (
+            <div key={part.toolCallId} className="w-full min-w-0">
+              <ToolCall part={part} live={streaming} awaiting={awaiting} />
+            </div>
+          ),
+        })
+      })
+      return
+    }
+    const { part, index } = block
+    if (part.type === "text") {
+      const text = stripLocalImageMarkdown(part.text)
+      if (!text) return
+      const textSegments = splitRichAssistantText(text)
+      if (textSegments.length === 0) return
+      const partStreaming = streaming && isLast
+      textSegments.forEach((seg, segIdx) => {
+        if (seg.kind === "markdown") {
+          const mdItems = splitMarkdownBlocks(seg.text)
+          const lastSeg = segIdx === textSegments.length - 1
+          mdItems.forEach((item, itemIdx) => {
+            items.push({
+              type: "bubble",
+              key: `${index}-md-${segIdx}-${itemIdx}`,
+              kind: item.kind,
+              content: (
+                <div className={BOT_BUBBLE_CLASS}>
+                  <Markdown
+                    streaming={partStreaming && lastSeg && itemIdx === mdItems.length - 1}
+                  >
+                    {item.text}
+                  </Markdown>
+                </div>
+              ),
+            })
+          })
+          return
+        }
+        if (seg.kind === "task-card") {
+          items.push({
+            type: "bubble",
+            key: `${index}-task-${segIdx}`,
+            kind: "task",
+            content: <TaskCard items={seg.items} />,
+          })
+          return
+        }
+        if (seg.kind === "metric-card") {
+          items.push({
+            type: "bubble",
+            key: `${index}-metric-${segIdx}`,
+            kind: "metric",
+            content: <MetricCard title={seg.title} items={seg.items} />,
+          })
+          return
+        }
+        items.push({
+          type: "bubble",
+          key: `${index}-price-${segIdx}-${seg.symbol}`,
+          kind: "price",
+          content: (
+            <PriceCard
+              symbol={seg.symbol}
+              initialWindow={seg.window}
+              initialData={seg.initialData}
+            />
+          ),
+        })
+      })
+      return
+    }
+    if (part.type === "file") {
+      // Already shown in place of its forming card
+      if (formedUrls.has(part.url)) return
+      const file = <FilePart part={part} onOpen={openSrc} />
+      // Pictures sit in a bubble; other files are plain cards in the stack
+      if (part.mediaType.startsWith("image/")) {
+        items.push({
+          type: "bubble",
+          key: String(index),
+          kind: "picture",
+          content: file,
+        })
+      } else {
+        items.push({
+          type: "other",
+          key: String(index),
+          node: <React.Fragment key={index}>{file}</React.Fragment>,
+        })
+      }
+      return
+    }
+    const imageForming = imageFormingOf(part)
+    if (imageForming) {
+      // Forming while the turn runs; the same card then lands the picture
+      const live = imageForming.status === "forming" && streaming
+      const url = imageForming.status === "done" ? imageForming.url : undefined
+      if (!live && !url) return
+      items.push({
+        type: "bubble",
+        key: String(index),
+        kind: "picture",
+        content: (
+          <ImageCard
+            forming={live}
+            src={url}
+            onOpen={url ? (trigger) => openSrc(url, trigger) : undefined}
+            alt={
+              imageForming.prompt
+                ? imageForming.prompt.slice(0, 120)
+                : "Generated picture"
+            }
+          />
+        ),
+      })
+      return
+    }
+    const sideReply = sideReplyOf(part)
+    if (sideReply?.error) {
+      items.push({
+        type: "bubble",
+        key: String(index),
+        kind: "text",
+        content: (
+          <p
+            data-side-reply="error"
+            className="text-[13px] leading-[var(--message-leading)] text-muted-foreground"
+          >
+            {sideReply.error}
+          </p>
+        ),
+      })
+      return
+    }
+    const memorySaved = memorySavedOf(part)
+    if (memorySaved) {
+      items.push({
+        type: "other",
+        key: String(index),
+        node: (
+          <button
+            key={index}
+            type="button"
+            data-testid="memory-saved-line"
+            data-memory-id={memorySaved.memoryId}
+            onClick={() => openMemoryInPanel(memorySaved.memoryId)}
+            className="max-w-full cursor-pointer truncate text-left text-[12px] text-[var(--ink-faint)] transition-colors hover:text-[var(--ink)]"
+          >
+            Remembered: {memorySaved.content}
+          </button>
+        ),
+      })
+      return
+    }
+    if (part.type === "reasoning") {
+      const isPartStreaming = streaming && isLast && part.state === "streaming"
+      if (!part.text.trim() && !isPartStreaming) return
+      items.push({
+        type: "bubble",
+        key: String(index),
+        kind: "reasoning",
+        content: (
+          <Reasoning
+            className="group/reasoning mb-0"
+            defaultOpen={false}
+            isStreaming={isPartStreaming}
+          >
+            <ReasoningTrigger className="w-auto gap-1.5 font-mono text-[11.5px] text-muted-foreground hover:text-foreground">
+              <BrainIcon className="size-3.5" />
+              <span className={cn(isPartStreaming && "shimmer-text")}>
+                {isPartStreaming ? "thinking" : "thought"}
+              </span>
+              <ChevronRightIcon className="size-3 transition-transform group-data-open/reasoning:rotate-90" />
+            </ReasoningTrigger>
+            <ReasoningContent className="mt-1.5 border-l-2 pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+              {part.text}
+            </ReasoningContent>
+          </Reasoning>
+        ),
+      })
+    }
+  })
+
   return (
     <>
-      {blocks.map((block, i) => {
-        const isLast = i === blocks.length - 1
-        if (block.kind === "tools") {
-          const interactive = block.parts.filter((part) =>
-            INTERACTIVE_TOOLS.has(toolName(part))
-          )
-          const plain = block.parts.filter(
-            (part) => !INTERACTIVE_TOOLS.has(toolName(part))
-          )
-          return (
-            <React.Fragment key={`tools-${i}`}>
-              {plain.length > 0 && (
-                <Bubble kind="todo">
-                  <TodoList steps={todoStepsFromTools(plain, streaming && isLast)} />
-                </Bubble>
-              )}
-              {plain.length > 0 && (
-                <Bubble kind="details">
-                  <Collapsible className="group/steps">
-                    <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
-                      Details
-                      <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="-mx-2 mt-1 flex flex-col gap-0.5">
-                      {plain.map((part) => (
-                        <ToolCall
-                          key={part.toolCallId}
-                          part={part}
-                          live={streaming}
-                          awaiting={awaiting}
-                        />
-                      ))}
-                    </CollapsibleContent>
-                  </Collapsible>
-                </Bubble>
-              )}
-              {interactive.map((part) => (
-                <div key={part.toolCallId} className="w-full min-w-0">
-                  <ToolCall part={part} live={streaming} awaiting={awaiting} />
-                </div>
-              ))}
-            </React.Fragment>
-          )
-        }
-        const { part, index } = block
-        if (part.type === "text") {
-          const text = stripLocalImageMarkdown(part.text)
-          if (!text) return null
-          const textSegments = splitRichAssistantText(text)
-          if (textSegments.length === 0) return null
-          const partStreaming = streaming && isLast
-          return (
-            <React.Fragment key={index}>
-              {textSegments.map((seg, segIdx) => {
-                if (seg.kind === "markdown") {
-                  const items = splitMarkdownBlocks(seg.text)
-                  const lastSeg = segIdx === textSegments.length - 1
-                  return items.map((item, itemIdx) => (
-                    <Bubble key={`${index}-md-${segIdx}-${itemIdx}`} kind={item.kind}>
-                      <div className={BOT_BUBBLE_CLASS}>
-                        <Markdown
-                          streaming={
-                            partStreaming && lastSeg && itemIdx === items.length - 1
-                          }
-                        >
-                          {item.text}
-                        </Markdown>
-                      </div>
-                    </Bubble>
-                  ))
-                }
-                if (seg.kind === "task-card") {
-                  return (
-                    <Bubble key={`${index}-task-${segIdx}`} kind="task">
-                      <TaskCard items={seg.items} />
-                    </Bubble>
-                  )
-                }
-                if (seg.kind === "metric-card") {
-                  return (
-                    <Bubble key={`${index}-metric-${segIdx}`} kind="metric">
-                      <MetricCard title={seg.title} items={seg.items} />
-                    </Bubble>
-                  )
-                }
-                return (
-                  <Bubble key={`${index}-price-${segIdx}-${seg.symbol}`} kind="price">
-                    <PriceCard
-                      symbol={seg.symbol}
-                      initialWindow={seg.window}
-                      initialData={seg.initialData}
-                    />
-                  </Bubble>
-                )
-              })}
-            </React.Fragment>
-          )
-        }
-        if (part.type === "file") {
-          // Already shown in place of its forming card
-          if (formedUrls.has(part.url)) return null
-          const file = <FilePart part={part} onOpen={openSrc} />
-          // Pictures sit in a bubble; other files are plain cards in the stack
-          return part.mediaType.startsWith("image/") ? (
-            <Bubble key={index} kind="picture">
-              {file}
-            </Bubble>
-          ) : (
-            <React.Fragment key={index}>{file}</React.Fragment>
-          )
-        }
-        const imageForming = imageFormingOf(part)
-        if (imageForming) {
-          // Forming while the turn runs; the same card then lands the picture
-          const live = imageForming.status === "forming" && streaming
-          const url = imageForming.status === "done" ? imageForming.url : undefined
-          if (!live && !url) return null
-          return (
-            <Bubble key={index} kind="picture">
-              <ImageCard
-                forming={live}
-                src={url}
-                onOpen={url ? (trigger) => openSrc(url, trigger) : undefined}
-                alt={
-                  imageForming.prompt
-                    ? imageForming.prompt.slice(0, 120)
-                    : "Generated picture"
-                }
-              />
-            </Bubble>
-          )
-        }
-        const sideReply = sideReplyOf(part)
-        if (sideReply?.error) {
-          return (
-            <Bubble key={index} kind="text">
-              <p
-                data-side-reply="error"
-                className="text-[13px] leading-[var(--message-leading)] text-muted-foreground"
-              >
-                {sideReply.error}
-              </p>
-            </Bubble>
-          )
-        }
-        const memorySaved = memorySavedOf(part)
-        if (memorySaved) {
-          return (
-            <button
-              key={index}
-              type="button"
-              data-testid="memory-saved-line"
-              data-memory-id={memorySaved.memoryId}
-              onClick={() => openMemoryInPanel(memorySaved.memoryId)}
-              className="max-w-full cursor-pointer truncate text-left text-[12px] text-[var(--ink-faint)] transition-colors hover:text-[var(--ink)]"
-            >
-              Remembered: {memorySaved.content}
-            </button>
-          )
-        }
-        if (part.type === "reasoning") {
-          const isPartStreaming = streaming && isLast && part.state === "streaming"
-          if (!part.text.trim() && !isPartStreaming) {
-            return null
-          }
-          return (
-            <Bubble key={index} kind="reasoning">
-              <Reasoning
-                className="group/reasoning mb-0"
-                defaultOpen={false}
-                isStreaming={isPartStreaming}
-              >
-                <ReasoningTrigger className="w-auto gap-1.5 font-mono text-[11.5px] text-muted-foreground hover:text-foreground">
-                  <BrainIcon className="size-3.5" />
-                  <span className={cn(isPartStreaming && "shimmer-text")}>
-                    {isPartStreaming ? "thinking" : "thought"}
-                  </span>
-                  <ChevronRightIcon className="size-3 transition-transform group-data-open/reasoning:rotate-90" />
-                </ReasoningTrigger>
-                <ReasoningContent className="mt-1.5 border-l-2 pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
-                  {part.text}
-                </ReasoningContent>
-              </Reasoning>
-            </Bubble>
-          )
-        }
-        return null
+      {items.map((item, idx) => {
+        if (item.type === "other") return item.node
+        const bubbleJoinTop =
+          (idx > 0 && items[idx - 1].type === "bubble") || (idx === 0 && joinTop)
+        const bubbleJoinBottom =
+          (idx < items.length - 1 && items[idx + 1].type === "bubble") ||
+          (idx === items.length - 1 && joinBottom)
+        return (
+          <Bubble
+            key={item.key}
+            kind={item.kind}
+            joinTop={bubbleJoinTop}
+            joinBottom={bubbleJoinBottom}
+          >
+            {item.content}
+          </Bubble>
+        )
       })}
       {viewer}
     </>
@@ -1054,9 +1186,11 @@ function Parts({
 export function UserMessage({
   message,
   addressee,
+  groupPosition = "single",
 }: {
   message: XirynMessage
   addressee?: AgentLite
+  groupPosition?: MessageGroupPosition
 }) {
   const text = message.parts
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -1113,6 +1247,36 @@ export function UserMessage({
     )
   }
 
+  const grouped = groupPosition !== "single"
+  const bubbleCorner = bubbleCornerClass(
+    "right",
+    groupPosition === "middle" || groupPosition === "last",
+    groupPosition === "first" || groupPosition === "middle"
+  )
+  const bubble =
+    text || quote ? (
+      <MessageContent
+        data-testid="user-bubble"
+        className={cn(
+          "block gap-0 overflow-visible group-[.is-user]:rounded-[22px] group-[.is-user]:bg-[#303034] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-[#F2F2F3]",
+          grouped && text && "group-[.is-user]:ml-0",
+          USER_BUBBLE_CLASS,
+          bubbleCorner
+        )}
+      >
+        {quote && (
+          <div
+            data-testid="user-message-quote"
+            title={quote}
+            className="mb-1.5 max-w-full truncate border-l-2 border-[var(--ink-faint)] pl-2 text-[12.5px] leading-snug text-[#B4B4BA]"
+          >
+            {quote}
+          </div>
+        )}
+        {text}
+      </MessageContent>
+    ) : null
+
   return (
     <Message
       from="user"
@@ -1145,26 +1309,16 @@ export function UserMessage({
       {files.map((part, i) => (
         <FilePart key={i} part={part} onOpen={openSrc} />
       ))}
-      {(text || quote) && (
-        <MessageContent
-          className={cn(
-            "block gap-0 overflow-visible group-[.is-user]:rounded-[22px] group-[.is-user]:bg-[#303034] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-[#F2F2F3]",
-            USER_BUBBLE_CLASS
-          )}
-        >
-          {quote && (
-            <div
-              data-testid="user-message-quote"
-              title={quote}
-              className="mb-1.5 max-w-full truncate border-l-2 border-[var(--ink-faint)] pl-2 text-[12.5px] leading-snug text-[#B4B4BA]"
-            >
-              {quote}
-            </div>
-          )}
-          {text}
-        </MessageContent>
+      {grouped && text ? (
+        <MessageReactions message={message} align="right" compact>
+          {bubble}
+        </MessageReactions>
+      ) : (
+        <>
+          {bubble}
+          {text && <MessageReactions message={message} align="right" />}
+        </>
       )}
-      {text && <MessageReactions message={message} align="right" />}
       {viewer}
     </Message>
   )
@@ -1230,6 +1384,7 @@ export function AgentMessage({
   streaming,
   awaiting = false,
   showAuthor = false,
+  groupPosition = "single",
 }: {
   message: XirynMessage
   members: AgentLite[]
@@ -1238,9 +1393,12 @@ export function AgentMessage({
   showAuthor?: boolean
   // The latest message, finished: its requests can still be answered
   awaiting?: boolean
+  groupPosition?: MessageGroupPosition
 }) {
   if (!hasVisibleContent(message, streaming)) return null
   const parts = segments(message, members)
+  const joinGroupTop = groupPosition === "middle" || groupPosition === "last"
+  const joinGroupBottom = groupPosition === "first" || groupPosition === "middle"
 
   return (
     <Message
@@ -1271,6 +1429,8 @@ export function AgentMessage({
               parts={segment.parts}
               streaming={streaming && i === parts.length - 1}
               awaiting={awaiting && i === parts.length - 1}
+              joinTop={i === 0 && !segment.via && !showAuthor && joinGroupTop}
+              joinBottom={i === parts.length - 1 && joinGroupBottom}
             />
           </React.Fragment>
         ))}
@@ -1333,10 +1493,14 @@ function MessageReactions({
   message,
   align,
   leading,
+  compact = false,
+  children,
 }: {
   message: XirynMessage
   align: "left" | "right"
   leading?: React.ReactNode
+  compact?: boolean
+  children?: React.ReactNode
 }) {
   const metadataReactions = message.metadata?.reactions
   const metadataKey = metadataReactions?.join(",") ?? ""
@@ -1401,6 +1565,88 @@ function MessageReactions({
     }
   }
 
+  const chips = reactions.length > 0 && (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-1",
+        align === "right" && "justify-end"
+      )}
+    >
+      {reactions.map((emoji) => (
+        <button
+          key={emoji}
+          type="button"
+          data-testid="message-reaction"
+          aria-label={`Remove ${emoji} reaction`}
+          onClick={() => void toggle(emoji as ReactionEmoji)}
+          className="inline-flex h-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--fill)] px-2 text-[13px] leading-none transition-colors hover:bg-[var(--fill-strong)]"
+        >
+          {emoji}
+        </button>
+      ))}
+    </div>
+  )
+
+  const picker = (
+    <div ref={pickerRef} className="relative">
+      <button
+        type="button"
+        data-testid="message-react"
+        aria-label="React"
+        aria-expanded={open}
+        title="React"
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-all hover:bg-[var(--fill)] hover:text-[var(--ink)]",
+          open
+            ? "opacity-100"
+            : "opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
+        )}
+      >
+        <SmilePlusIcon className="size-3.5" />
+      </button>
+      {open && (
+        <div
+          role="toolbar"
+          aria-label="Choose a reaction"
+          className={cn(
+            "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-[var(--line)] bg-[#232327] px-1.5 py-1 shadow-lg",
+            align === "right" ? "right-0" : "left-0"
+          )}
+        >
+          {REACTION_EMOJI.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              data-testid="reaction-option"
+              aria-label={emoji}
+              aria-pressed={reactions.includes(emoji)}
+              onClick={() => void toggle(emoji)}
+              className={cn(
+                "grid size-7 place-items-center rounded-full text-base leading-none transition-transform hover:scale-110 hover:bg-white/10",
+                reactions.includes(emoji) && "bg-white/15"
+              )}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
+  if (compact) {
+    return (
+      <>
+        <div className="flex w-full items-center justify-end gap-1">
+          {picker}
+          {children}
+        </div>
+        {chips}
+      </>
+    )
+  }
+
   return (
     <div
       className={cn(
@@ -1408,74 +1654,10 @@ function MessageReactions({
         align === "left" ? "-mt-2 items-start" : "items-end"
       )}
     >
-      {reactions.length > 0 && (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-1",
-            align === "right" && "justify-end"
-          )}
-        >
-          {reactions.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              data-testid="message-reaction"
-              aria-label={`Remove ${emoji} reaction`}
-              onClick={() => void toggle(emoji as ReactionEmoji)}
-              className="inline-flex h-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--fill)] px-2 text-[13px] leading-none transition-colors hover:bg-[var(--fill-strong)]"
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
-      )}
+      {chips}
       <div className="flex items-center gap-0.5">
         {leading}
-        <div ref={pickerRef} className="relative">
-          <button
-            type="button"
-            data-testid="message-react"
-            aria-label="React"
-            aria-expanded={open}
-            title="React"
-            onClick={() => setOpen((value) => !value)}
-            className={cn(
-              "grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-all hover:bg-[var(--fill)] hover:text-[var(--ink)]",
-              open
-                ? "opacity-100"
-                : "opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
-            )}
-          >
-            <SmilePlusIcon className="size-3.5" />
-          </button>
-          {open && (
-            <div
-              role="toolbar"
-              aria-label="Choose a reaction"
-              className={cn(
-                "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-[var(--line)] bg-[#232327] px-1.5 py-1 shadow-lg",
-                align === "right" ? "right-0" : "left-0"
-              )}
-            >
-              {REACTION_EMOJI.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  data-testid="reaction-option"
-                  aria-label={emoji}
-                  aria-pressed={reactions.includes(emoji)}
-                  onClick={() => void toggle(emoji)}
-                  className={cn(
-                    "grid size-7 place-items-center rounded-full text-base leading-none transition-transform hover:scale-110 hover:bg-white/10",
-                    reactions.includes(emoji) && "bg-white/15"
-                  )}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        {picker}
       </div>
     </div>
   )
@@ -1593,6 +1775,7 @@ export function Transcript({
   const shown = React.useMemo(() => splitAtSteers(messages), [messages])
   const last = shown[shown.length - 1]
   const dividers = timeDividers(shown)
+  const groupPositions = messageGroupPositions(shown, dividers, busy)
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
   const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
 
@@ -1657,10 +1840,12 @@ export function Transcript({
           if (threadDivider) return <ThreadDivider key={message.id} {...threadDivider} />
           const voiceMs = voiceCallDuration(message)
           const divider = dividers[index]
+          const groupPosition = groupPositions[index]
           const body =
             message.role === "user" ? (
               <UserMessage
                 message={message}
+                groupPosition={groupPosition}
                 addressee={
                   isSquad
                     ? members.find((member) => member.id === message.metadata?.agentId)
@@ -1674,6 +1859,7 @@ export function Transcript({
                 streaming={busy && message === last}
                 awaiting={!busy && message === last}
                 showAuthor={isSquad}
+                groupPosition={groupPosition}
               />
             ) : null
           const anchor =
@@ -1686,10 +1872,12 @@ export function Transcript({
             <div
               key={message.id}
               data-message-id={message.id}
+              data-group={groupPosition}
               data-anchor={anchor}
               data-highlighted={highlightedId === message.id ? "true" : undefined}
               className={cn(
                 "scroll-mt-6 rounded-2xl transition-colors duration-700",
+                (groupPosition === "middle" || groupPosition === "last") && "-mt-4",
                 highlightedId === message.id && "bg-rigel/15 ring-1 ring-rigel/40"
               )}
             >

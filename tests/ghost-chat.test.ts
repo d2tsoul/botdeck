@@ -921,7 +921,7 @@ describe("bot reply bubbles", () => {
     for (const b of bubbles) expect(bgOf(b.html)).toEqual([BUBBLE_BG_CLASS])
     expect(bubbles[0].html).toContain(BOT_MESSAGE_BUBBLE_CLASS)
     expect(bubbles[1].html).toContain(BOT_CARD_BUBBLE_CLASS)
-    expect(out).toContain("flex w-full min-w-0 flex-col items-start gap-1.5")
+    expect(out).toContain("flex w-full min-w-0 flex-col items-start gap-1")
   })
 
   it("renders a code block as its own bubble with its toolbar inside", () => {
