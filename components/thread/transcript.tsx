@@ -1397,50 +1397,67 @@ export function AgentMessage({
 }) {
   if (!hasVisibleContent(message, streaming)) return null
   const parts = segments(message, members)
+  const grouped = groupPosition !== "single"
   const joinGroupTop = groupPosition === "middle" || groupPosition === "last"
   const joinGroupBottom = groupPosition === "first" || groupPosition === "middle"
+  const stack = (
+    <div className={BOT_STACK_CLASS}>
+      {parts.map((segment, i) => (
+        <React.Fragment key={i}>
+          {segment.via && (
+            <div className="flex w-full items-center gap-2 font-mono text-[11px] text-betelgeuse">
+              <CornerDownRightIcon className="size-3.5" />
+              {segment.via.name} delegated to {segment.author.name}
+              <span className="h-px flex-1 bg-betelgeuse/25" />
+            </div>
+          )}
+          {showAuthor && (
+            <div className="flex items-center gap-2">
+              <Glyph seed={segment.author.glyph} className="size-[22px]" />
+              <span className="text-[13px] font-semibold">{segment.author.name}</span>
+              <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                {segment.author.role}
+              </span>
+            </div>
+          )}
+          <Parts
+            parts={segment.parts}
+            streaming={streaming && i === parts.length - 1}
+            awaiting={awaiting && i === parts.length - 1}
+            joinTop={i === 0 && !segment.via && !showAuthor && joinGroupTop}
+            joinBottom={i === parts.length - 1 && joinGroupBottom}
+          />
+        </React.Fragment>
+      ))}
+    </div>
+  )
 
   return (
     <Message
       from="assistant"
       data-side-reply={message.metadata?.sideReply ? "true" : undefined}
-      className="group/message max-w-full items-start gap-3"
+      className={cn("group/message max-w-full items-start", grouped ? "gap-1" : "gap-3")}
     >
-      <div className={BOT_STACK_CLASS}>
-        {parts.map((segment, i) => (
-          <React.Fragment key={i}>
-            {segment.via && (
-              <div className="flex w-full items-center gap-2 font-mono text-[11px] text-betelgeuse">
-                <CornerDownRightIcon className="size-3.5" />
-                {segment.via.name} delegated to {segment.author.name}
-                <span className="h-px flex-1 bg-betelgeuse/25" />
-              </div>
-            )}
-            {showAuthor && (
-              <div className="flex items-center gap-2">
-                <Glyph seed={segment.author.glyph} className="size-[22px]" />
-                <span className="text-[13px] font-semibold">{segment.author.name}</span>
-                <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                  {segment.author.role}
-                </span>
-              </div>
-            )}
-            <Parts
-              parts={segment.parts}
-              streaming={streaming && i === parts.length - 1}
-              awaiting={awaiting && i === parts.length - 1}
-              joinTop={i === 0 && !segment.via && !showAuthor && joinGroupTop}
-              joinBottom={i === parts.length - 1 && joinGroupBottom}
-            />
-          </React.Fragment>
-        ))}
-      </div>
-      {!streaming && (
+      {grouped && !streaming ? (
         <MessageReactions
           message={message}
           align="left"
+          compact
           leading={<CopyReplyButton message={message} />}
-        />
+        >
+          {stack}
+        </MessageReactions>
+      ) : (
+        <>
+          {stack}
+          {!streaming && (
+            <MessageReactions
+              message={message}
+              align="left"
+              leading={<CopyReplyButton message={message} />}
+            />
+          )}
+        </>
       )}
     </Message>
   )
@@ -1611,7 +1628,7 @@ function MessageReactions({
           aria-label="Choose a reaction"
           className={cn(
             "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-[var(--line)] bg-[#232327] px-1.5 py-1 shadow-lg",
-            align === "right" ? "right-0" : "left-0"
+            align === "right" || compact ? "right-0" : "left-0"
           )}
         >
           {REACTION_EMOJI.map((emoji) => (
@@ -1636,6 +1653,27 @@ function MessageReactions({
   )
 
   if (compact) {
+    if (align === "left") {
+      return (
+        <>
+          <div className="relative w-full">
+            {children}
+            <div
+              className={cn(
+                "absolute right-0 bottom-0 flex items-center gap-0.5 transition-opacity",
+                open
+                  ? "opacity-100"
+                  : "opacity-0 group-hover/message:opacity-100 focus-within:opacity-100"
+              )}
+            >
+              {leading}
+              {picker}
+            </div>
+          </div>
+          {chips}
+        </>
+      )
+    }
     return (
       <>
         <div className="flex w-full items-center justify-end gap-1">

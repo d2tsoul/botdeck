@@ -309,4 +309,87 @@ describe("Transcript message grouping rendering", () => {
     expect(bubbles[2]).toContain("rounded-tl-[6px]")
     expect(bubbles[2]).not.toContain("rounded-bl-[6px]")
   })
+
+  it("renders grouped assistant runs from splitAtSteers with tight spacing, joining corners, and compact reactions", () => {
+    const messages: XirynMessage[] = [
+      userMsg("u1", "Start"),
+      botMsg("a1", [
+        { type: "text", text: "Working on it." },
+        {
+          type: "data-side-reply",
+          data: { id: "sr-1", status: "done", text: "Quick side answer." },
+        } as XirynMessage["parts"][number],
+        { type: "text", text: "Main reply finished." },
+      ]),
+    ]
+    const shown = splitAtSteers(messages)
+    const assistantIds = shown.filter((m) => m.role === "assistant").map((m) => m.id)
+    expect(assistantIds).toHaveLength(3)
+
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        members,
+        status: "ready",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const wu = messageWrapperHtml(out, "u1")
+    const wa1 = messageWrapperHtml(out, assistantIds[0])
+    const wa2 = messageWrapperHtml(out, assistantIds[1])
+    const wa3 = messageWrapperHtml(out, assistantIds[2])
+
+    expect(wu).toContain('data-group="single"')
+    expect(wa1).toContain('data-group="first"')
+    expect(wa2).toContain('data-group="middle"')
+    expect(wa3).toContain('data-group="last"')
+
+    // Tight vertical spacing inside assistant group
+    expect(wa1).not.toContain("-mt-4")
+    expect(wa2).toContain("-mt-4")
+    expect(wa3).toContain("-mt-4")
+
+    // Left-side joining-corner classes across grouped assistant messages
+    expect(wa1).toContain("rounded-bl-[6px]")
+    expect(wa1).not.toContain("rounded-tl-[6px]")
+    expect(wa2).toContain("rounded-tl-[6px]")
+    expect(wa2).toContain("rounded-bl-[6px]")
+    expect(wa3).toContain("rounded-tl-[6px]")
+    expect(wa3).not.toContain("rounded-bl-[6px]")
+
+    // Compact action bar takes no reserved row below bubbles, while copy + react stay attached
+    for (const w of [wa1, wa2, wa3]) {
+      expect(w).toContain('data-testid="message-copy"')
+      expect(w).toContain('data-testid="message-react"')
+      expect(w).toContain("absolute right-0 bottom-0")
+      expect(w).not.toContain("-mt-2 items-start")
+    }
+  })
+
+  it("keeps reaction chips inside the owning grouped assistant wrapper", () => {
+    const messages: XirynMessage[] = [
+      botMsg("a1", [{ type: "text", text: "First reply." }], { reactions: ["🔥"] }),
+      botMsg("a2", [{ type: "text", text: "Second reply." }]),
+    ]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        members,
+        status: "ready",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const wa1 = messageWrapperHtml(out, "a1")
+    const wa2 = messageWrapperHtml(out, "a2")
+
+    expect(wa1).toContain('data-group="first"')
+    expect(wa2).toContain('data-group="last"')
+    expect(wa1).toContain('data-testid="message-reaction"')
+    expect(wa1).toContain("🔥")
+    expect(wa2).not.toContain('data-testid="message-reaction"')
+  })
 })
