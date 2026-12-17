@@ -33,7 +33,11 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
-import { Transcript, type AgentLite } from "@/components/thread/transcript"
+import {
+  hasVisibleContent,
+  Transcript,
+  type AgentLite,
+} from "@/components/thread/transcript"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -497,6 +501,24 @@ function pendingMessage(queued: PendingSteer): XirynMessage {
   }
 }
 
+// Places a pre-text batched user message right before any trailing assistant
+// placeholder so the live stream keeps updating the active assistant reply in
+// place without closing or reattaching.
+function insertBatchedUserMessage(
+  prev: XirynMessage[],
+  userMsg: XirynMessage
+): XirynMessage[] {
+  if (prev.some((m) => m.id === userMsg.id)) return prev
+  let end = prev.length
+  while (end > 0 && prev[end - 1].role === "assistant") {
+    end--
+  }
+  const trailingAssistants = prev
+    .slice(end)
+    .filter((m, index, arr) => index === arr.length - 1 || hasVisibleContent(m))
+  return [...prev.slice(0, end), userMsg, ...trailingAssistants]
+}
+
 function ChatSession({
   threadId,
   initialMessages,
@@ -657,6 +679,15 @@ function ChatSession({
         batched?: boolean
       } | null
       if (data?.batched) {
+        if (
+          chatStatusRef.current === "submitted" ||
+          chatStatusRef.current === "streaming"
+        ) {
+          clearError()
+          const batchedUser = pendingMessage({ id, text, images, after: 0 })
+          setMessages((prev) => insertBatchedUserMessage(prev, batchedUser))
+          return true
+        }
         const seq = ++batchSeqRef.current
         batchedRestartRef.current = true
         setReattaching(true)
@@ -701,10 +732,12 @@ function ChatSession({
 
   // Catch up with turns started elsewhere (Telegram, routine, another tab)
   const { listen } = useNotifications()
+  const chatStatusRef = React.useRef(chatStatus)
   const busyRef = React.useRef(busy)
   React.useEffect(() => {
+    chatStatusRef.current = chatStatus
     busyRef.current = busy
-  }, [busy])
+  }, [chatStatus, busy])
   React.useEffect(
     () =>
       listen((event) => {
@@ -895,6 +928,9 @@ function ChatSession({
   }
 
   const halt = () => {
+    ++batchSeqRef.current
+    batchedRestartRef.current = false
+    setReattaching(false)
     // Unread steering isn't lost: the server starts the next turn with it
     void runOptimistic({
       apply: stop,

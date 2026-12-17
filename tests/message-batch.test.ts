@@ -76,6 +76,7 @@ const {
   startTurn,
   steerRun,
   stopRun,
+  subscribe,
   waitForPendingBatch,
 } = runtime
 const { PATCH: steerRoute, POST: sendRoute } =
@@ -443,6 +444,134 @@ describe("pre-text message batching", () => {
     // recoverSteers leaves all messages intact with no duplicates
     await recoverSteers()
     expect(loadMessages(threadId).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
+  })
+
+  it("keeps a subscribe(run1) stream open across pre-text batch replacements until the final run finishes", async () => {
+    const hold1 = gate()
+    const hold2 = gate()
+    const hold3 = gate()
+    const model = scriptedModel([
+      { parts: reply("aborted 1"), gate: hold1.opened },
+      { parts: reply("aborted 2"), gate: hold2.opened },
+      { parts: reply("final batched reply"), gate: hold3.opened },
+    ])
+
+    const run1 = await startTurn({ threadId, message: userMessage("m1", "first") })
+    await model.calls[0]
+
+    const chunks: { type: string; delta?: string; errorText?: string }[] = []
+    let closed = false
+    const reader = subscribe(run1).getReader()
+    const reading = (async () => {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) {
+          closed = true
+          return
+        }
+        chunks.push(value as { type: string; delta?: string; errorText?: string })
+      }
+    })()
+
+    // Send messages 2 and 3 about 300 ms apart before any reply text appears
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const res2 = await patch({ id: "m2", text: "second" })
+    expect(res2.status).toBe(202)
+    await model.calls[1]
+    await run1.ended
+    expect(closed).toBe(false)
+    expect(chunks.some((c) => c.type === "finish")).toBe(false)
+
+    const run2 = getActiveRun(threadId)!
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const res3 = await patch({ id: "m3", text: "third" })
+    expect(res3.status).toBe(202)
+    await model.calls[2]
+    await run2.ended
+    expect(closed).toBe(false)
+    expect(chunks.some((c) => c.type === "finish")).toBe(false)
+
+    // Release the final run and wait for the moved stream to finish and close
+    hold3.open()
+    await reading
+    expect(closed).toBe(true)
+    expect(chunks.filter((c) => c.type === "start")).toHaveLength(1)
+    expect(chunks.at(-1)?.type).toBe("finish")
+    expect(chunks.filter((c) => c.type === "finish")).toHaveLength(1)
+    expect(
+      chunks
+        .filter((c) => c.type === "text-delta")
+        .map((c) => c.delta ?? "")
+        .join("")
+    ).toBe("final batched reply")
+  })
+
+  it("closes moved subscriber streams on Stop or a failed restarted batch turn", async () => {
+    // Case 1: Stop after a pre-text batch replacement closes the moved stream
+    const hold1 = gate()
+    const hold2 = gate()
+    const model1 = scriptedModel([
+      { parts: reply("aborted 1"), gate: hold1.opened },
+      { parts: reply("aborted 2"), gate: hold2.opened },
+    ])
+
+    const run1 = await startTurn({ threadId, message: userMessage("s1", "first") })
+    await model1.calls[0]
+    let stopClosed = false
+    const stopReader = subscribe(run1).getReader()
+    const stopReading = (async () => {
+      while (true) {
+        const { done } = await stopReader.read()
+        if (done) {
+          stopClosed = true
+          return
+        }
+      }
+    })()
+
+    const res2 = await patch({ id: "s2", text: "second" })
+    expect(res2.status).toBe(202)
+    await model1.calls[1]
+    expect(stopClosed).toBe(false)
+
+    stopRun(threadId)
+    await stopReading
+    expect(stopClosed).toBe(true)
+    await waitForPendingBatch(threadId)
+    await getActiveRun(threadId)?.ended
+
+    // Case 2: Failed restarted turn delivers an error chunk and closes the moved stream
+    const hold3 = gate()
+    const model2 = scriptedModel([{ parts: reply("never"), gate: hold3.opened }])
+    const run3 = await startTurn({ threadId, message: userMessage("s3", "third") })
+    await model2.calls[0]
+
+    const failChunks: { type: string; errorText?: string }[] = []
+    let failClosed = false
+    const failReader = subscribe(run3).getReader()
+    const failReading = (async () => {
+      while (true) {
+        const { done, value } = await failReader.read()
+        if (done) {
+          failClosed = true
+          return
+        }
+        failChunks.push(value as { type: string; errorText?: string })
+      }
+    })()
+
+    current.failCreateModel = true
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const res4 = await patch({ id: "s4", text: "fourth" })
+      expect(res4.status).toBe(202)
+      await failReading
+      await waitForPendingBatch(threadId)
+    } finally {
+      errorLog.mockRestore()
+    }
+    expect(failClosed).toBe(true)
+    expect(failChunks.some((c) => c.type === "error")).toBe(true)
   })
 
   it("debounces post-text steers on an API bot into one prepareStep read with one data-steer per id", async () => {

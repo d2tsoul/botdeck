@@ -364,6 +364,7 @@ type PendingBatch = {
   externalSessionId: string | null
   cancelled: boolean
   started: Promise<Run | null>
+  listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>
 }
 
 type LingeringHarness = {
@@ -433,19 +434,137 @@ export function activeThreadIds() {
   return [...runs().values()].filter((run) => !run.done).map((run) => run.threadId)
 }
 
+// Tracks which listener set currently owns a stream controller so cancel()
+// removes it even after a pre-text batch handoff moves it to a newer run.
+const listenerSets = new WeakMap<
+  ReadableStreamDefaultController<UIMessageChunk>,
+  Set<ReadableStreamDefaultController<UIMessageChunk>>
+>()
+
+// Tracks stream controllers that have already received a `start` chunk so
+// pre-text batch handoffs don't emit a second `start` with a new messageId
+// (which would make useChat push a duplicate empty assistant bubble).
+const startedListeners = new WeakSet<ReadableStreamDefaultController<UIMessageChunk>>()
+
+function enqueueChunk(
+  controller: ReadableStreamDefaultController<UIMessageChunk>,
+  chunk: UIMessageChunk
+): boolean {
+  if (chunk.type === "start") {
+    if (startedListeners.has(controller)) return true
+    startedListeners.add(controller)
+  }
+  try {
+    controller.enqueue(chunk)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function addListener(
+  target: Set<ReadableStreamDefaultController<UIMessageChunk>>,
+  listener: ReadableStreamDefaultController<UIMessageChunk>
+) {
+  const prev = listenerSets.get(listener)
+  if (prev && prev !== target) prev.delete(listener)
+  target.add(listener)
+  listenerSets.set(listener, target)
+}
+
+function removeListener(listener: ReadableStreamDefaultController<UIMessageChunk>) {
+  const set = listenerSets.get(listener)
+  if (set) {
+    set.delete(listener)
+    listenerSets.delete(listener)
+  }
+}
+
+function moveListeners(
+  from: Set<ReadableStreamDefaultController<UIMessageChunk>>,
+  to: Set<ReadableStreamDefaultController<UIMessageChunk>>
+) {
+  for (const listener of from) {
+    addListener(to, listener)
+  }
+  from.clear()
+}
+
+function closeListeners(
+  listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>,
+  errorText?: string | null
+) {
+  for (const listener of listeners) {
+    listenerSets.delete(listener)
+    if (errorText) {
+      try {
+        listener.enqueue({ type: "error", errorText })
+      } catch {}
+    }
+    try {
+      listener.close()
+    } catch {}
+  }
+  listeners.clear()
+}
+
+function attachListener(
+  run: Run,
+  controller: ReadableStreamDefaultController<UIMessageChunk>
+) {
+  let target: Run | undefined = run
+  while (target) {
+    if (!target.batchReplaced) {
+      for (const chunk of target.chunks) {
+        if (!enqueueChunk(controller, chunk)) return
+      }
+    }
+    if (!target.done) {
+      addListener(target.listeners, controller)
+      return
+    }
+    if (target.batchReplaced) {
+      const pending = pendingBatches().get(target.threadId)
+      if (pending && !pending.cancelled) {
+        addListener(pending.listeners, controller)
+        return
+      }
+      const latest = runs().get(target.threadId)
+      if (latest && latest !== target) {
+        target = latest
+        continue
+      }
+    }
+    try {
+      controller.close()
+    } catch {}
+    return
+  }
+}
+
+function attachListeners(
+  run: Run,
+  listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>
+) {
+  const pending = [...listeners]
+  listeners.clear()
+  for (const listener of pending) {
+    listenerSets.delete(listener)
+    attachListener(run, listener)
+  }
+}
+
 // Replays what the run has produced so far, then follows it live
 export function subscribe(run: Run) {
   let self: ReadableStreamDefaultController<UIMessageChunk>
   return new ReadableStream<UIMessageChunk>({
     start(controller) {
       self = controller
-      for (const chunk of run.chunks) controller.enqueue(chunk)
-      if (run.done) controller.close()
-      else run.listeners.add(controller)
+      attachListener(run, controller)
     },
     cancel() {
       // The reader left; the run carries on
-      run.listeners.delete(self)
+      removeListener(self)
     },
   })
 }
@@ -522,7 +641,6 @@ function enqueuePreTextBatch(
     clearTimeout(run.steerTimer)
     run.steerTimer = null
   }
-  run.controller.abort()
 
   const pending: PendingBatch = {
     messages: [...run.batch, userMessage],
@@ -532,18 +650,21 @@ function enqueuePreTextBatch(
     externalSessionId: run.initialExternalSessionId,
     cancelled: false,
     started: Promise.resolve(null),
+    listeners: new Set(),
   }
   pendingBatches().set(threadId, pending)
+  run.controller.abort()
   pending.started = (async () => {
     await run.ended
     if (pending.cancelled) {
+      closeListeners(pending.listeners)
       if (pendingBatches().get(threadId) === pending) {
         pendingBatches().delete(threadId)
       }
       return null
     }
     try {
-      return await startTurn({
+      const nextRun = await startTurn({
         threadId,
         message: pending.messages[pending.messages.length - 1],
         ...pending.next,
@@ -553,8 +674,11 @@ function enqueuePreTextBatch(
         overrideExternalSessionId: pending.externalSessionId,
         pendingBatch: pending,
       })
+      attachListeners(nextRun, pending.listeners)
+      return nextRun
     } catch (error) {
       console.error("[xiryn] batch: restarted turn failed:", error)
+      closeListeners(pending.listeners, pending.cancelled ? null : describeError(error))
       return null
     } finally {
       if (pendingBatches().get(threadId) === pending) {
@@ -905,7 +1029,10 @@ export async function recoverSteers(): Promise<void> {
 
 export function stopRun(threadId: string) {
   const pending = pendingBatches().get(threadId)
-  if (pending) pending.cancelled = true
+  if (pending) {
+    pending.cancelled = true
+    closeListeners(pending.listeners)
+  }
   const run = getActiveRun(threadId)
   if (run) {
     run.controller.abort()
@@ -924,7 +1051,10 @@ export function stopRun(threadId: string) {
 // in a thread that's about to be deleted
 export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
   const pending = pendingBatches().get(threadId)
-  if (pending) pending.cancelled = true
+  if (pending) {
+    pending.cancelled = true
+    closeListeners(pending.listeners)
+  }
   const run = getActiveRun(threadId)
   if (run) {
     run.controller.abort()
@@ -952,28 +1082,29 @@ export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
 }
 
 function publish(run: Run, chunk: UIMessageChunk) {
+  if (run.batchReplaced && (chunk.type === "finish" || chunk.type === "abort")) {
+    return
+  }
   if (chunk.type === "text-delta" && chunk.delta.length > 0) {
     run.hasText = true
   }
   run.chunks.push(chunk)
   for (const listener of run.listeners) {
-    try {
-      listener.enqueue(chunk)
-    } catch {
-      run.listeners.delete(listener)
+    if (!enqueueChunk(listener, chunk)) {
+      removeListener(listener)
     }
   }
 }
 
 function finish(run: Run) {
   run.done = true
-  run.end()
-  for (const listener of run.listeners) {
-    try {
-      listener.close()
-    } catch {}
+  const pending = run.batchReplaced ? pendingBatches().get(run.threadId) : undefined
+  if (pending && !pending.cancelled) {
+    moveListeners(run.listeners, pending.listeners)
+  } else {
+    closeListeners(run.listeners)
   }
-  run.listeners.clear()
+  run.end()
   try {
     autoCompactThread(run.threadId)
   } catch (error) {
@@ -2435,6 +2566,7 @@ export async function startTurn({
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          if (run.batchReplaced) continue
           if (value.type === "start-step") {
             for (const entry of steered) {
               if (entry.step !== stepsStarted) continue
