@@ -58,6 +58,7 @@ import {
 } from "@/components/ui/collapsible"
 import { REACTION_EMOJI, type ReactionEmoji } from "@/db/schema"
 import { openMemoryInPanel } from "@/components/workbench/memory"
+import { stepStatusLabel, type WorkingStep } from "@/lib/agent/batch"
 import type { MemorySavedData, SideReplyData, XirynMessage } from "@/lib/agent/tools"
 import {
   normalizeMarketSymbol,
@@ -1378,6 +1379,43 @@ export function workingBatchSize(
   return Math.max(1, trailingUsers + pendingCount)
 }
 
+// What the bot is doing right now, derived from the active assistant message
+// and any pending owner steers; null lets the indicator fall back to batch labels.
+export function workingStep(
+  messages: readonly XirynMessage[],
+  shown: readonly XirynMessage[] = splitAtSteers(messages),
+  pendingCount = 0
+): WorkingStep | null {
+  const lastRaw = messages.at(-1)
+  const activeAssistant = lastRaw?.role === "assistant" ? lastRaw : undefined
+  if (!activeAssistant) return null
+
+  const lastPart = activeAssistant.parts.at(-1)
+  if (lastPart?.type === "data-steer") return { kind: "new-message" }
+
+  const latestShown = shown.at(-1)
+  const hasOutput =
+    (latestShown?.role === "assistant" && hasVisibleContent(latestShown, true)) ||
+    hasVisibleContent(activeAssistant, true)
+  if (pendingCount > 0 && hasOutput) return { kind: "new-message" }
+
+  if (!lastPart) return null
+  if (lastPart.type.startsWith("tool-")) {
+    const state = (lastPart as { state?: string }).state
+    if (state !== "output-available" && state !== "output-error") {
+      return { kind: "tool", name: lastPart.type.slice("tool-".length) }
+    }
+    return null
+  }
+  if (lastPart.type === "reasoning" && lastPart.state === "streaming") {
+    return { kind: "reasoning" }
+  }
+  if (lastPart.type === "text" && lastPart.state === "streaming") {
+    return { kind: "text" }
+  }
+  return null
+}
+
 export function AgentMessage({
   message,
   members,
@@ -1705,11 +1743,13 @@ function WorkingIndicator({
   author,
   mode,
   batchSize,
+  step,
   scrollKey,
 }: {
   author?: AgentLite
   mode: "thinking" | "typing"
   batchSize: number
+  step?: WorkingStep | null
   scrollKey: string
 }) {
   const { state, scrollRef, scrollToBottom } = useStickToBottomContext()
@@ -1735,6 +1775,7 @@ function WorkingIndicator({
         avatarUrl={author?.avatarUrl}
         mode={mode}
         batchSize={batchSize}
+        step={step}
       />
     </div>
   )
@@ -1816,6 +1857,7 @@ export function Transcript({
   const groupPositions = messageGroupPositions(shown, dividers, busy)
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
   const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
+  const step = indicator ? workingStep(messages, shown, pendingCount) : null
 
   let latestQuestionIndex = -1
   for (let i = shown.length - 1; i >= 0; i--) {
@@ -1937,7 +1979,8 @@ export function Transcript({
             author={indicator.author}
             mode={indicator.mode}
             batchSize={batchSize}
-            scrollKey={`${shown.length}:${footer ? 1 : 0}:${batchSize}`}
+            step={step}
+            scrollKey={`${shown.length}:${footer ? 1 : 0}:${batchSize}:${stepStatusLabel(step) ?? ""}`}
           />
         )}
       </ConversationContent>

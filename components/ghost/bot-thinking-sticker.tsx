@@ -4,7 +4,7 @@ import * as React from "react"
 import { motion, useReducedMotion } from "framer-motion"
 
 import { BotAvatar } from "@/components/glyph"
-import { batchStatusLabel } from "@/lib/agent/batch"
+import { batchStatusLabel, stepStatusLabel, type WorkingStep } from "@/lib/agent/batch"
 
 // Ghost bot working indicator: the bot's picture, three dots, and the current
 // batch status label, outside any bubble, no pill. Monochrome, no blue, no emoji.
@@ -48,16 +48,18 @@ export function BotThinkingSticker({
   botName,
   avatarUrl,
   batchSize = 1,
+  step,
 }: {
   botName?: string
   glyph?: string | null
   avatarUrl?: string | null
   mode?: BotThinkingMode
   batchSize?: number
+  step?: WorkingStep | null
 }) {
   const reduce = useReducedMotion() ?? false
   const name = botName?.trim() || "Ghost"
-  const label = batchStatusLabel(batchSize)
+  const label = stepStatusLabel(step) ?? batchStatusLabel(batchSize)
 
   return (
     <motion.div
