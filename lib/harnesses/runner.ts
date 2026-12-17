@@ -21,6 +21,12 @@ import {
 
 export type HarnessSpec = { harness: HarnessId; model?: string }
 
+export type HarnessCompactBoundary = {
+  trigger: string | null
+  preTokens: number | null
+  postTokens: number | null
+}
+
 export type HarnessStreamEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; delta: string }
@@ -35,6 +41,8 @@ export type HarnessStreamEvent =
   | { type: "image-start"; prompt?: string }
   // claude (`--replay-user-messages`): a user message it took in from stdin
   | { type: "user-echo"; text: string }
+  // claude: {"type":"system","subtype":"compact_boundary","compact_metadata":{…}}
+  | ({ type: "compact-boundary" } & HarnessCompactBoundary)
 
 const HARNESS_PREFIX = "harness:"
 
@@ -400,9 +408,27 @@ export function parseHarnessStreamLine(
   const sessionId = sessionOf(event)
 
   switch (event.type) {
-    // claude: {"type":"system","subtype":"init","session_id":…}
+    // claude: {"type":"system","subtype":"init"|"compact_boundary","session_id":…}
+    case "system": {
+      const out: HarnessStreamEvent[] = []
+      if (sessionId) out.push({ type: "session", sessionId })
+      if (event.subtype === "compact_boundary") {
+        const meta =
+          event.compact_metadata && typeof event.compact_metadata === "object"
+            ? (event.compact_metadata as Json)
+            : event
+        const num = (value: unknown) =>
+          typeof value === "number" && Number.isFinite(value) ? value : null
+        out.push({
+          type: "compact-boundary",
+          trigger: str(meta.trigger),
+          preTokens: num(meta.pre_tokens),
+          postTokens: num(meta.post_tokens),
+        })
+      }
+      return out
+    }
     // agy:    {"type":"init","session_id":…,"model":…}
-    case "system":
     case "init":
       return sessionId ? [{ type: "session", sessionId }] : []
 
@@ -618,6 +644,8 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSteerRead?: (id: string) => void
   // Every result event (claude sends one each time it finishes answering)
   onResult?: (text: string, usage?: HarnessUsage) => void
+  // claude only: fires when claude reports a compact_boundary system event
+  onCompactBoundary?: (boundary: HarnessCompactBoundary) => void
   // claude only: fires once per idle window, at the moment startIdle() runs
   // after a result with no unread steers or queued nextMessage
   onSettled?: () => void
@@ -870,6 +898,12 @@ function spawnHarnessTurn(
           unread.splice(at, 1)
           console.error(`[xiryn] steer: echoed id=${id}`)
           input.onSteerRead?.(id!)
+        } else if (event.type === "compact-boundary") {
+          input.onCompactBoundary?.({
+            trigger: event.trigger,
+            preTokens: event.preTokens,
+            postTokens: event.postTokens,
+          })
         } else if (event.type === "result") {
           resultText = event.text
           if (!turnHasText && resultText) {

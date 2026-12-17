@@ -360,7 +360,7 @@ describe("Transcript PriceCard detection", () => {
 /* ────────────── Context Meter API & Compact reduction ───────────── */
 
 describe("Thread Context API & Compact summarization", () => {
-  function seedThreadWithMessages(count: number) {
+  function seedThreadWithMessages(count: number, model = "openai/gpt-6-luna") {
     const { db } = current.conn!
     const [agent] = db
       .insert(schema.agents)
@@ -368,6 +368,7 @@ describe("Thread Context API & Compact summarization", () => {
         name: "Mira",
         role: "Personal assistant",
         instructions: "Always keep answers crisp and cite live figures.",
+        model,
       })
       .returning()
       .all()
@@ -476,7 +477,7 @@ describe("Thread Context API & Compact summarization", () => {
     )
   })
 
-  it("compacts older messages while preserving the most recent 4 and updating bot memory", async () => {
+  it("compacts older messages while preserving the most recent 4 and writes no checkpoint memory note", async () => {
     const { agent, thread } = seedThreadWithMessages(8)
     const { db } = current.conn!
 
@@ -541,15 +542,15 @@ describe("Thread Context API & Compact summarization", () => {
       expect(row.metadata?.compactedInto).toBeUndefined()
     }
 
-    // Bot memory updated with compaction note
+    // Compacting must not write any checkpoint memory note
     const botMemories = db
       .select()
       .from(schema.memories)
       .where(eq(schema.memories.agentId, agent.id))
       .all()
-    expect(botMemories.length).toBeGreaterThanOrEqual(2)
+    expect(botMemories).toHaveLength(1)
     expect(botMemories.some((m) => /compacted thread checkpoint/i.test(m.content))).toBe(
-      true
+      false
     )
   })
 
@@ -634,6 +635,25 @@ describe("ContextMeter zero-blue palette & Sidebar wiring", () => {
     expect(out).toContain("32.5K")
     expect(out).toContain("of 1000K")
     expect(out).toContain("Breakdown is estimated")
+  })
+
+  it("disables Compact with the Gemini tooltip when compaction is unavailable", () => {
+    const out = html(
+      React.createElement(ContextMeterCard, {
+        data: {
+          threadId: "thr_agy",
+          limit: 200_000,
+          total: 12_000,
+          breakdown: { chat: 10_000, files: 0, tools: 1_000, system: 800, memory: 200 },
+          canCompact: false,
+          compactUnavailableReason: "Gemini bots can't compact yet",
+        },
+        onCompact: () => {},
+      })
+    )
+    expect(out).toMatch(
+      /<button[^>]*disabled=""[^>]*title="Gemini bots can&#x27;t compact yet"/
+    )
   })
 
   it("mounts NowPlaying and ContextMeter in sidebar and resolves active thread IDs", () => {

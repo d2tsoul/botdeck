@@ -1320,3 +1320,93 @@ describe("POST /api/harnesses/install", () => {
     await expect(installHarnessCli("codex" as never)).rejects.toThrow(/Unsupported/)
   })
 })
+
+describe("claude compact_boundary parsing and normal-turn handling", () => {
+  it("parses compact_boundary into its own event while still emitting session", () => {
+    const manualLine = JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      session_id: SESSION,
+      compact_metadata: {
+        trigger: "manual",
+        pre_tokens: 148_200,
+        post_tokens: 19_450,
+      },
+    })
+    expect(parseHarnessStreamLine("claude", manualLine)).toEqual([
+      { type: "session", sessionId: SESSION },
+      {
+        type: "compact-boundary",
+        trigger: "manual",
+        preTokens: 148_200,
+        postTokens: 19_450,
+      },
+    ])
+
+    const autoNoMeta = JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { trigger: "auto", pre_tokens: "bad", post_tokens: null },
+    })
+    expect(parseHarnessStreamLine("claude", autoNoMeta)).toEqual([
+      {
+        type: "compact-boundary",
+        trigger: "auto",
+        preTokens: null,
+        postTokens: null,
+      },
+    ])
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "handles an automatic compact_boundary during a normal turn without failing",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-auto-compact-"))
+      try {
+        const fakeClaude = path.join(dir, "claude")
+        fs.writeFileSync(
+          fakeClaude,
+          `#!${process.execPath}
+const rl = require("node:readline").createInterface({ input: process.stdin })
+const out = (e) => process.stdout.write(JSON.stringify(e) + "\\n")
+rl.once("line", () => {
+  out({ type: "system", subtype: "init", session_id: ${JSON.stringify(SESSION)} })
+  out({
+    type: "system",
+    subtype: "compact_boundary",
+    session_id: ${JSON.stringify(SESSION)},
+    compact_metadata: { trigger: "auto", pre_tokens: 165000, post_tokens: 24000 },
+  })
+  out({ type: "assistant", message: { content: [{ type: "text", text: "Continued smoothly." }] } })
+  out({ type: "result", subtype: "success", result: "Continued smoothly.", session_id: ${JSON.stringify(SESSION)} })
+  process.exit(0)
+})
+`,
+          { mode: 0o755 }
+        )
+
+        const boundaries: Array<{
+          trigger: string | null
+          preTokens: number | null
+          postTokens: number | null
+        }> = []
+        const result = await runHarnessTurn({
+          harness: "claude",
+          prompt: "keep going",
+          binaryPath: fakeClaude,
+          onCompactBoundary: (boundary) => boundaries.push(boundary),
+        })
+
+        expect(result.error).toBeNull()
+        expect(result.exitCode).toBe(0)
+        expect(result.sessionId).toBe(SESSION)
+        expect(result.text).toBe("Continued smoothly.")
+        expect(boundaries).toEqual([
+          { trigger: "auto", preTokens: 165_000, postTokens: 24_000 },
+        ])
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+})
