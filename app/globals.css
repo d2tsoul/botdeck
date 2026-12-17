@@ -639,6 +639,12 @@
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
+
+  /* Skip painting off-screen transcript messages in long chats while keeping them in the DOM */
+  .transcript-long .transcript-message {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 180px;
+  }
 }
 
 /* Markdown inside agent replies: flat prose on the ground, structured

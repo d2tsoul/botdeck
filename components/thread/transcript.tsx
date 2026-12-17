@@ -1527,14 +1527,17 @@ function MessageJump({
   messageCount: number
   onHighlight: (id: string | null) => void
 }) {
+  const { stopScroll } = useStickToBottomContext()
   const searchParams = useSearchParams()
   const targetId = searchParams?.get("message") ?? null
   const scrolledForRef = React.useRef<string | null>(null)
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const rafRef = React.useRef<number | null>(null)
 
   React.useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
     }
   }, [])
 
@@ -1544,6 +1547,10 @@ function MessageJump({
       if (timerRef.current) {
         clearTimeout(timerRef.current)
         timerRef.current = null
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
       }
       onHighlight(null)
       return
@@ -1556,14 +1563,27 @@ function MessageJump({
     const el = document.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
     if (!el) return
     scrolledForRef.current = targetId
-    el.scrollIntoView({ behavior: "smooth", block: "center" })
+    stopScroll()
+    const farAway = Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 2
+    el.scrollIntoView({ behavior: farAway ? "instant" : "smooth", block: "center" })
+    if (farAway) {
+      // Off-screen messages using content-visibility: auto switch from their
+      // intrinsic size estimate to their real height once scrolled into view;
+      // re-center on the next frame so the target lands in the middle.
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null
+        stopScroll()
+        el.scrollIntoView({ behavior: "instant", block: "center" })
+      })
+    }
     onHighlight(targetId)
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
       timerRef.current = null
       onHighlight(null)
     }, 2200)
-  }, [targetId, messageCount, onHighlight])
+  }, [targetId, messageCount, onHighlight, stopScroll])
 
   return null
 }
@@ -1649,7 +1669,12 @@ export function Transcript({
         <MessageJump messageCount={shown.length} onHighlight={setHighlightedId} />
       </React.Suspense>
       <AddToChat />
-      <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
+      <ConversationContent
+        className={cn(
+          "mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8",
+          shown.length >= 20 && "transcript-long"
+        )}
+      >
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
         {shown.map((message, index) => {
@@ -1689,7 +1714,7 @@ export function Transcript({
               data-anchor={anchor}
               data-highlighted={highlightedId === message.id ? "true" : undefined}
               className={cn(
-                "scroll-mt-6 rounded-2xl transition-colors duration-700",
+                "transcript-message scroll-mt-6 rounded-2xl transition-colors duration-700",
                 highlightedId === message.id && "bg-rigel/15 ring-1 ring-rigel/40"
               )}
             >
