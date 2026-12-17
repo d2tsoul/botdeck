@@ -1531,6 +1531,16 @@ function buildSteps(ctx) {
         await send("Batch steer two?", { viaEnter: true })
         await waitFor(
           async () =>
+            (await testId(page, "bot-thinking")
+              .filter({ hasText: "Reading your new message" })
+              .count()) >= 1,
+          {
+            timeoutMs: 5_000,
+            what: 'bot-thinking indicator showing "Reading your new message"',
+          }
+        )
+        await waitFor(
+          async () =>
             (await page.locator('[data-side-reply="true"]').count()) > sideRepliesBefore,
           { timeoutMs: 15_000, what: "one batched side reply while Claude Code works" }
         )

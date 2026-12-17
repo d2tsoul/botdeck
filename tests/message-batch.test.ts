@@ -19,6 +19,8 @@ import {
   batchStatusLabel,
   STEER_BATCH_MS,
   steerBatchMs,
+  stepStatusLabel,
+  TOOL_STEP_LABELS,
 } from "@/lib/agent/batch"
 import type { XirynMessage } from "@/lib/agent/tools"
 import { clearHarnessBinaryCache } from "@/lib/harnesses/runner"
@@ -208,6 +210,41 @@ describe("batch helpers", () => {
     expect(batchStatusLabel(2)).toBe("Thinking it through")
     expect(batchStatusLabel(3)).toBe("Putting it together")
     expect(batchStatusLabel(10)).toBe("Putting it together")
+  })
+
+  it("maps each WorkingStep in stepStatusLabel with short plain-English tool labels", () => {
+    const requiredTools = [
+      ["shell", "Running a command"],
+      ["fs_read", "Reading a file"],
+      ["fs_write", "Writing a file"],
+      ["fs_list", "Looking through files"],
+      ["web_search", "Searching the web"],
+      ["web_fetch", "Reading a web page"],
+      ["screen_capture", "Looking at the screen"],
+      ["memory_write", "Saving to memory"],
+      ["vault_list", "Checking your vault"],
+      ["vault_fill", "Checking your vault"],
+    ] as const
+    for (const [name, expected] of requiredTools) {
+      expect(stepStatusLabel({ kind: "tool", name })).toBe(expected)
+    }
+
+    expect(stepStatusLabel({ kind: "tool", name: "mystery_tool" })).toBe("Using a tool")
+    expect(stepStatusLabel({ kind: "tool", name: "toString" })).toBe("Using a tool")
+
+    expect(stepStatusLabel({ kind: "reasoning" })).toBe("Thinking")
+    expect(stepStatusLabel({ kind: "text" })).toBe("Writing")
+    expect(stepStatusLabel({ kind: "new-message" })).toBe("Reading your new message")
+    expect(stepStatusLabel(null)).toBeNull()
+    expect(stepStatusLabel(undefined)).toBeNull()
+
+    for (const [name, label] of Object.entries(TOOL_STEP_LABELS)) {
+      const words = label.trim().split(/\s+/)
+      expect(words.length, `tool label for ${name} ("${label}")`).toBeLessThanOrEqual(4)
+    }
+    expect(
+      stepStatusLabel({ kind: "tool", name: "unknown" })!.trim().split(/\s+/).length
+    ).toBeLessThanOrEqual(4)
   })
 
   it("defaults steerBatchMs to 2000 and honours XIRYN_STEER_BATCH_MS", () => {

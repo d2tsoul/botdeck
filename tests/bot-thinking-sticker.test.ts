@@ -67,6 +67,25 @@ describe("BotThinkingSticker", () => {
     }
   })
 
+  it("overrides batchSize with stepStatusLabel when step is set and falls back when step is null", () => {
+    for (const [step, expected] of [
+      [{ kind: "tool", name: "shell" }, "Running a command"],
+      [{ kind: "reasoning" }, "Thinking"],
+      [{ kind: "text" }, "Writing"],
+      [{ kind: "new-message" }, "Reading your new message"],
+    ] as const) {
+      const out = html({ botName: "Mira", mode: "typing", batchSize: 3, step })
+      expect(out).toContain('aria-label="Mira is working"')
+      expect(out).toContain(`data-slot="batch-label"`)
+      expect(out).toContain(`>${expected}</span>`)
+    }
+
+    const fallback = html({ botName: "Mira", mode: "thinking", batchSize: 2, step: null })
+    expect(fallback).toContain('aria-label="Mira is working"')
+    expect(fallback).toContain(`data-slot="batch-label"`)
+    expect(fallback).toContain(">Thinking it through</span>")
+  })
+
   it("falls back to Ghost in the aria-label when no bot name is given", () => {
     expect(html({})).toContain('aria-label="Ghost is working"')
     expect(html({ botName: "  ", mode: "typing" })).toContain(
