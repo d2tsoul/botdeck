@@ -1535,6 +1535,45 @@ function buildSteps(ctx) {
         await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
         await testId(page, "composer-input").waitFor()
         const repliesBefore = await page.getByText(STUB_FINAL_TEXT).count()
+        const expectedReply =
+          "Batched reply: Batch before text one + Batch before text two + Batch before text three"
+        await page.evaluate((replyText) => {
+          const isVisible = (selector) => {
+            const el = document.querySelector(selector)
+            if (!el) return false
+            const rect = el.getBoundingClientRect()
+            return rect.width > 0 && rect.height > 0
+          }
+          const tracker = {
+            started: false,
+            stopped: false,
+            samples: 0,
+            gaps: [],
+          }
+          window.__batchBusyTracker = tracker
+          const tick = () => {
+            if (tracker.stopped) return
+            if (document.body.textContent?.includes(replyText)) {
+              tracker.stopped = true
+              return
+            }
+            const thinking = isVisible('[data-testid="bot-thinking"]')
+            const stop = isVisible('[data-testid="composer-stop"]')
+            if (!tracker.started) {
+              if (thinking || stop) {
+                tracker.started = true
+                tracker.samples++
+              }
+            } else {
+              tracker.samples++
+              if (!thinking && !stop) {
+                tracker.gaps.push({ t: Math.round(performance.now()) })
+              }
+            }
+            requestAnimationFrame(tick)
+          }
+          requestAnimationFrame(tick)
+        }, expectedReply)
         await send("Batch before text one", { viaEnter: true })
         await waitFor(
           async () =>
@@ -1544,12 +1583,33 @@ function buildSteps(ctx) {
           { timeoutMs: 5_000, what: 'bot-thinking indicator showing "Typing…"' }
         )
         await send("Batch before text two", { viaEnter: true })
-        await waitFor(
-          async () =>
-            (await page
-              .getByText("Batched reply: Batch before text one + Batch before text two")
-              .count()) >= 1,
-          { timeoutMs: 30_000, what: "one batched reply covering both messages" }
+        await send("Batch before text three", { viaEnter: true })
+        await waitFor(async () => (await page.getByText(expectedReply).count()) >= 1, {
+          timeoutMs: 30_000,
+          what: "one batched reply covering all three messages",
+        })
+        const tracker = await page.evaluate(() => {
+          const state = window.__batchBusyTracker
+          if (state) state.stopped = true
+          delete window.__batchBusyTracker
+          return state
+            ? {
+                started: state.started,
+                samples: state.samples,
+                gaps: state.gaps,
+              }
+            : null
+        })
+        assert(
+          tracker && tracker.started && tracker.samples > 0,
+          `expected rAF busy samples during batch-before-text, got ${JSON.stringify(tracker)}`
+        )
+        console.log(
+          `  [batch-before-text] samples=${tracker.samples}, gaps=${tracker.gaps.length}`
+        )
+        assert(
+          tracker.gaps.length === 0,
+          `typing dots and Stop disappeared for ${tracker.gaps.length} of ${tracker.samples} frames during batch-before-text`
         )
         await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
         const repliesAfter = await page.getByText(STUB_FINAL_TEXT).count()
