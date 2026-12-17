@@ -33,7 +33,7 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
-import { Transcript, UserMessage, type AgentLite } from "@/components/thread/transcript"
+import { Transcript, type AgentLite } from "@/components/thread/transcript"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1049,16 +1049,11 @@ function ChatSession({
           members={members}
           status={reattaching && chatStatus === "ready" ? "submitted" : chatStatus}
           isSquad={kind === "squad"}
+          pending={pendingSteers.map(pendingMessage)}
           pendingCount={pendingSteers.length}
           empty={<EmptyThread props={props} activeWorker={activeWorker} onPick={send} />}
           footer={
-            pendingSteers.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                {pendingSteers.map((queued) => (
-                  <UserMessage key={queued.id} message={pendingMessage(queued)} />
-                ))}
-              </div>
-            ) : installCard ? (
+            pendingSteers.length > 0 ? null : installCard ? (
               <HarnessInstallCard
                 key={installCard.harness}
                 harness={installCard.harness}

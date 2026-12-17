@@ -1836,7 +1836,8 @@ export function Transcript({
   isSquad,
   empty,
   footer,
-  pendingCount = 0,
+  pending = [],
+  pendingCount = pending.length,
   onLoadOlder,
 }: {
   messages: XirynMessage[]
@@ -1845,6 +1846,7 @@ export function Transcript({
   isSquad: boolean
   empty: React.ReactNode
   footer?: React.ReactNode
+  pending?: XirynMessage[]
   pendingCount?: number
   // Set while older messages are left to load
   onLoadOlder?: () => Promise<unknown>
@@ -1853,8 +1855,21 @@ export function Transcript({
   const busy = status === "submitted" || status === "streaming"
   const shown = React.useMemo(() => splitAtSteers(messages), [messages])
   const last = shown[shown.length - 1]
-  const dividers = timeDividers(shown)
-  const groupPositions = messageGroupPositions(shown, dividers, busy)
+  const all = React.useMemo(() => {
+    if (pending.length === 0) return shown
+    let end = shown.length
+    while (
+      end > 0 &&
+      shown[end - 1].role === "assistant" &&
+      !hasVisibleContent(shown[end - 1], busy && end - 1 === shown.length - 1)
+    ) {
+      end--
+    }
+    return [...shown.slice(0, end), ...pending]
+  }, [shown, pending, busy])
+  const visibleShownCount = all.length - pending.length
+  const dividers = timeDividers(all)
+  const groupPositions = messageGroupPositions(all, dividers, busy)
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
   const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
   const step = indicator ? workingStep(messages, shown, pendingCount) : null
@@ -1915,10 +1930,11 @@ export function Transcript({
       <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
-        {shown.map((message, index) => {
-          const threadDivider = threadDividerOf(message)
+        {all.map((message, index) => {
+          const isPending = index >= visibleShownCount
+          const threadDivider = isPending ? null : threadDividerOf(message)
           if (threadDivider) return <ThreadDivider key={message.id} {...threadDivider} />
-          const voiceMs = voiceCallDuration(message)
+          const voiceMs = isPending ? null : voiceCallDuration(message)
           const divider = dividers[index]
           const groupPosition = groupPositions[index]
           const body =
@@ -1927,12 +1943,14 @@ export function Transcript({
                 message={message}
                 groupPosition={groupPosition}
                 addressee={
-                  isSquad
+                  !isPending && isSquad
                     ? members.find((member) => member.id === message.metadata?.agentId)
                     : undefined
                 }
               />
-            ) : message.role === "assistant" ? (
+            ) : !isPending &&
+              message.role === "assistant" &&
+              hasVisibleContent(message, busy && message === last) ? (
               <AgentMessage
                 message={message}
                 members={members}
@@ -1942,8 +1960,9 @@ export function Transcript({
                 groupPosition={groupPosition}
               />
             ) : null
-          const anchor =
-            index === latestQuestionIndex
+          const anchor = isPending
+            ? undefined
+            : index === latestQuestionIndex
               ? "latest-question"
               : index === latestReplyIndex
                 ? "latest-reply"
@@ -1980,7 +1999,7 @@ export function Transcript({
             mode={indicator.mode}
             batchSize={batchSize}
             step={step}
-            scrollKey={`${shown.length}:${footer ? 1 : 0}:${batchSize}:${stepStatusLabel(step) ?? ""}`}
+            scrollKey={`${all.length}:${footer ? 1 : 0}:${batchSize}:${stepStatusLabel(step) ?? ""}`}
           />
         )}
       </ConversationContent>
