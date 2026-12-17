@@ -627,6 +627,111 @@ describe("pre-text message batching", () => {
     ])
     expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
   })
+
+  it("batches three quick messages at 0 / 300 / 600 ms into one reply across 20 iterations", async () => {
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 20; i++) {
+        const iterThreadId = current
+          .conn!.db.insert(schema.threads)
+          .values({ agentId })
+          .returning()
+          .get().id
+
+        const hold = gate()
+        const model = scriptedModel([
+          { parts: reply("aborted 1"), gate: hold.opened },
+          { parts: reply("aborted 2"), gate: hold.opened },
+          { parts: reply(`batched reply ${i}`), gate: hold.opened },
+        ])
+
+        const iterPost = (message: XirynMessage) =>
+          sendRoute(
+            new Request(`http://127.0.0.1:6796/api/threads/${iterThreadId}/turn`, {
+              method: "POST",
+              body: JSON.stringify({ message }),
+            }),
+            { params: Promise.resolve({ threadId: iterThreadId }) }
+          )
+
+        const iterPatch = (body: unknown) =>
+          steerRoute(
+            new Request(`http://127.0.0.1:6796/api/threads/${iterThreadId}/turn`, {
+              method: "PATCH",
+              body: JSON.stringify(body),
+            }),
+            { params: Promise.resolve({ threadId: iterThreadId }) }
+          )
+
+        const m1 = `i${i}-m1`
+        const m2 = `i${i}-m2`
+        const m3 = `i${i}-m3`
+
+        // t = 0 ms: first message via POST (don't await before scheduling m2/m3)
+        const p1 = iterPost(userMessage(m1, "one"))
+        // Exercise the startup window (m2 right after m1) as well as the
+        // 0 / 300 / 600 ms cadence, across PATCH+PATCH, PATCH+POST, and POST+POST.
+        const m2Delay = i % 4 === 0 ? 0 : 300
+        if (m2Delay > 0) await vi.advanceTimersByTimeAsync(m2Delay)
+
+        const m2ViaPost = i % 3 === 2
+        const m3ViaPost = i % 3 !== 0
+
+        const p2 = m2ViaPost
+          ? iterPost(userMessage(m2, "two"))
+          : iterPatch({ id: m2, text: "two" })
+
+        await vi.advanceTimersByTimeAsync(600 - m2Delay)
+        const p3 = m3ViaPost
+          ? iterPost(userMessage(m3, "three"))
+          : iterPatch({ id: m3, text: "three" })
+
+        const [res1, res2, res3] = await Promise.all([p1, p2, p3])
+        expect(res1.status, `iter ${i} POST m1`).toBe(200)
+        if (m2ViaPost) {
+          expect(res2.status, `iter ${i} POST m2`).toBe(200)
+        } else {
+          expect(res2.status, `iter ${i} PATCH m2`).toBe(202)
+          expect(await res2.json()).toEqual({ queued: true, id: m2, batched: true })
+        }
+        if (m3ViaPost) {
+          expect(res3.status, `iter ${i} POST m3`).toBe(200)
+        } else {
+          expect(res3.status, `iter ${i} PATCH m3`).toBe(202)
+          expect(await res3.json()).toEqual({ queued: true, id: m3, batched: true })
+        }
+
+        await waitForPendingBatch(iterThreadId)
+        const finalRun = getActiveRun(iterThreadId)
+        expect(finalRun, `iter ${i} active run`).toBeDefined()
+        expect(finalRun!.steerBuffer, `iter ${i} steerBuffer`).toEqual([])
+        hold.open()
+        await finalRun!.ended
+        await vi.advanceTimersByTimeAsync(0)
+
+        const finalPrompt = model.prompts.at(-1)!
+        const lastUser = finalPrompt.at(-1)!
+        expect(lastUser.role).toBe("user")
+        expect(promptText(lastUser), `iter ${i} final prompt`).toBe(
+          batchPrompt(["one", "two", "three"])
+        )
+
+        const saved = loadMessages(iterThreadId)
+        expect(
+          saved.map((m) => [m.role, m.id]),
+          `iter ${i} saved transcript`
+        ).toEqual([
+          ["user", m1],
+          ["user", m2],
+          ["user", m3],
+          ["assistant", expect.any(String)],
+        ])
+        expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe.skipIf(process.platform === "win32")("harness batching and debounce", () => {

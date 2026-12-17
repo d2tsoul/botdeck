@@ -365,6 +365,10 @@ type PendingBatch = {
   cancelled: boolean
   started: Promise<Run | null>
   listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>
+  // True once messages already in `messages` have been saved to SQLite
+  // (pre-text batch restarts). False for a brand-new `startTurn` before
+  // validation and `saveUserMessage()` run.
+  savedInDb: boolean
 }
 
 type LingeringHarness = {
@@ -618,6 +622,18 @@ function canPreTextBatch(run: Run | undefined): run is Run {
   )
 }
 
+function handoffPendingBatch(
+  threadId: string,
+  run: Run,
+  pendingBatch: PendingBatch | undefined
+) {
+  if (!pendingBatch) return
+  attachListeners(run, pendingBatch.listeners)
+  if (pendingBatches().get(threadId) === pendingBatch) {
+    pendingBatches().delete(threadId)
+  }
+}
+
 function enqueuePreTextBatch(
   threadId: string,
   userMessage: XirynMessage
@@ -625,7 +641,7 @@ function enqueuePreTextBatch(
   const existing = pendingBatches().get(threadId)
   if (existing && !existing.cancelled) {
     if (!existing.messages.some((m) => m.id === userMessage.id)) {
-      saveBatchUserMessage(threadId, userMessage)
+      if (existing.savedInDb) saveBatchUserMessage(threadId, userMessage)
       existing.messages.push(userMessage)
     }
     return existing
@@ -651,6 +667,7 @@ function enqueuePreTextBatch(
     cancelled: false,
     started: Promise.resolve(null),
     listeners: new Set(),
+    savedInDb: true,
   }
   pendingBatches().set(threadId, pending)
   run.controller.abort()
@@ -1966,632 +1983,708 @@ export async function startTurn({
         return restarted
       }
     }
-  }
-  // Asked first: from the check below until the run is registered nothing
-  // may wait, or two messages at once could both start a turn
-  const sight = await sightOf(loadMembers(loadThread(threadId)))
-  await drainLingeringHarness(threadId)
-  if (pendingBatch?.cancelled) {
-    throw new TurnError("Turn was stopped.", 409)
-  }
-  if (getActiveRun(threadId)) {
-    throw new TurnError("An agent is already working in this thread.", 409)
+    if (active) {
+      throw new TurnError("An agent is already working in this thread.", 409)
+    }
   }
 
-  const thread = loadThread(threadId)
-  const members = loadMembers(thread)
-  const first = members.find((member) => member.id === agentId) ?? members[0]
-  if (!first) throw new TurnError("This thread has no agents left in it.", 410)
-
-  const capabilities: Capabilities = {
-    workstation: isWorkstationConfigured(),
-    // Search works without Firecrawl too (Exa MCP), so web tools are always on
-    web: true,
-    channel,
-    routine: routine?.name,
-  }
-
-  // The person's message is on disk before the agent starts
   const quote = quoteOf(message)
-  const userMessage: XirynMessage = {
+  const buildUserMessage = (
+    targetThread: ReturnType<typeof loadThread>,
+    targetFirst: Agent
+  ): XirynMessage => ({
     ...message,
     role: "user",
     metadata: {
-      ...(thread.squad && { agentId: first.id }),
+      ...(targetThread.squad && { agentId: targetFirst.id }),
       ...(channel === "telegram" && { via: "telegram" as const }),
       ...(routine && { routine }),
       ...(message.metadata?.handback && { handback: message.metadata.handback }),
       ...(message.metadata?.vault && { vault: message.metadata.vault }),
       ...(quote && { quote }),
     },
-  }
-  const currentBatch = () =>
-    pendingBatch
-      ? [...pendingBatch.messages]
-      : batchMessages
-        ? [...batchMessages]
-        : [userMessage]
-  const prompt = textOf(userMessage)
-  const saveUserMessage = () => {
-    if (batchMessages) return
-    db.transaction((tx) => {
-      saveMessage(threadId, userMessage, new Date(), tx)
-      if (settledSteerIds && settledSteerIds.length > 0) {
-        tx.delete(pendingSteers).where(inArray(pendingSteers.id, settledSteerIds)).run()
-      }
-      tx.update(threads)
-        .set({
-          title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
-          preview: prompt.slice(0, 140),
-          activeAt: new Date(),
-        })
-        .where(eq(threads.id, threadId))
-        .run()
+  })
+
+  // Register a pending batch synchronously before any await (`sightOf`,
+  // `drainLingeringHarness`, `harnessAuthStatus`) so a quick second message
+  // arriving during startup joins this turn instead of getting 409.
+  const initialThread = loadThread(threadId)
+  const initialMembers = loadMembers(initialThread)
+  const initialFirst =
+    initialMembers.find((member) => member.id === agentId) ?? initialMembers[0]
+  if (!initialFirst) throw new TurnError("This thread has no agents left in it.", 410)
+
+  let resolveOwnPending: ((run: Run | null) => void) | undefined
+  let ownPending: PendingBatch | undefined
+  if (!pendingBatch) {
+    const requestedModel = model?.trim() || null
+    const started = new Promise<Run | null>((resolve) => {
+      resolveOwnPending = resolve
     })
-    // The person took the desktop back: the phone link has done its job
-    if (userMessage.metadata?.handback) void closeTakeoverLink(first.id)
-  }
-  // Where this thread lives in the app, for notifications
-  const href = thread.squadId
-    ? `/s/${thread.squadId}/${threadId}`
-    : `/a/${first.id}/${threadId}`
-
-  const requestedModel = model?.trim() || null
-  // Leftover steering continues with the same agent, model and effort
-  const next: Run["next"] = {
-    agentId: first.id,
-    model: requestedModel,
-    effort: effort ?? null,
-  }
-  // Only the agent answering first runs on the composer's pick
-  const modelOf = (agent: Agent) =>
-    requestedModel && agent.id === first.id ? requestedModel : agent.model
-
-  const harness = resolveHarness({ model: modelOf(first) })
-  if (harness) {
-    const simulatedMissing = isHarnessSimulatedMissing(harness.harness)
-    const simulatedSignedOut =
-      !simulatedMissing && isHarnessSimulatedSignedOut(harness.harness)
-    const binaryPath = simulatedMissing ? null : findHarnessBinary(harness.harness)
-    if (!binaryPath && !simulatedSignedOut) {
-      throw new TurnError(
-        `The \`${harness.harness}\` CLI isn't installed.`,
-        428,
-        harness.harness
-      )
-    }
-    const auth = await harnessAuthStatus(harness.harness, { binaryPath })
-    if (!auth.signedIn) {
-      throw new TurnError(
-        `Sign in to ${HARNESS_INSTALL_INFO[harness.harness].name} to continue.`,
-        428,
-        undefined,
-        harness.harness
-      )
-    }
-    if (pendingBatch?.cancelled) {
-      throw new TurnError("Turn was stopped.", 409)
-    }
-    // Claude Code and Antigravity can't resume each other's sessions
-    const savedHarness = resolveHarness(first)?.harness
-    const sameHarness = !requestedModel || savedHarness === harness.harness
-    const batch = currentBatch()
-    const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
-    const harnessImages = batch.flatMap(attachedPictures)
-    const sessionId =
-      overrideExternalSessionId !== undefined
-        ? overrideExternalSessionId
-        : sameHarness
-          ? thread.externalSessionId
-          : null
-    saveUserMessage()
-    if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
-      pendingBatches().delete(threadId)
-    }
-    return startHarnessRun({
-      threadId,
-      agent: first,
-      harness,
-      prompt: harnessPrompt,
-      images: harnessImages,
-      externalSessionId: sessionId,
-      href,
+    ownPending = {
+      messages: [buildUserMessage(initialThread, initialFirst)],
+      next: {
+        agentId: initialFirst.id,
+        model: requestedModel,
+        effort: effort ?? null,
+      },
       channel,
-      effort: effort ?? null,
-      next,
-      batch,
       routine,
-    })
-  }
-
-  // Fail before anything is saved when the model can't be reached
-  const specFor = (agent: Agent) => {
-    const spec = resolveModelSpec(modelOf(agent))
-    if (!spec) {
-      throw new TurnError(
-        "No model is configured. Add a provider key to .env or open Settings → Providers."
-      )
+      externalSessionId: initialThread.externalSessionId,
+      cancelled: false,
+      started,
+      listeners: new Set(),
+      savedInDb: false,
     }
-    return spec
+    pendingBatches().set(threadId, ownPending)
   }
-  const firstSpec = specFor(first)
-  // A monthly budget holds turns on paid models once it's spent
-  const blocked = budgetBlock(firstSpec)
-  if (blocked) throw new TurnError(blocked, 402)
-  const firstModel = (() => {
-    try {
-      return createModel(firstSpec)
-    } catch (error) {
-      throw new TurnError(error instanceof Error ? error.message : String(error))
-    }
-  })()
-
-  const batch = currentBatch()
-  saveUserMessage()
-  if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
-    pendingBatches().delete(threadId)
-  }
-
-  const history = loadMessages(threadId)
-
-  /* Delegation: whoever holds the turn owns the tools and the prompt */
-  let current = first
-  const held = [first.id]
-  let brief: string | undefined
-  const attention = (
-    type: "takeover" | "payment" | "secret",
-    agent: Agent,
-    reason: string
-  ) =>
-    emit({
-      type,
-      threadId,
-      href,
-      name: agent.name,
-      glyph: agent.glyph,
-      via: channel,
-      reason,
-    })
-  // Loaded lazily: the bridge itself depends on this module
-  const bridge = () => import("@/lib/telegram/bridge")
-  const telegramFailed = (error: unknown) =>
-    console.error("[xiryn] telegram: notice failed:", error)
-
-  const env: ToolEnv = {
-    current: () => current,
-    threadId,
-    sourceMessageId: userMessage.id,
-    onTakeoverRequested: async (agent, reason) => {
-      attention("takeover", agent, reason)
-      const { notifyTakeover } = await bridge()
-      await notifyTakeover({ agent, threadId, squadId: thread.squadId, reason }).catch(
-        telegramFailed
-      )
-    },
-    onApprovalRequested: async (agent, approval, methods) => {
-      attention(
-        "payment",
-        agent,
-        `Wants to pay ${approval.amount} to ${approval.merchant}: ${approval.purpose ?? ""}`.trim()
-      )
-      const { notifyPayment } = await bridge()
-      await notifyPayment({ agent, squadId: thread.squadId, approval, methods }).catch(
-        telegramFailed
-      )
-    },
-    onSecretRequested: async (agent, request) => {
-      attention("secret", agent, request.reason)
-      const { notifySecret } = await bridge()
-      await notifySecret({ agent, threadId, squadId: thread.squadId, request }).catch(
-        telegramFailed
-      )
-    },
-  }
-
-  const squadContext = (agent: Agent) =>
-    thread.squad
-      ? {
-          squad: thread.squad as Squad,
-          members,
-          delegatedFrom: held.filter((id) => id !== agent.id),
-          brief,
-        }
-      : undefined
-
-  const capabilitiesFor = (agent: Agent): Capabilities => ({
-    ...capabilities,
-    sight: sight.get(agent.id) ?? true,
-  })
-
-  const run = createRun(threadId, next, { batch, channel, routine })
-
-  // Accumulated across steps so stopped and failed turns are still metered.
-  // Priced call by call, at the rate of whichever model made the call: a
-  // squad can hand the turn to an agent on another model, and a bot can
-  // message one on another model.
-  const usage = createUsageMeter(getCustomPrices())
-  let activeSpec = firstSpec
-  const addUsage = (step: LanguageModelUsage, spec = activeSpec) => usage.add(step, spec)
-  // One counter for the whole turn, messages sent by recipients included
-  const messenger = createMessenger({
-    channel,
-    addUsage,
-    abortSignal: run.controller.signal,
-    describeError,
-  })
-
-  const tools: ToolSet = {
-    ...(capabilities.workstation
-      ? { ...createWorkstationTools(env), ...createVaultTools(env) }
-      : {}),
-    ...createMemoryTools(env),
-    ...(capabilities.web ? createWebTools() : {}),
-    // A routine's own runs don't schedule more routines
-    ...(routine ? {} : createRoutineTools(env)),
-    ...createIssueTools(env),
-    ...(thread.squad
-      ? createDelegateTool((targetId, handoverBrief) => {
-          const target = members.find((member) => member.id === targetId)
-          if (!target) throw new Error("No agent in this squad has that id.")
-          if (held.includes(target.id)) {
-            throw new Error(
-              `${target.name} already had this request. Handle it yourself.`
-            )
-          }
-          // Validate the target's model now, so a broken config fails the call
-          createModel(specFor(target))
-          current = target
-          held.push(target.id)
-          brief = handoverBrief
-          return { agentId: target.id, name: target.name }
-        })
-      : {}),
-    ...createMessageBotTool((to, text) => messenger.send(current, to, text)),
-  }
-  const blindTools = Object.keys(tools).filter((name) => !SIGHT_TOOLS.includes(name))
-  const toolsFor = (agent: Agent) =>
-    sight.get(agent.id) === false ? blindTools : Object.keys(tools)
-
-  emit({
-    type: "turn-started",
-    threadId,
-    href,
-    name: first.name,
-    glyph: first.glyph,
-    via: channel,
-  })
-
-  let failure: string | null = null
-  let appliedAgentId = first.id
-  const maxSteps = getMaxSteps()
-
-  // Steering read so far: before which step, and the message it became at
-  // which point of the step history (which only ever grows at the end)
-  const steered: { step: number; at: number; steers: Steer[]; message: ModelMessage }[] =
-    []
-  const withSteering = (stepMessages: ModelMessage[]) => {
-    if (steered.length === 0) return stepMessages
-    const out = [...stepMessages]
-    steered.forEach((entry, offset) => out.splice(entry.at + offset, 0, entry.message))
-    return out
-  }
+  const activePending = pendingBatch ?? ownPending
+  let ownRun: Run | null = null
 
   try {
-    const modelHistory = collapseBatchForModel(history, batch)
-    const initialMessages = await convertToModelMessages(
-      inlineUploads(
-        splitSteers(
-          pruneScreens(frameQuotes(frameRoutineRuns(modelHistory.filter(isModelInput))))
-        )
-      ),
-      { tools, ignoreIncompleteToolCalls: true }
-    )
-    const feedback = reactionFeedback(threadId)
-    if (feedback) markReactionsReported(threadId)
-    const instructionsFor = (agent: Agent, suffix = "") =>
-      [buildInstructions(agent, capabilitiesFor(agent), squadContext(agent)), feedback]
-        .filter(Boolean)
-        .join("\n\n") + suffix
+    // Asked first: from the check below until the run is registered nothing
+    // may wait, or two messages at once could both start a turn
+    const sight = await sightOf(initialMembers)
+    await drainLingeringHarness(threadId)
+    if (activePending?.cancelled) {
+      throw new TurnError("Turn was stopped.", 409)
+    }
+    if (getActiveRun(threadId)) {
+      throw new TurnError("An agent is already working in this thread.", 409)
+    }
 
-    const result = streamText({
-      model: firstModel,
-      instructions: instructionsFor(first),
-      messages: forProvider(firstSpec, initialMessages),
-      tools,
-      activeTools: toolsFor(first),
-      ...effortProviderOptions(firstSpec, effort),
-      // The turn also ends when the agent needs the person: its screen,
-      // a payment decision or a detail only they have
-      stopWhen: [
-        isStepCount(maxSteps),
-        hasToolCall("request_takeover"),
-        hasToolCall("request_payment_approval"),
-        hasToolCall("request_secret"),
-      ],
-      abortSignal: run.controller.signal,
-      prepareStep: ({ messages: stepMessages, stepNumber }) => {
-        // The last step answers instead of acting, so a long task always
-        // ends with what was found and what's left
-        const lastStep = stepNumber === maxSteps - 1
-        const delegated = current.id !== appliedAgentId
-        if (delegated) activeSpec = specFor(current)
-        // What the person sent meanwhile is read before this step, and stays
-        // in the history of every step after it
-        const steers = run.steers.splice(0)
-        if (steers.length > 0) {
-          markSteersRead(steers)
-          const { images } = joinSteers(steers)
-          const text = batchPrompt(steers.map((steer) => steer.text).filter(Boolean))
-          steered.push({
-            step: stepNumber,
-            at: stepMessages.length,
-            steers,
-            message: {
-              role: "user",
-              content: [
-                { type: "text", text: steerPrompt(text) },
-                ...images.flatMap((image) => {
-                  const url = uploadDataUrl(image)
-                  return url
-                    ? [
-                        {
-                          type: "file" as const,
-                          mediaType: image.mediaType,
-                          data: new URL(url),
-                        },
-                      ]
-                    : []
-                }),
-              ],
-            },
+    const thread = loadThread(threadId)
+    const members = loadMembers(thread)
+    const first = members.find((member) => member.id === agentId) ?? members[0]
+    if (!first) throw new TurnError("This thread has no agents left in it.", 410)
+
+    const capabilities: Capabilities = {
+      workstation: isWorkstationConfigured(),
+      // Search works without Firecrawl too (Exa MCP), so web tools are always on
+      web: true,
+      channel,
+      routine: routine?.name,
+    }
+
+    // The person's message is on disk before the agent starts
+    const userMessage = buildUserMessage(thread, first)
+    const currentBatch = () =>
+      activePending
+        ? [...activePending.messages]
+        : batchMessages
+          ? [...batchMessages]
+          : [userMessage]
+    const prompt = textOf(userMessage)
+    const saveUserMessage = (batchToSave: readonly XirynMessage[]) => {
+      if (batchMessages) return
+      const lastPrompt = textOf(batchToSave[batchToSave.length - 1] ?? userMessage)
+      const now = Date.now()
+      db.transaction((tx) => {
+        batchToSave.forEach((msg, index) => {
+          saveMessage(threadId, msg, new Date(now + index), tx)
+        })
+        if (settledSteerIds && settledSteerIds.length > 0) {
+          tx.delete(pendingSteers).where(inArray(pendingSteers.id, settledSteerIds)).run()
+        }
+        tx.update(threads)
+          .set({
+            title: thread.title ?? (prompt.slice(0, 80) || "Untitled"),
+            preview: lastPrompt.slice(0, 140),
+            activeAt: new Date(now + Math.max(0, batchToSave.length - 1)),
           })
-        }
-        // Long tool loops resend everything each step; keep it lean
-        const compacted = forProvider(
-          activeSpec,
-          compactContext(withSteering(stepMessages))
+          .where(eq(threads.id, threadId))
+          .run()
+      })
+      if (activePending) activePending.savedInDb = true
+      // The person took the desktop back: the phone link has done its job
+      if (userMessage.metadata?.handback) void closeTakeoverLink(first.id)
+    }
+    // Where this thread lives in the app, for notifications
+    const href = thread.squadId
+      ? `/s/${thread.squadId}/${threadId}`
+      : `/a/${first.id}/${threadId}`
+
+    const requestedModel = model?.trim() || null
+    // Leftover steering continues with the same agent, model and effort
+    const next: Run["next"] = {
+      agentId: first.id,
+      model: requestedModel,
+      effort: effort ?? null,
+    }
+    // Only the agent answering first runs on the composer's pick
+    const modelOf = (agent: Agent) =>
+      requestedModel && agent.id === first.id ? requestedModel : agent.model
+
+    const harness = resolveHarness({ model: modelOf(first) })
+    if (harness) {
+      const simulatedMissing = isHarnessSimulatedMissing(harness.harness)
+      const simulatedSignedOut =
+        !simulatedMissing && isHarnessSimulatedSignedOut(harness.harness)
+      const binaryPath = simulatedMissing ? null : findHarnessBinary(harness.harness)
+      if (!binaryPath && !simulatedSignedOut) {
+        throw new TurnError(
+          `The \`${harness.harness}\` CLI isn't installed.`,
+          428,
+          harness.harness
         )
-        // Whoever holds the turn gets the tools their model can use
-        const activeTools = toolsFor(current)
-        if (!delegated && !lastStep) return { messages: compacted, activeTools }
-        appliedAgentId = current.id
-        return {
-          messages: compacted,
-          activeTools,
-          // After a delegation the next step runs as the new agent, on its model
-          ...(delegated && { model: createModel(specFor(current)) }),
-          instructions: instructionsFor(current, lastStep ? LAST_STEP : ""),
-          ...(lastStep && answerOnly(activeSpec)),
-        }
+      }
+      const auth = await harnessAuthStatus(harness.harness, { binaryPath })
+      if (!auth.signedIn) {
+        throw new TurnError(
+          `Sign in to ${HARNESS_INSTALL_INFO[harness.harness].name} to continue.`,
+          428,
+          undefined,
+          harness.harness
+        )
+      }
+      if (activePending?.cancelled) {
+        throw new TurnError("Turn was stopped.", 409)
+      }
+      // Claude Code and Antigravity can't resume each other's sessions
+      const savedHarness = resolveHarness(first)?.harness
+      const sameHarness = !requestedModel || savedHarness === harness.harness
+      const batch = currentBatch()
+      const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
+      const harnessImages = batch.flatMap(attachedPictures)
+      const sessionId =
+        overrideExternalSessionId !== undefined
+          ? overrideExternalSessionId
+          : sameHarness
+            ? thread.externalSessionId
+            : null
+      saveUserMessage(batch)
+      const run = startHarnessRun({
+        threadId,
+        agent: first,
+        harness,
+        prompt: harnessPrompt,
+        images: harnessImages,
+        externalSessionId: sessionId,
+        href,
+        channel,
+        effort: effort ?? null,
+        next,
+        batch,
+        routine,
+        pendingBatch: activePending,
+      })
+      ownRun = run
+      return run
+    }
+
+    // Fail before anything is saved when the model can't be reached
+    const specFor = (agent: Agent) => {
+      const spec = resolveModelSpec(modelOf(agent))
+      if (!spec) {
+        throw new TurnError(
+          "No model is configured. Add a provider key to .env or open Settings → Providers."
+        )
+      }
+      return spec
+    }
+    const firstSpec = specFor(first)
+    // A monthly budget holds turns on paid models once it's spent
+    const blocked = budgetBlock(firstSpec)
+    if (blocked) throw new TurnError(blocked, 402)
+    const firstModel = (() => {
+      try {
+        return createModel(firstSpec)
+      } catch (error) {
+        throw new TurnError(error instanceof Error ? error.message : String(error))
+      }
+    })()
+
+    const batch = currentBatch()
+    const latestMessageId = batch[batch.length - 1]?.id ?? userMessage.id
+    saveUserMessage(batch)
+
+    const history = loadMessages(threadId)
+
+    /* Delegation: whoever holds the turn owns the tools and the prompt */
+    let current = first
+    const held = [first.id]
+    let brief: string | undefined
+    const attention = (
+      type: "takeover" | "payment" | "secret",
+      agent: Agent,
+      reason: string
+    ) =>
+      emit({
+        type,
+        threadId,
+        href,
+        name: agent.name,
+        glyph: agent.glyph,
+        via: channel,
+        reason,
+      })
+    // Loaded lazily: the bridge itself depends on this module
+    const bridge = () => import("@/lib/telegram/bridge")
+    const telegramFailed = (error: unknown) =>
+      console.error("[xiryn] telegram: notice failed:", error)
+
+    const env: ToolEnv = {
+      current: () => current,
+      threadId,
+      sourceMessageId: latestMessageId,
+      onTakeoverRequested: async (agent, reason) => {
+        attention("takeover", agent, reason)
+        const { notifyTakeover } = await bridge()
+        await notifyTakeover({ agent, threadId, squadId: thread.squadId, reason }).catch(
+          telegramFailed
+        )
       },
-      // Counted per model call, so a turn stopped mid-tool is still metered
-      onLanguageModelCallEnd: (call) => addUsage(call.usage),
-      onStepEnd: (step) => {
-        usage.steps++
-        usage.toolCalls += step.toolCalls.length
+      onApprovalRequested: async (agent, approval, methods) => {
+        attention(
+          "payment",
+          agent,
+          `Wants to pay ${approval.amount} to ${approval.merchant}: ${approval.purpose ?? ""}`.trim()
+        )
+        const { notifyPayment } = await bridge()
+        await notifyPayment({ agent, squadId: thread.squadId, approval, methods }).catch(
+          telegramFailed
+        )
       },
-      onError: ({ error }) => {
-        failure = describeError(error, activeSpec)
-        console.error(`[xiryn] turn failed in thread ${threadId}:`, error)
+      onSecretRequested: async (agent, request) => {
+        attention("secret", agent, request.reason)
+        const { notifySecret } = await bridge()
+        await notifySecret({ agent, threadId, squadId: thread.squadId, request }).catch(
+          telegramFailed
+        )
       },
+    }
+
+    const squadContext = (agent: Agent) =>
+      thread.squad
+        ? {
+            squad: thread.squad as Squad,
+            members,
+            delegatedFrom: held.filter((id) => id !== agent.id),
+            brief,
+          }
+        : undefined
+
+    const capabilitiesFor = (agent: Agent): Capabilities => ({
+      ...capabilities,
+      sight: sight.get(agent.id) ?? true,
     })
 
-    const answered = answerIfSilent(result, (responseMessages) => {
-      if (failure || run.controller.signal.aborted) return null
-      return streamText({
-        model: createModel(activeSpec),
-        instructions: instructionsFor(current, NO_ANSWER),
-        messages: forProvider(
-          activeSpec,
-          compactContext([
-            ...initialMessages,
-            ...responseMessages,
-            // Only the model sees this; it isn't saved to the thread
-            { role: "user", content: "Reply with your answer now." },
-          ])
+    const run = createRun(threadId, next, { batch, channel, routine })
+    ownRun = run
+    handoffPendingBatch(threadId, run, activePending)
+
+    // Accumulated across steps so stopped and failed turns are still metered.
+    // Priced call by call, at the rate of whichever model made the call: a
+    // squad can hand the turn to an agent on another model, and a bot can
+    // message one on another model.
+    const usage = createUsageMeter(getCustomPrices())
+    let activeSpec = firstSpec
+    const addUsage = (step: LanguageModelUsage, spec = activeSpec) =>
+      usage.add(step, spec)
+    // One counter for the whole turn, messages sent by recipients included
+    const messenger = createMessenger({
+      channel,
+      addUsage,
+      abortSignal: run.controller.signal,
+      describeError,
+    })
+
+    const tools: ToolSet = {
+      ...(capabilities.workstation
+        ? { ...createWorkstationTools(env), ...createVaultTools(env) }
+        : {}),
+      ...createMemoryTools(env),
+      ...(capabilities.web ? createWebTools() : {}),
+      // A routine's own runs don't schedule more routines
+      ...(routine ? {} : createRoutineTools(env)),
+      ...createIssueTools(env),
+      ...(thread.squad
+        ? createDelegateTool((targetId, handoverBrief) => {
+            const target = members.find((member) => member.id === targetId)
+            if (!target) throw new Error("No agent in this squad has that id.")
+            if (held.includes(target.id)) {
+              throw new Error(
+                `${target.name} already had this request. Handle it yourself.`
+              )
+            }
+            // Validate the target's model now, so a broken config fails the call
+            createModel(specFor(target))
+            current = target
+            held.push(target.id)
+            brief = handoverBrief
+            return { agentId: target.id, name: target.name }
+          })
+        : {}),
+      ...createMessageBotTool((to, text) => messenger.send(current, to, text)),
+    }
+    const blindTools = Object.keys(tools).filter((name) => !SIGHT_TOOLS.includes(name))
+    const toolsFor = (agent: Agent) =>
+      sight.get(agent.id) === false ? blindTools : Object.keys(tools)
+
+    emit({
+      type: "turn-started",
+      threadId,
+      href,
+      name: first.name,
+      glyph: first.glyph,
+      via: channel,
+    })
+
+    let failure: string | null = null
+    let appliedAgentId = first.id
+    const maxSteps = getMaxSteps()
+
+    // Steering read so far: before which step, and the message it became at
+    // which point of the step history (which only ever grows at the end)
+    const steered: {
+      step: number
+      at: number
+      steers: Steer[]
+      message: ModelMessage
+    }[] = []
+    const withSteering = (stepMessages: ModelMessage[]) => {
+      if (steered.length === 0) return stepMessages
+      const out = [...stepMessages]
+      steered.forEach((entry, offset) => out.splice(entry.at + offset, 0, entry.message))
+      return out
+    }
+
+    try {
+      const modelHistory = collapseBatchForModel(history, batch)
+      const initialMessages = await convertToModelMessages(
+        inlineUploads(
+          splitSteers(
+            pruneScreens(frameQuotes(frameRoutineRuns(modelHistory.filter(isModelInput))))
+          )
         ),
+        { tools, ignoreIncompleteToolCalls: true }
+      )
+      if (run.batchReplaced || run.controller.signal.aborted) {
+        settleSteers(run)
+        finish(run)
+        return run
+      }
+      const feedback = reactionFeedback(threadId)
+      if (feedback) markReactionsReported(threadId)
+      const instructionsFor = (agent: Agent, suffix = "") =>
+        [buildInstructions(agent, capabilitiesFor(agent), squadContext(agent)), feedback]
+          .filter(Boolean)
+          .join("\n\n") + suffix
+
+      const result = streamText({
+        model: firstModel,
+        instructions: instructionsFor(first),
+        messages: forProvider(firstSpec, initialMessages),
         tools,
-        ...answerOnly(activeSpec),
+        activeTools: toolsFor(first),
+        ...effortProviderOptions(firstSpec, effort),
+        // The turn also ends when the agent needs the person: its screen,
+        // a payment decision or a detail only they have
+        stopWhen: [
+          isStepCount(maxSteps),
+          hasToolCall("request_takeover"),
+          hasToolCall("request_payment_approval"),
+          hasToolCall("request_secret"),
+        ],
         abortSignal: run.controller.signal,
+        prepareStep: ({ messages: stepMessages, stepNumber }) => {
+          // The last step answers instead of acting, so a long task always
+          // ends with what was found and what's left
+          const lastStep = stepNumber === maxSteps - 1
+          const delegated = current.id !== appliedAgentId
+          if (delegated) activeSpec = specFor(current)
+          // What the person sent meanwhile is read before this step, and stays
+          // in the history of every step after it
+          const steers = run.steers.splice(0)
+          if (steers.length > 0) {
+            markSteersRead(steers)
+            const { images } = joinSteers(steers)
+            const text = batchPrompt(steers.map((steer) => steer.text).filter(Boolean))
+            steered.push({
+              step: stepNumber,
+              at: stepMessages.length,
+              steers,
+              message: {
+                role: "user",
+                content: [
+                  { type: "text", text: steerPrompt(text) },
+                  ...images.flatMap((image) => {
+                    const url = uploadDataUrl(image)
+                    return url
+                      ? [
+                          {
+                            type: "file" as const,
+                            mediaType: image.mediaType,
+                            data: new URL(url),
+                          },
+                        ]
+                      : []
+                  }),
+                ],
+              },
+            })
+          }
+          // Long tool loops resend everything each step; keep it lean
+          const compacted = forProvider(
+            activeSpec,
+            compactContext(withSteering(stepMessages))
+          )
+          // Whoever holds the turn gets the tools their model can use
+          const activeTools = toolsFor(current)
+          if (!delegated && !lastStep) return { messages: compacted, activeTools }
+          appliedAgentId = current.id
+          return {
+            messages: compacted,
+            activeTools,
+            // After a delegation the next step runs as the new agent, on its model
+            ...(delegated && { model: createModel(specFor(current)) }),
+            instructions: instructionsFor(current, lastStep ? LAST_STEP : ""),
+            ...(lastStep && answerOnly(activeSpec)),
+          }
+        },
+        // Counted per model call, so a turn stopped mid-tool is still metered
         onLanguageModelCallEnd: (call) => addUsage(call.usage),
-        onStepEnd: () => {
+        onStepEnd: (step) => {
           usage.steps++
+          usage.toolCalls += step.toolCalls.length
         },
         onError: ({ error }) => {
           failure = describeError(error, activeSpec)
           console.error(`[xiryn] turn failed in thread ${threadId}:`, error)
         },
       })
-    })
 
-    const stream = toUIMessageStream<ToolSet, XirynMessage>({
-      stream: answered,
-      originalMessages: history,
-      generateMessageId: () => nanoid(),
-      messageMetadata: ({ part }) => {
-        if (part.type === "start") return { agentId: first.id, model: firstSpec }
-        if (part.type === "finish") {
-          return {
-            agentId: first.id,
-            model: firstSpec,
-            usage: { input: usage.input, output: usage.output, cached: usage.cached },
-            cost: usage.cost,
-            durationMs: Date.now() - run.startedAt,
-          }
-        }
-        return undefined
-      },
-      onError: (error) => describeError(error, activeSpec),
-      onEnd: ({ responseMessage, isAborted }) => {
-        if (run.batchReplaced) return
-        const durationMs = Date.now() - run.startedAt
-        const reply = {
-          ...responseMessage,
-          // A model that wrote ```ghost-task blocks instead of calling
-          // issue_create still gets real issues and task cards
-          parts: placeSteers(responseMessage.parts, steered).map((part) =>
-            part.type === "text" && part.text.includes("```")
-              ? { ...part, text: createIssuesFromReplyText(part.text, current.id).text }
-              : part
+      const answered = answerIfSilent(result, (responseMessages) => {
+        if (failure || run.controller.signal.aborted) return null
+        return streamText({
+          model: createModel(activeSpec),
+          instructions: instructionsFor(current, NO_ANSWER),
+          messages: forProvider(
+            activeSpec,
+            compactContext([
+              ...initialMessages,
+              ...responseMessages,
+              // Only the model sees this; it isn't saved to the thread
+              { role: "user", content: "Reply with your answer now." },
+            ])
           ),
-          metadata: {
-            ...responseMessage.metadata,
-            agentId: first.id,
-            model: firstSpec,
-            usage: { input: usage.input, output: usage.output, cached: usage.cached },
-            cost: usage.cost,
-            durationMs,
+          tools,
+          ...answerOnly(activeSpec),
+          abortSignal: run.controller.signal,
+          onLanguageModelCallEnd: (call) => addUsage(call.usage),
+          onStepEnd: () => {
+            usage.steps++
           },
-        } as XirynMessage
+          onError: ({ error }) => {
+            failure = describeError(error, activeSpec)
+            console.error(`[xiryn] turn failed in thread ${threadId}:`, error)
+          },
+        })
+      })
 
-        const savedReplyId =
-          reply.parts.length > 0 ? saveReply(threadId, trimActionScreens(reply)) : null
-
-        const replyPlainText = textOf(reply)
-        const preview = previewText(replyPlainText, 140)
-        db.update(threads)
-          .set({
-            activeAt: new Date(),
-            ...(preview && { preview }),
-          })
-          .where(eq(threads.id, threadId))
-          .run()
-
-        const turnStatus = failure ? "failed" : isAborted ? "stopped" : "completed"
-        db.insert(turns)
-          .values({
-            // Shares the run's id, so a routine's history can find it
-            id: run.id,
-            threadId,
-            agentId: first.id,
-            model: firstSpec,
-            inputTokens: usage.input,
-            outputTokens: usage.output,
-            reasoningTokens: usage.reasoning,
-            cachedTokens: usage.cached,
-            steps: usage.steps,
-            toolCalls: usage.toolCalls,
-            durationMs,
-            costMicros: usage.cost === null ? null : toMicros(usage.cost),
-            status: turnStatus,
-            error: failure,
-          })
-          .run()
-
-        // Tell the person, wherever they are. Stopping a turn yourself needs
-        // no news, and a hand-off has already sent its own.
-        const handedOver = reply.parts.some((part) =>
-          [
-            "tool-request_takeover",
-            "tool-request_payment_approval",
-            "tool-request_secret",
-          ].includes(part.type)
-        )
-        if (!isAborted && !handedOver) {
-          emit({
-            type: "turn-finished",
-            threadId,
-            href,
-            name: current.name,
-            glyph: current.glyph,
-            via: channel,
-            preview: previewText(
-              reply.parts
-                .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                .join("\n\n")
-            ),
-            ok: !failure,
-            ...(failure && { error: failure }),
-            durationMs,
-            model: firstSpec,
-          })
-          if (channel !== "telegram") {
-            import("@/lib/telegram/bridge")
-              .then(({ notifyFinished }) =>
-                notifyFinished({
-                  name: current.name,
-                  agentId: current.id,
-                  squadId: thread.squadId,
-                  threadId,
-                  // Line breaks kept, so tables and lists format on Telegram
-                  reply: reply.parts
-                    .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                    .join("\n\n")
-                    .trim(),
-                  error: failure,
-                  durationMs,
-                  always: !!routine,
-                })
-              )
-              .catch((error) =>
-                console.error("[xiryn] telegram: finished notice failed:", error)
-              )
-          }
-        }
-
-        // Background memory learning: fire-and-forget so the reply never waits
-        const userPlainText = batch.map(textOf).filter(Boolean).join("\n")
-        if (
-          turnStatus === "completed" &&
-          !run.batchReplaced &&
-          savedReplyId &&
-          replyPlainText.length > 0
-        ) {
-          void learnFromTurn({
-            threadId,
-            agentId: current.id,
-            sourceMessageId: userMessage.id,
-            userText: userPlainText,
-            replyText: replyPlainText,
-            modelSpec: firstSpec,
-            via: channel,
-            turnStatus,
-            batchReplaced: run.batchReplaced,
-            onMemorySaved: (saved) => {
-              appendMemorySavedPart(savedReplyId, saved)
-            },
-          }).catch((error) => {
-            console.error(`[xiryn] memory learning failed in thread ${threadId}:`, error)
-          })
-        }
-      },
-    })
-
-    // Drain the stream in the background, whoever is (or isn't) listening
-    void (async () => {
-      const reader = stream.getReader()
-      // Steering shows in the reply right before the step that read it
-      let stepsStarted = 0
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (run.batchReplaced) continue
-          if (value.type === "start-step") {
-            for (const entry of steered) {
-              if (entry.step !== stepsStarted) continue
-              for (const steer of entry.steers) publish(run, steerPart(steer))
+      const stream = toUIMessageStream<ToolSet, XirynMessage>({
+        stream: answered,
+        originalMessages: history,
+        generateMessageId: () => nanoid(),
+        messageMetadata: ({ part }) => {
+          if (part.type === "start") return { agentId: first.id, model: firstSpec }
+          if (part.type === "finish") {
+            return {
+              agentId: first.id,
+              model: firstSpec,
+              usage: { input: usage.input, output: usage.output, cached: usage.cached },
+              cost: usage.cost,
+              durationMs: Date.now() - run.startedAt,
             }
-            stepsStarted++
           }
-          publish(run, value)
-        }
-      } catch (error) {
-        if (!run.batchReplaced) {
-          publish(run, { type: "error", errorText: describeError(error) })
-        }
-      } finally {
-        settleSteers(run)
-        finish(run)
-      }
-    })()
-  } catch (error) {
-    settleSteers(run)
-    finish(run)
-    throw error
-  }
+          return undefined
+        },
+        onError: (error) => describeError(error, activeSpec),
+        onEnd: ({ responseMessage, isAborted }) => {
+          if (run.batchReplaced) return
+          const durationMs = Date.now() - run.startedAt
+          const reply = {
+            ...responseMessage,
+            // A model that wrote ```ghost-task blocks instead of calling
+            // issue_create still gets real issues and task cards
+            parts: placeSteers(responseMessage.parts, steered).map((part) =>
+              part.type === "text" && part.text.includes("```")
+                ? { ...part, text: createIssuesFromReplyText(part.text, current.id).text }
+                : part
+            ),
+            metadata: {
+              ...responseMessage.metadata,
+              agentId: first.id,
+              model: firstSpec,
+              usage: { input: usage.input, output: usage.output, cached: usage.cached },
+              cost: usage.cost,
+              durationMs,
+            },
+          } as XirynMessage
 
-  return run
+          const savedReplyId =
+            reply.parts.length > 0 ? saveReply(threadId, trimActionScreens(reply)) : null
+
+          const replyPlainText = textOf(reply)
+          const preview = previewText(replyPlainText, 140)
+          db.update(threads)
+            .set({
+              activeAt: new Date(),
+              ...(preview && { preview }),
+            })
+            .where(eq(threads.id, threadId))
+            .run()
+
+          const turnStatus = failure ? "failed" : isAborted ? "stopped" : "completed"
+          db.insert(turns)
+            .values({
+              // Shares the run's id, so a routine's history can find it
+              id: run.id,
+              threadId,
+              agentId: first.id,
+              model: firstSpec,
+              inputTokens: usage.input,
+              outputTokens: usage.output,
+              reasoningTokens: usage.reasoning,
+              cachedTokens: usage.cached,
+              steps: usage.steps,
+              toolCalls: usage.toolCalls,
+              durationMs,
+              costMicros: usage.cost === null ? null : toMicros(usage.cost),
+              status: turnStatus,
+              error: failure,
+            })
+            .run()
+
+          // Tell the person, wherever they are. Stopping a turn yourself needs
+          // no news, and a hand-off has already sent its own.
+          const handedOver = reply.parts.some((part) =>
+            [
+              "tool-request_takeover",
+              "tool-request_payment_approval",
+              "tool-request_secret",
+            ].includes(part.type)
+          )
+          if (!isAborted && !handedOver) {
+            emit({
+              type: "turn-finished",
+              threadId,
+              href,
+              name: current.name,
+              glyph: current.glyph,
+              via: channel,
+              preview: previewText(
+                reply.parts
+                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                  .join("\n\n")
+              ),
+              ok: !failure,
+              ...(failure && { error: failure }),
+              durationMs,
+              model: firstSpec,
+            })
+            if (channel !== "telegram") {
+              import("@/lib/telegram/bridge")
+                .then(({ notifyFinished }) =>
+                  notifyFinished({
+                    name: current.name,
+                    agentId: current.id,
+                    squadId: thread.squadId,
+                    threadId,
+                    // Line breaks kept, so tables and lists format on Telegram
+                    reply: reply.parts
+                      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                      .join("\n\n")
+                      .trim(),
+                    error: failure,
+                    durationMs,
+                    always: !!routine,
+                  })
+                )
+                .catch((error) =>
+                  console.error("[xiryn] telegram: finished notice failed:", error)
+                )
+            }
+          }
+
+          // Background memory learning: fire-and-forget so the reply never waits
+          const userPlainText = batch.map(textOf).filter(Boolean).join("\n")
+          if (
+            turnStatus === "completed" &&
+            !run.batchReplaced &&
+            savedReplyId &&
+            replyPlainText.length > 0
+          ) {
+            void learnFromTurn({
+              threadId,
+              agentId: current.id,
+              sourceMessageId: latestMessageId,
+              userText: userPlainText,
+              replyText: replyPlainText,
+              modelSpec: firstSpec,
+              via: channel,
+              turnStatus,
+              batchReplaced: run.batchReplaced,
+              onMemorySaved: (saved) => {
+                appendMemorySavedPart(savedReplyId, saved)
+              },
+            }).catch((error) => {
+              console.error(
+                `[xiryn] memory learning failed in thread ${threadId}:`,
+                error
+              )
+            })
+          }
+        },
+      })
+
+      // Drain the stream in the background, whoever is (or isn't) listening
+      void (async () => {
+        const reader = stream.getReader()
+        // Steering shows in the reply right before the step that read it
+        let stepsStarted = 0
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (run.batchReplaced) continue
+            if (value.type === "start-step") {
+              for (const entry of steered) {
+                if (entry.step !== stepsStarted) continue
+                for (const steer of entry.steers) publish(run, steerPart(steer))
+              }
+              stepsStarted++
+            }
+            publish(run, value)
+          }
+        } catch (error) {
+          if (!run.batchReplaced) {
+            publish(run, { type: "error", errorText: describeError(error) })
+          }
+        } finally {
+          settleSteers(run)
+          finish(run)
+        }
+      })()
+    } catch (error) {
+      ownRun = null
+      settleSteers(run)
+      finish(run)
+      throw error
+    }
+
+    return run
+  } finally {
+    if (ownPending) {
+      if (pendingBatches().get(threadId) === ownPending) {
+        pendingBatches().delete(threadId)
+      }
+      if (!ownRun) {
+        closeListeners(ownPending.listeners)
+      }
+      resolveOwnPending?.(ownRun)
+    }
+  }
 }
 
 /* ───────────────────────── harness turns ─────────────────────────
@@ -2664,6 +2757,7 @@ function startHarnessRun({
   next,
   batch,
   routine,
+  pendingBatch,
 }: {
   threadId: string
   agent: Agent
@@ -2677,6 +2771,7 @@ function startHarnessRun({
   next: Run["next"]
   batch: XirynMessage[]
   routine?: { id: string; name: string }
+  pendingBatch?: PendingBatch
 }): Run {
   const model = harnessSpecString(harness)
   const worker = getWorkerByThreadId(threadId)
@@ -2690,6 +2785,7 @@ function startHarnessRun({
     initialExternalSessionId: externalSessionId,
   })
   run.harness = harness.harness
+  handoffPendingBatch(threadId, run, pendingBatch)
   emit({
     type: "turn-started",
     threadId,
