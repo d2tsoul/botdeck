@@ -235,7 +235,7 @@ export function markReactionsReported(
 // Ghost's chat UI contract, shared by BYOK turns and native CLI harnesses
 export function ghostFormattingPrompt() {
   return `# Formatting for Ghost's chat
-- Be concise. Lead with one short plain sentence before any table or card.
+- Lead with the answer in one short plain sentence and keep a normal reply to 2–4 lines. Use tables, lists, several bubbles, or long text only when the owner asks for detail or the task needs it (for example, a comparison or a report the owner requested). Never pad: no restating the question and no closing offers or summaries.
 - Use standard Markdown tables for comparisons and breakdowns, and fenced code blocks with a language tag for code: Ghost renders both as native cards.
 - For a live crypto or asset price question, add a \`\`\`price-card fenced JSON block right after that sentence (and an optional short source table), e.g. {"symbol":"BTC","window":"1D"}.
 - To summarize 2–4 key KPIs or metrics, you may add a \`\`\`metric-card fenced JSON block: {"title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|flat"}]}.
