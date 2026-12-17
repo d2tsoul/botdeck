@@ -37,6 +37,8 @@ const current = vi.hoisted(() => ({
   conn: null as null | ReturnType<typeof openTestDb>,
   model: null as unknown,
   failCreateModel: false,
+  harnessAuthGate: null as null | Promise<void>,
+  harnessSignedOut: false,
 }))
 
 vi.mock("@/db", () => ({
@@ -54,7 +56,10 @@ vi.mock("@/db", () => ({
 
 vi.mock("@/lib/harnesses/detect", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harnesses/detect")>()),
-  harnessAuthStatus: async () => ({ signedIn: true, plan: null }),
+  harnessAuthStatus: async () => {
+    if (current.harnessAuthGate) await current.harnessAuthGate
+    return { signedIn: !current.harnessSignedOut, plan: null }
+  },
 }))
 
 vi.mock("@/lib/providers/registry", async (importOriginal) => ({
@@ -731,6 +736,87 @@ describe("pre-text message batching", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("does not drop a PATCH with 202 when initial startTurn validation fails", async () => {
+    // Case 1: API model fails synchronously in createModel
+    current.failCreateModel = true
+    const p1 = sendRoute(
+      new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+        method: "POST",
+        body: JSON.stringify({ message: userMessage("fail-m1", "first") }),
+      }),
+      { params: Promise.resolve({ threadId }) }
+    )
+    const p2 = patch({ id: "fail-m2", text: "second" })
+    const [res1, res2] = await Promise.all([p1, p2])
+    expect(res1.status).toBe(400)
+    // PATCH must get 409 so the client resends it, never a silent 202 drop
+    expect(res2.status).toBe(409)
+    expect(loadMessages(threadId)).toEqual([])
+    expect(await waitForPendingBatch(threadId)).toBeNull()
+
+    // Case 2: Harness fails asynchronously in harnessAuthStatus (428) while
+    // PATCH arrives mid-auth-check — PATCH must still get 409, never 202.
+    current.failCreateModel = false
+    const authHold = gate()
+    current.harnessAuthGate = authHold.opened
+    current.harnessSignedOut = true
+    vi.stubEnv("GHOST_SIMULATE_SIGNED_OUT_HARNESSES", "claude")
+    try {
+      const h1 = sendRoute(
+        new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+          method: "POST",
+          body: JSON.stringify({
+            message: userMessage("fail-h1", "first harness"),
+            model: "harness:claude/claude-opus-5-5",
+          }),
+        }),
+        { params: Promise.resolve({ threadId }) }
+      )
+      // Wait for POST to enter harnessAuthStatus before sending PATCH
+      await Promise.resolve()
+      await Promise.resolve()
+      const hRes2 = await patch({ id: "fail-h2", text: "second harness" })
+      authHold.open()
+      const hRes1 = await h1
+      expect(hRes1.status).toBe(428)
+      expect(hRes2.status).toBe(409)
+      expect(loadMessages(threadId)).toEqual([])
+      expect(await waitForPendingBatch(threadId)).toBeNull()
+    } finally {
+      current.harnessAuthGate = null
+      current.harnessSignedOut = false
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("loses no message when Stop is called during the initial turn startup window", async () => {
+    const hold = gate()
+    scriptedModel([{ parts: reply("should not run"), gate: hold.opened }])
+
+    // startTurn validates synchronously, saves m1, registers ownPending, and
+    // suspends at `await sightOf(...)` before the run is created.
+    const p1 = startTurn({ threadId, message: userMessage("stop-m1", "first") })
+    // m2 joins ownPending during that startup window, then Stop cancels it
+    expect(steerRun(threadId, "second", "stop-m2")).toEqual({
+      id: "stop-m2",
+      text: "second",
+      held: false,
+      batched: true,
+    })
+    expect(stopRun(threadId)).toBe(true)
+
+    await expect(p1).rejects.toThrow("Turn was stopped.")
+    expect(await waitForPendingBatch(threadId)).toBeNull()
+    expect(getActiveRun(threadId)).toBeUndefined()
+
+    // Neither m1 nor m2 is lost
+    expect(loadMessages(threadId).map((m) => [m.role, m.id])).toEqual([
+      ["user", "stop-m1"],
+      ["user", "stop-m2"],
+    ])
+    expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
   })
 })
 
