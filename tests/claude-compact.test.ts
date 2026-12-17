@@ -94,9 +94,17 @@ function getContext(threadId: string) {
   })
 }
 
-function postCompact(threadId: string) {
+function postCompact(threadId: string, body?: { effort?: string }) {
   return contextPost(
-    new Request(`http://127.0.0.1/api/threads/${threadId}/context`, { method: "POST" }),
+    new Request(`http://127.0.0.1/api/threads/${threadId}/context`, {
+      method: "POST",
+      ...(body
+        ? {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : {}),
+    }),
     { params: Promise.resolve({ threadId }) }
   )
 }
@@ -263,15 +271,17 @@ rl.on("close", () => {
     expect(recorded.argv[recorded.argv.indexOf("--effort") + 1]).toBe("medium")
     expect(recorded.argv).not.toContain("--append-system-prompt")
 
-    // GET reflects post_tokens and keeps the known 1M context window
+    // GET reflects post_tokens, keeps the known 1M context window, and exposes agentId
     const getRes = await getContext(threadId)
     expect(getRes.status).toBe(200)
     const snapshot = (await getRes.json()) as {
+      agentId: string | null
       total: number
       limit: number
       source: string
     }
     expect(snapshot).toMatchObject({
+      agentId,
       total: 18_500,
       limit: 1_000_000,
       source: "reported",
@@ -301,6 +311,45 @@ rl.on("close", () => {
       source: string
     }
     expect(afterNext).toMatchObject({ total: 21_000, source: "reported" })
+  })
+
+  it("forwards a non-default effort selected for the bot to claude", async () => {
+    const recordFile = path.join(dir, "record-effort.json")
+    writeFakeClaude(
+      dir,
+      `
+const fs = require("node:fs")
+const readline = require("node:readline")
+const rl = readline.createInterface({ input: process.stdin })
+rl.on("line", (line) => {
+  if (!line.trim()) return
+  process.stdout.write(JSON.stringify({
+    type: "system",
+    subtype: "compact_boundary",
+    session_id: ${JSON.stringify(SESSION_ID)},
+    compact_metadata: { trigger: "manual", pre_tokens: 90000, post_tokens: 14000 }
+  }) + "\\n")
+  process.stdout.write(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: ${JSON.stringify(SESSION_ID)},
+    result: "Compacted"
+  }) + "\\n")
+})
+rl.on("close", () => {
+  fs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({ argv: process.argv.slice(2) }))
+  process.exit(0)
+})
+`
+    )
+
+    const res = await postCompact(threadId, { effort: "high" })
+    expect(res.status).toBe(200)
+    const recorded = JSON.parse(fs.readFileSync(recordFile, "utf8")) as {
+      argv: string[]
+    }
+    expect(recorded.argv[recorded.argv.indexOf("--effort") + 1]).toBe("high")
   })
 
   it("inserts a zero-usage turn row when no turns row exists yet", async () => {

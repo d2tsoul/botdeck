@@ -1912,7 +1912,8 @@ function claudeCompactTimeoutMs() {
 // resumed session and update the reported context meter from its boundary;
 // Antigravity bots are rejected (409); API-model bots mark older rows locally.
 export async function compactThread(
-  threadId: string
+  threadId: string,
+  options?: { effort?: EffortLevel | null }
 ): Promise<CompactContextResult | null> {
   if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
     throw new TurnError("This worker runs outside Ghost.", 409)
@@ -1986,7 +1987,7 @@ export async function compactThread(
         model: harness.model,
         prompt: "/compact",
         externalSessionId: thread.externalSessionId,
-        effort: null,
+        effort: options?.effort ?? null,
         permissionMode: agent?.permissionMode,
         cwd: worker?.cwd,
         signal: compaction.controller.signal,

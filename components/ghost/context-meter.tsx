@@ -7,6 +7,7 @@ import { ChevronUpIcon } from "lucide-react"
 
 import { toast } from "@/components/ui/toast"
 import { invalidateCache, setCached, useCachedFetch } from "@/lib/client-cache"
+import { isEffortLevel, type EffortLevel } from "@/lib/harnesses/models"
 import { cn } from "@/lib/utils"
 
 // Ghost ContextMeter (docs/ghost-library.md, Part 1 "ContextMeter" + Part 4
@@ -20,6 +21,7 @@ export type ContextBreakdown = Record<ContextKindId, number>
 
 export type ContextMeterData = {
   threadId?: string | null
+  agentId?: string | null
   limit: number
   total: number
   breakdown: ContextBreakdown
@@ -92,6 +94,20 @@ function useIsThreadCompacting(threadId: string | null): boolean {
     () => Boolean(threadId && compactingThreads.has(threadId)),
     () => false
   )
+}
+
+function readSavedEffort(
+  agentId: string | null | undefined,
+  threadId: string
+): EffortLevel | undefined {
+  try {
+    const raw =
+      (agentId ? localStorage.getItem(`ghost:effort:${agentId}`) : null) ??
+      localStorage.getItem(`ghost:effort:${threadId}`)
+    return isEffortLevel(raw) ? raw : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function threadContextKey(threadId: string): string {
@@ -481,10 +497,17 @@ export const ContextMeter = React.memo(function ContextMeter({
     setThreadCompacting(targetThreadId, true)
     const previousTotal = effectiveData.total
     try {
+      const effort = readSavedEffort(effectiveData.agentId, targetThreadId)
       const res = await fetch(
         `/api/threads/${encodeURIComponent(targetThreadId)}/context`,
         {
           method: "POST",
+          ...(effort
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ effort }),
+              }
+            : {}),
         }
       )
       const payload = (await res.json().catch(() => null)) as

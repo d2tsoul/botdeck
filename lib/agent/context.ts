@@ -35,6 +35,7 @@ type ContextBreakdown = {
 
 export type ThreadContextSnapshot = {
   threadId: string
+  agentId?: string | null
   limit: number
   total: number
   breakdown: ContextBreakdown
@@ -260,6 +261,7 @@ export function computeThreadContext(
   const isClaude = harness?.harness === "claude"
   const common = {
     threadId,
+    agentId: agent?.id ?? null,
     messageCount: rows.length,
     canCompact: isAgy
       ? false
