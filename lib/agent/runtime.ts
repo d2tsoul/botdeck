@@ -618,6 +618,18 @@ function canPreTextBatch(run: Run | undefined): run is Run {
   )
 }
 
+function handoffPendingBatch(
+  threadId: string,
+  run: Run,
+  pendingBatch: PendingBatch | undefined
+) {
+  if (!pendingBatch) return
+  attachListeners(run, pendingBatch.listeners)
+  if (pendingBatches().get(threadId) === pendingBatch) {
+    pendingBatches().delete(threadId)
+  }
+}
+
 function enqueuePreTextBatch(
   threadId: string,
   userMessage: XirynMessage
@@ -1940,8 +1952,10 @@ export async function startTurn({
     throw new TurnError("This worker runs outside Ghost.", 409)
   }
   // A new POST while a run is active before any assistant text has streamed
-  // aborts that run and restarts it with the full batch.
-  if (!pendingBatch) {
+  // aborts that run and restarts it with the full batch. Returns null
+  // synchronously when no turn is active so callers register `ownPending`
+  // before their first `await`.
+  const tryJoinPreTextBatch = (): Promise<Run> | null => {
     const existingPending = pendingBatches().get(threadId)
     const active = getActiveRun(threadId)
     if ((existingPending && !existingPending.cancelled) || canPreTextBatch(active)) {
@@ -1959,23 +1973,23 @@ export async function startTurn({
       }
       const batch = enqueuePreTextBatch(threadId, userMessage)
       if (batch) {
-        const restarted = await batch.started
-        if (!restarted) {
-          throw new TurnError("Could not start the turn.", 500)
-        }
-        return restarted
+        return batch.started.then((restarted) => {
+          if (!restarted) {
+            throw new TurnError("Could not start the turn.", 500)
+          }
+          return restarted
+        })
       }
     }
+    if (active) {
+      throw new TurnError("An agent is already working in this thread.", 409)
+    }
+    return null
   }
-  // Asked first: from the check below until the run is registered nothing
-  // may wait, or two messages at once could both start a turn
-  const sight = await sightOf(loadMembers(loadThread(threadId)))
-  await drainLingeringHarness(threadId)
-  if (pendingBatch?.cancelled) {
-    throw new TurnError("Turn was stopped.", 409)
-  }
-  if (getActiveRun(threadId)) {
-    throw new TurnError("An agent is already working in this thread.", 409)
+
+  if (!pendingBatch) {
+    const joined = tryJoinPreTextBatch()
+    if (joined) return await joined
   }
 
   const thread = loadThread(threadId)
@@ -2005,12 +2019,6 @@ export async function startTurn({
       ...(quote && { quote }),
     },
   }
-  const currentBatch = () =>
-    pendingBatch
-      ? [...pendingBatch.messages]
-      : batchMessages
-        ? [...batchMessages]
-        : [userMessage]
   const prompt = textOf(userMessage)
   const saveUserMessage = () => {
     if (batchMessages) return
@@ -2047,6 +2055,42 @@ export async function startTurn({
   const modelOf = (agent: Agent) =>
     requestedModel && agent.id === first.id ? requestedModel : agent.model
 
+  // Registers a pending batch only after validation passes and m1 is persisted
+  // to SQLite, so startup failures never silently drop a joined PATCH and Stop
+  // during async startup (`sightOf`, `drainLingeringHarness`) never loses a
+  // message.
+  const registerOwnPending = () => {
+    let resolveStarted!: (run: Run | null) => void
+    const started = new Promise<Run | null>((resolve) => {
+      resolveStarted = resolve
+    })
+    const pending: PendingBatch = {
+      messages: [userMessage],
+      next,
+      channel,
+      routine,
+      externalSessionId: thread.externalSessionId,
+      cancelled: false,
+      started,
+      listeners: new Set(),
+    }
+    pendingBatches().set(threadId, pending)
+    return {
+      pending,
+      complete(run: Run) {
+        handoffPendingBatch(threadId, run, pending)
+        resolveStarted(run)
+      },
+      abort() {
+        if (pendingBatches().get(threadId) === pending) {
+          pendingBatches().delete(threadId)
+        }
+        closeListeners(pending.listeners)
+        resolveStarted(null)
+      },
+    }
+  }
+
   const harness = resolveHarness({ model: modelOf(first) })
   if (harness) {
     const simulatedMissing = isHarnessSimulatedMissing(harness.harness)
@@ -2072,39 +2116,61 @@ export async function startTurn({
     if (pendingBatch?.cancelled) {
       throw new TurnError("Turn was stopped.", 409)
     }
-    // Claude Code and Antigravity can't resume each other's sessions
-    const savedHarness = resolveHarness(first)?.harness
-    const sameHarness = !requestedModel || savedHarness === harness.harness
-    const batch = currentBatch()
-    const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
-    const harnessImages = batch.flatMap(attachedPictures)
-    const sessionId =
-      overrideExternalSessionId !== undefined
-        ? overrideExternalSessionId
-        : sameHarness
-          ? thread.externalSessionId
-          : null
-    saveUserMessage()
-    if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
-      pendingBatches().delete(threadId)
+    if (!pendingBatch) {
+      const joined = tryJoinPreTextBatch()
+      if (joined) return await joined
     }
-    return startHarnessRun({
-      threadId,
-      agent: first,
-      harness,
-      prompt: harnessPrompt,
-      images: harnessImages,
-      externalSessionId: sessionId,
-      href,
-      channel,
-      effort: effort ?? null,
-      next,
-      batch,
-      routine,
-    })
+    saveUserMessage()
+    const own = !pendingBatch ? registerOwnPending() : undefined
+    const activePending = pendingBatch ?? own?.pending
+    try {
+      await drainLingeringHarness(threadId)
+      if (activePending?.cancelled) {
+        throw new TurnError("Turn was stopped.", 409)
+      }
+      if (getActiveRun(threadId)) {
+        throw new TurnError("An agent is already working in this thread.", 409)
+      }
+      // Claude Code and Antigravity can't resume each other's sessions
+      const savedHarness = resolveHarness(first)?.harness
+      const sameHarness = !requestedModel || savedHarness === harness.harness
+      const batch = activePending
+        ? [...activePending.messages]
+        : batchMessages
+          ? [...batchMessages]
+          : [userMessage]
+      const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
+      const harnessImages = batch.flatMap(attachedPictures)
+      const sessionId =
+        overrideExternalSessionId !== undefined
+          ? overrideExternalSessionId
+          : sameHarness
+            ? thread.externalSessionId
+            : null
+      const run = startHarnessRun({
+        threadId,
+        agent: first,
+        harness,
+        prompt: harnessPrompt,
+        images: harnessImages,
+        externalSessionId: sessionId,
+        href,
+        channel,
+        effort: effort ?? null,
+        next,
+        batch,
+        routine,
+        pendingBatch: activePending,
+      })
+      own?.complete(run)
+      return run
+    } catch (error) {
+      own?.abort()
+      throw error
+    }
   }
 
-  // Fail before anything is saved when the model can't be reached
+  // Fail synchronously before anything is saved when the model can't be reached
   const specFor = (agent: Agent) => {
     const spec = resolveModelSpec(modelOf(agent))
     if (!spec) {
@@ -2126,13 +2192,42 @@ export async function startTurn({
     }
   })()
 
-  const batch = currentBatch()
   saveUserMessage()
-  if (pendingBatch && pendingBatches().get(threadId) === pendingBatch) {
-    pendingBatches().delete(threadId)
-  }
+  const own = !pendingBatch ? registerOwnPending() : undefined
+  const activePending = pendingBatch ?? own?.pending
 
-  const history = loadMessages(threadId)
+  let sight: Map<string, boolean>
+  let batch: XirynMessage[]
+  let history: XirynMessage[]
+  let run: Run
+  try {
+    // Asked first: from the check below until the run is registered nothing
+    // may wait, or two messages at once could both start a turn
+    sight = await sightOf(members)
+    await drainLingeringHarness(threadId)
+    if (activePending?.cancelled) {
+      throw new TurnError("Turn was stopped.", 409)
+    }
+    if (getActiveRun(threadId)) {
+      throw new TurnError("An agent is already working in this thread.", 409)
+    }
+    batch = activePending
+      ? [...activePending.messages]
+      : batchMessages
+        ? [...batchMessages]
+        : [userMessage]
+    history = loadMessages(threadId)
+    run = createRun(threadId, next, { batch, channel, routine })
+    if (own) {
+      own.complete(run)
+    } else {
+      handoffPendingBatch(threadId, run, activePending)
+    }
+  } catch (error) {
+    own?.abort()
+    throw error
+  }
+  const latestMessageId = batch[batch.length - 1]?.id ?? userMessage.id
 
   /* Delegation: whoever holds the turn owns the tools and the prompt */
   let current = first
@@ -2160,7 +2255,7 @@ export async function startTurn({
   const env: ToolEnv = {
     current: () => current,
     threadId,
-    sourceMessageId: userMessage.id,
+    sourceMessageId: latestMessageId,
     onTakeoverRequested: async (agent, reason) => {
       attention("takeover", agent, reason)
       const { notifyTakeover } = await bridge()
@@ -2202,8 +2297,6 @@ export async function startTurn({
     ...capabilities,
     sight: sight.get(agent.id) ?? true,
   })
-
-  const run = createRun(threadId, next, { batch, channel, routine })
 
   // Accumulated across steps so stopped and failed turns are still metered.
   // Priced call by call, at the rate of whichever model made the call: a
@@ -2286,6 +2379,11 @@ export async function startTurn({
       ),
       { tools, ignoreIncompleteToolCalls: true }
     )
+    if (run.batchReplaced || run.controller.signal.aborted) {
+      settleSteers(run)
+      finish(run)
+      return run
+    }
     const feedback = reactionFeedback(threadId)
     if (feedback) markReactionsReported(threadId)
     const instructionsFor = (agent: Agent, suffix = "") =>
@@ -2540,7 +2638,7 @@ export async function startTurn({
           void learnFromTurn({
             threadId,
             agentId: current.id,
-            sourceMessageId: userMessage.id,
+            sourceMessageId: latestMessageId,
             userText: userPlainText,
             replyText: replyPlainText,
             modelSpec: firstSpec,
@@ -2664,6 +2762,7 @@ function startHarnessRun({
   next,
   batch,
   routine,
+  pendingBatch,
 }: {
   threadId: string
   agent: Agent
@@ -2677,6 +2776,7 @@ function startHarnessRun({
   next: Run["next"]
   batch: XirynMessage[]
   routine?: { id: string; name: string }
+  pendingBatch?: PendingBatch
 }): Run {
   const model = harnessSpecString(harness)
   const worker = getWorkerByThreadId(threadId)
@@ -2690,6 +2790,7 @@ function startHarnessRun({
     initialExternalSessionId: externalSessionId,
   })
   run.harness = harness.harness
+  handoffPendingBatch(threadId, run, pendingBatch)
   emit({
     type: "turn-started",
     threadId,

@@ -37,6 +37,8 @@ const current = vi.hoisted(() => ({
   conn: null as null | ReturnType<typeof openTestDb>,
   model: null as unknown,
   failCreateModel: false,
+  harnessAuthGate: null as null | Promise<void>,
+  harnessSignedOut: false,
 }))
 
 vi.mock("@/db", () => ({
@@ -54,7 +56,10 @@ vi.mock("@/db", () => ({
 
 vi.mock("@/lib/harnesses/detect", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/harnesses/detect")>()),
-  harnessAuthStatus: async () => ({ signedIn: true, plan: null }),
+  harnessAuthStatus: async () => {
+    if (current.harnessAuthGate) await current.harnessAuthGate
+    return { signedIn: !current.harnessSignedOut, plan: null }
+  },
 }))
 
 vi.mock("@/lib/providers/registry", async (importOriginal) => ({
@@ -624,6 +629,192 @@ describe("pre-text message batching", () => {
       "u1",
       "s1",
       "s2",
+    ])
+    expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+  })
+
+  it("batches three quick messages at 0 / 300 / 600 ms into one reply across 20 iterations", async () => {
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 20; i++) {
+        const iterThreadId = current
+          .conn!.db.insert(schema.threads)
+          .values({ agentId })
+          .returning()
+          .get().id
+
+        const hold = gate()
+        const model = scriptedModel([
+          { parts: reply("aborted 1"), gate: hold.opened },
+          { parts: reply("aborted 2"), gate: hold.opened },
+          { parts: reply(`batched reply ${i}`), gate: hold.opened },
+        ])
+
+        const iterPost = (message: XirynMessage) =>
+          sendRoute(
+            new Request(`http://127.0.0.1:6796/api/threads/${iterThreadId}/turn`, {
+              method: "POST",
+              body: JSON.stringify({ message }),
+            }),
+            { params: Promise.resolve({ threadId: iterThreadId }) }
+          )
+
+        const iterPatch = (body: unknown) =>
+          steerRoute(
+            new Request(`http://127.0.0.1:6796/api/threads/${iterThreadId}/turn`, {
+              method: "PATCH",
+              body: JSON.stringify(body),
+            }),
+            { params: Promise.resolve({ threadId: iterThreadId }) }
+          )
+
+        const m1 = `i${i}-m1`
+        const m2 = `i${i}-m2`
+        const m3 = `i${i}-m3`
+
+        // t = 0 ms: first message via POST (don't await before scheduling m2/m3)
+        const p1 = iterPost(userMessage(m1, "one"))
+        // Exercise the startup window (m2 right after m1) as well as the
+        // 0 / 300 / 600 ms cadence, across PATCH+PATCH, PATCH+POST, and POST+POST.
+        const m2Delay = i % 4 === 0 ? 0 : 300
+        if (m2Delay > 0) await vi.advanceTimersByTimeAsync(m2Delay)
+
+        const m2ViaPost = i % 3 === 2
+        const m3ViaPost = i % 3 !== 0
+
+        const p2 = m2ViaPost
+          ? iterPost(userMessage(m2, "two"))
+          : iterPatch({ id: m2, text: "two" })
+
+        await vi.advanceTimersByTimeAsync(600 - m2Delay)
+        const p3 = m3ViaPost
+          ? iterPost(userMessage(m3, "three"))
+          : iterPatch({ id: m3, text: "three" })
+
+        const [res1, res2, res3] = await Promise.all([p1, p2, p3])
+        expect(res1.status, `iter ${i} POST m1`).toBe(200)
+        if (m2ViaPost) {
+          expect(res2.status, `iter ${i} POST m2`).toBe(200)
+        } else {
+          expect(res2.status, `iter ${i} PATCH m2`).toBe(202)
+          expect(await res2.json()).toEqual({ queued: true, id: m2, batched: true })
+        }
+        if (m3ViaPost) {
+          expect(res3.status, `iter ${i} POST m3`).toBe(200)
+        } else {
+          expect(res3.status, `iter ${i} PATCH m3`).toBe(202)
+          expect(await res3.json()).toEqual({ queued: true, id: m3, batched: true })
+        }
+
+        await waitForPendingBatch(iterThreadId)
+        const finalRun = getActiveRun(iterThreadId)
+        expect(finalRun, `iter ${i} active run`).toBeDefined()
+        expect(finalRun!.steerBuffer, `iter ${i} steerBuffer`).toEqual([])
+        hold.open()
+        await finalRun!.ended
+        await vi.advanceTimersByTimeAsync(0)
+
+        const finalPrompt = model.prompts.at(-1)!
+        const lastUser = finalPrompt.at(-1)!
+        expect(lastUser.role).toBe("user")
+        expect(promptText(lastUser), `iter ${i} final prompt`).toBe(
+          batchPrompt(["one", "two", "three"])
+        )
+
+        const saved = loadMessages(iterThreadId)
+        expect(
+          saved.map((m) => [m.role, m.id]),
+          `iter ${i} saved transcript`
+        ).toEqual([
+          ["user", m1],
+          ["user", m2],
+          ["user", m3],
+          ["assistant", expect.any(String)],
+        ])
+        expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not drop a PATCH with 202 when initial startTurn validation fails", async () => {
+    // Case 1: API model fails synchronously in createModel
+    current.failCreateModel = true
+    const p1 = sendRoute(
+      new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+        method: "POST",
+        body: JSON.stringify({ message: userMessage("fail-m1", "first") }),
+      }),
+      { params: Promise.resolve({ threadId }) }
+    )
+    const p2 = patch({ id: "fail-m2", text: "second" })
+    const [res1, res2] = await Promise.all([p1, p2])
+    expect(res1.status).toBe(400)
+    // PATCH must get 409 so the client resends it, never a silent 202 drop
+    expect(res2.status).toBe(409)
+    expect(loadMessages(threadId)).toEqual([])
+    expect(await waitForPendingBatch(threadId)).toBeNull()
+
+    // Case 2: Harness fails asynchronously in harnessAuthStatus (428) while
+    // PATCH arrives mid-auth-check — PATCH must still get 409, never 202.
+    current.failCreateModel = false
+    const authHold = gate()
+    current.harnessAuthGate = authHold.opened
+    current.harnessSignedOut = true
+    vi.stubEnv("GHOST_SIMULATE_SIGNED_OUT_HARNESSES", "claude")
+    try {
+      const h1 = sendRoute(
+        new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
+          method: "POST",
+          body: JSON.stringify({
+            message: userMessage("fail-h1", "first harness"),
+            model: "harness:claude/claude-opus-5-5",
+          }),
+        }),
+        { params: Promise.resolve({ threadId }) }
+      )
+      // Wait for POST to enter harnessAuthStatus before sending PATCH
+      await Promise.resolve()
+      await Promise.resolve()
+      const hRes2 = await patch({ id: "fail-h2", text: "second harness" })
+      authHold.open()
+      const hRes1 = await h1
+      expect(hRes1.status).toBe(428)
+      expect(hRes2.status).toBe(409)
+      expect(loadMessages(threadId)).toEqual([])
+      expect(await waitForPendingBatch(threadId)).toBeNull()
+    } finally {
+      current.harnessAuthGate = null
+      current.harnessSignedOut = false
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("loses no message when Stop is called during the initial turn startup window", async () => {
+    const hold = gate()
+    scriptedModel([{ parts: reply("should not run"), gate: hold.opened }])
+
+    // startTurn validates synchronously, saves m1, registers ownPending, and
+    // suspends at `await sightOf(...)` before the run is created.
+    const p1 = startTurn({ threadId, message: userMessage("stop-m1", "first") })
+    // m2 joins ownPending during that startup window, then Stop cancels it
+    expect(steerRun(threadId, "second", "stop-m2")).toEqual({
+      id: "stop-m2",
+      text: "second",
+      held: false,
+      batched: true,
+    })
+    expect(stopRun(threadId)).toBe(true)
+
+    await expect(p1).rejects.toThrow("Turn was stopped.")
+    expect(await waitForPendingBatch(threadId)).toBeNull()
+    expect(getActiveRun(threadId)).toBeUndefined()
+
+    // Neither m1 nor m2 is lost
+    expect(loadMessages(threadId).map((m) => [m.role, m.id])).toEqual([
+      ["user", "stop-m1"],
+      ["user", "stop-m2"],
     ])
     expect(current.conn!.db.select().from(schema.pendingSteers).all()).toEqual([])
   })
