@@ -485,4 +485,18 @@ describe("ghostFormattingPrompt", () => {
     const body = src.slice(src.indexOf("function harnessSystemPrompt"))
     expect(body.slice(0, body.indexOf("\n}"))).toContain("ghostFormattingPrompt()")
   })
+
+  it("sets a 2–4 line default length rule and names exceptions while preserving card contracts", () => {
+    const prompt = ghostFormattingPrompt()
+    expect(prompt).not.toContain(
+      "- Be concise. Lead with one short plain sentence before any table or card."
+    )
+    expect(prompt).toContain("2–4 lines")
+    expect(prompt).toMatch(/lead with the answer/i)
+    expect(prompt).toMatch(/comparison/i)
+    expect(prompt).toMatch(/report/i)
+    expect(prompt).toContain("```price-card")
+    expect(prompt).toContain("```metric-card")
+    expect(prompt).toContain("```ghost-task")
+  })
 })
