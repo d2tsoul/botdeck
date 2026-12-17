@@ -441,6 +441,27 @@ const listenerSets = new WeakMap<
   Set<ReadableStreamDefaultController<UIMessageChunk>>
 >()
 
+// Tracks stream controllers that have already received a `start` chunk so
+// pre-text batch handoffs don't emit a second `start` with a new messageId
+// (which would make useChat push a duplicate empty assistant bubble).
+const startedListeners = new WeakSet<ReadableStreamDefaultController<UIMessageChunk>>()
+
+function enqueueChunk(
+  controller: ReadableStreamDefaultController<UIMessageChunk>,
+  chunk: UIMessageChunk
+): boolean {
+  if (chunk.type === "start") {
+    if (startedListeners.has(controller)) return true
+    startedListeners.add(controller)
+  }
+  try {
+    controller.enqueue(chunk)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function addListener(
   target: Set<ReadableStreamDefaultController<UIMessageChunk>>,
   listener: ReadableStreamDefaultController<UIMessageChunk>
@@ -495,11 +516,7 @@ function attachListener(
   while (target) {
     if (!target.batchReplaced) {
       for (const chunk of target.chunks) {
-        try {
-          controller.enqueue(chunk)
-        } catch {
-          return
-        }
+        if (!enqueueChunk(controller, chunk)) return
       }
     }
     if (!target.done) {
@@ -1073,9 +1090,7 @@ function publish(run: Run, chunk: UIMessageChunk) {
   }
   run.chunks.push(chunk)
   for (const listener of run.listeners) {
-    try {
-      listener.enqueue(chunk)
-    } catch {
+    if (!enqueueChunk(listener, chunk)) {
       removeListener(listener)
     }
   }

@@ -495,6 +495,7 @@ describe("pre-text message batching", () => {
     hold3.open()
     await reading
     expect(closed).toBe(true)
+    expect(chunks.filter((c) => c.type === "start")).toHaveLength(1)
     expect(chunks.at(-1)?.type).toBe("finish")
     expect(chunks.filter((c) => c.type === "finish")).toHaveLength(1)
     expect(

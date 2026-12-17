@@ -33,7 +33,11 @@ import {
   type VoiceCallDetail,
 } from "@/components/thread/composer"
 import { TakeoverContext } from "@/components/thread/takeover"
-import { Transcript, type AgentLite } from "@/components/thread/transcript"
+import {
+  hasVisibleContent,
+  Transcript,
+  type AgentLite,
+} from "@/components/thread/transcript"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -511,7 +515,7 @@ function insertBatchedUserMessage(
   }
   const trailingAssistants = prev
     .slice(end)
-    .filter((m, index, arr) => index === arr.length - 1 || m.parts.length > 0)
+    .filter((m, index, arr) => index === arr.length - 1 || hasVisibleContent(m))
   return [...prev.slice(0, end), userMsg, ...trailingAssistants]
 }
 
