@@ -22,6 +22,7 @@ import {
 } from "@/actions/telegram"
 import { Confirm } from "@/components/confirm"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
@@ -128,7 +129,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
   }
 
   return (
-    <div className="grid gap-6 rounded-xl border bg-surface/50 p-5 xl:grid-cols-[1fr_220px]">
+    <Card className="grid gap-6 rounded-xl border bg-surface/50 p-5 text-[13px] text-inherit ring-0 xl:grid-cols-[1fr_220px]">
       <ol className="flex flex-col">
         <Step
           n={1}
@@ -359,6 +360,6 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
           </div>
         )}
       </div>
-    </div>
+    </Card>
   )
 }

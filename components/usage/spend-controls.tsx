@@ -6,6 +6,7 @@ import { PencilIcon } from "lucide-react"
 
 import { clearModelPrice, setModelPrice, setMonthlyBudget } from "@/actions/usage"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -47,7 +48,7 @@ export function BudgetCard({ spent, budget }: { spent: number; budget: number | 
   const share = budget ? Math.min(1, spent / budget) : 0
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border bg-surface/50 p-4">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="label-mono">this month</span>
         <span className="font-mono text-[12px] tabular-nums">
@@ -99,7 +100,7 @@ export function BudgetCard({ spent, budget }: { spent: number; budget: number | 
         Once it&apos;s reached, agents on paid models wait until the 1st. Local models
         keep working, since they cost nothing.
       </p>
-    </div>
+    </Card>
   )
 }
 

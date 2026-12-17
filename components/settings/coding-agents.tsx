@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation"
 import { ChevronDownIcon } from "lucide-react"
 
 import type { HarnessId } from "@/db/schema"
+import { Badge } from "@/components/ui/badge"
+import { Card } from "@/components/ui/card"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -342,7 +344,7 @@ export function CodingAgentsSection({
       <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
         Coding agents
       </h2>
-      <div className="flex flex-col gap-[2px] overflow-hidden rounded-[16px]">
+      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-[13px] text-inherit ring-0">
         {HARNESS_IDS.map((id) => {
           const info = HARNESS_INSTALL_INFO[id]
           const entry = statuses[id]
@@ -427,9 +429,13 @@ export function CodingAgentsSection({
                     </button>
                   )
                 ) : entry.signedIn ? (
-                  <span className="gh-status" data-state="on">
+                  <Badge
+                    variant="ghost"
+                    data-state="on"
+                    className="gh-status h-auto gap-[var(--space-2)] rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[var(--ink-muted)] hover:bg-transparent hover:text-[var(--ink-muted)] dark:hover:bg-transparent"
+                  >
                     Ready
-                  </span>
+                  </Badge>
                 ) : rowUi.signingIn ? (
                   <Spinner className="size-3.5 text-[#9A9AA0]" />
                 ) : id === "claude" ? (
@@ -469,7 +475,7 @@ export function CodingAgentsSection({
             </div>
           )
         })}
-      </div>
+      </Card>
     </section>
   )
 }

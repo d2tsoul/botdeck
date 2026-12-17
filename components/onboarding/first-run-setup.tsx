@@ -15,6 +15,8 @@ import {
   startSignInPoll,
   type SignInPollHandle,
 } from "@/components/settings/coding-agents"
+import { Badge } from "@/components/ui/badge"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import type { HarnessId } from "@/db/schema"
@@ -384,7 +386,7 @@ export function FirstRunSetup({
         aria-hidden
         className="gh-drag pointer-events-none absolute inset-x-0 top-0 h-8"
       />
-      <div className="flex w-full max-w-[540px] flex-col gap-6 rounded-[22px] border border-[#2B2B2E] bg-[#1A1A1D] p-8 shadow-2xl">
+      <Card className="w-full max-w-[540px] gap-6 rounded-[22px] border border-[#2B2B2E] bg-[#1A1A1D] p-8 text-[13px] text-inherit shadow-2xl ring-0">
         {step === "choose" && (
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1.5 text-center">
@@ -400,13 +402,17 @@ export function FirstRunSetup({
               {SETUP_CHOICES.map((choice) => {
                 const installed = statuses[choice.id]?.installed === true
                 return (
-                  <button
+                  <Card
                     key={choice.id}
-                    type="button"
+                    render={
+                      <button
+                        type="button"
+                        disabled={saving || checkingStatus}
+                        onClick={() => void chooseHarness(choice.id)}
+                      />
+                    }
                     data-testid={choice.testId}
-                    disabled={saving || checkingStatus}
-                    onClick={() => void chooseHarness(choice.id)}
-                    className="group flex flex-col items-start gap-3 rounded-[16px] border border-[#2B2B2E] bg-[#141416] p-5 text-left transition-colors hover:border-[#3F3F46] hover:bg-[#1E1E22] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:opacity-60"
+                    className="group items-start gap-3 rounded-[16px] border border-[#2B2B2E] bg-[#141416] p-5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-[#3F3F46] hover:bg-[#1E1E22] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:opacity-60"
                   >
                     <div className="flex w-full items-start justify-between gap-2">
                       <div className="flex flex-col gap-0.5">
@@ -418,10 +424,13 @@ export function FirstRunSetup({
                         </span>
                       </div>
                       {installed ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                        <Badge
+                          variant="secondary"
+                          className="h-auto rounded-full border-0 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white"
+                        >
                           <CheckIcon className="size-3" />
                           Installed
-                        </span>
+                        </Badge>
                       ) : (
                         <ChevronRightIcon className="mt-1 size-4 shrink-0 text-[#6F6F76] transition-transform group-hover:translate-x-0.5 group-hover:text-[#F2F2F3]" />
                       )}
@@ -429,7 +438,7 @@ export function FirstRunSetup({
                     <p className="text-[13px] leading-relaxed text-[#9A9AA0]">
                       {choice.description}
                     </p>
-                  </button>
+                  </Card>
                 )
               })}
             </div>
@@ -656,18 +665,21 @@ export function FirstRunSetup({
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-[12px] border border-[#2B2B2E] bg-[#141416] px-4 py-3">
+              <Card className="flex-row items-center justify-between gap-0 rounded-[12px] border border-[#2B2B2E] bg-[#141416] px-4 py-3 text-[13px] text-inherit ring-0">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-[12px] text-[#9A9AA0]">Model</span>
                   <span className="text-[14px] font-medium text-white">
                     {selectedChoice.title}
                   </span>
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                <Badge
+                  variant="secondary"
+                  className="h-auto rounded-full border-0 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white"
+                >
                   <CheckIcon className="size-3" />
                   Selected
-                </span>
-              </div>
+                </Badge>
+              </Card>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -702,7 +714,7 @@ export function FirstRunSetup({
             Skip for now
           </button>
         </div>
-      </div>
+      </Card>
     </div>
   )
 }

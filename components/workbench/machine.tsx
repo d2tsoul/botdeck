@@ -20,6 +20,7 @@ import {
 import { Confirm } from "@/components/confirm"
 import { MachineSize } from "@/components/workbench/machine-size"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import type { WorkstationStatus } from "@/lib/workstation"
@@ -172,7 +173,7 @@ export function Machine({
         </p>
       )}
 
-      <div className="divide-y rounded-lg border px-3">
+      <Card className="gap-0 divide-y rounded-lg border bg-transparent px-3 py-0 text-[13px] text-inherit ring-0">
         {provisioned ? (
           <>
             <Row label="container">{status.container}</Row>
@@ -240,7 +241,7 @@ export function Machine({
               : "The machine is created the first time the agent needs it — or now, if you start it."}
           </p>
         )}
-      </div>
+      </Card>
 
       <div className="flex flex-wrap gap-2">
         {(!provisioned || status.state !== "running") && (

@@ -11,6 +11,8 @@ import {
   type IssueRecord,
   type MilestoneOption,
 } from "@/components/issues/issue-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useNotifications } from "@/components/workspace/notifier"
@@ -161,14 +163,15 @@ export function isIssueBlocked(
 
 function BlockedMark() {
   return (
-    <span
+    <Badge
+      variant="destructive"
       role="img"
       aria-label="Blocked"
       title="Blocked by an unfinished issue"
-      className="inline-flex h-[20px] shrink-0 items-center rounded-[6px] bg-[#3A2224] px-1.5 text-[11px] text-[#F2B8B5]"
+      className="h-[20px] rounded-[6px] border-0 bg-[#3A2224] px-1.5 py-0 text-[11px] font-normal text-[#F2B8B5] dark:bg-[#3A2224]"
     >
       Blocked
-    </span>
+    </Badge>
   )
 }
 
@@ -299,24 +302,32 @@ function WorkerBadge({
 
   if (onOpen) {
     return (
-      <button
-        type="button"
-        title={`Open worker: ${label}`}
-        onClick={(event) => {
-          event.stopPropagation()
-          onOpen(worker)
-        }}
-        className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+      <Badge
+        variant="ghost"
+        render={
+          <button
+            type="button"
+            title={`Open worker: ${label}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              onOpen(worker)
+            }}
+          />
+        }
+        className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] transition-colors hover:bg-transparent hover:text-[#F2F2F3] focus-visible:border-transparent focus-visible:ring-0 dark:hover:bg-transparent"
       >
         {inner}
-      </button>
+      </Badge>
     )
   }
 
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-[#9A9AA0]">
+    <Badge
+      variant="ghost"
+      className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] hover:bg-transparent hover:text-[#9A9AA0] dark:hover:bg-transparent"
+    >
       {inner}
-    </span>
+    </Badge>
   )
 }
 
@@ -563,9 +574,12 @@ export const IssueView = React.memo(function IssueView({
       <div className="flex shrink-0 items-baseline gap-3">
         <h1 className="m-0 flex shrink-0 items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#F2F2F3]">
           Issues
-          <span className="shrink-0 text-[13px] font-normal tracking-normal whitespace-nowrap text-[#9A9AA0] tabular-nums">
+          <Badge
+            variant="ghost"
+            className="h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[13px] font-normal tracking-normal whitespace-nowrap text-[#9A9AA0] tabular-nums hover:bg-transparent hover:text-[#9A9AA0] dark:hover:bg-transparent"
+          >
             {openCount} open
-          </span>
+          </Badge>
         </h1>
         {activeAgentId && (
           <button
@@ -815,9 +829,8 @@ export const IssueView = React.memo(function IssueView({
 
     return (
       <li key={issue.id}>
-        <div
-          role="button"
-          tabIndex={0}
+        <Card
+          render={<div role="button" tabIndex={0} />}
           data-optimistic={isOptimisticIssue(issue) || undefined}
           aria-label={`${issue.identifier}, ${issue.title}, ${groupKey.replace("_", " ")}`}
           onClick={() => openIssue(issue)}
@@ -827,7 +840,7 @@ export const IssueView = React.memo(function IssueView({
               openIssue(issue)
             }
           }}
-          className="group/card flex w-full cursor-pointer flex-col gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          className="group/issue-card w-full cursor-pointer gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left text-[13px] text-inherit ring-0 transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
         >
           <span className="flex items-center gap-2">
             <button
@@ -860,13 +873,13 @@ export const IssueView = React.memo(function IssueView({
               type="button"
               disabled={isSpawning}
               onClick={(event) => void handleSpawnWorker(event, issue)}
-              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/card:inline-flex group-hover/card:inline-flex hover:bg-[#3D3D3F]"
+              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/issue-card:inline-flex group-hover/issue-card:inline-flex hover:bg-[#3D3D3F]"
             >
               {isSpawning && <Spinner className="size-3" />}
               Spawn worker
             </button>
           ) : null}
-        </div>
+        </Card>
       </li>
     )
   }
@@ -910,10 +923,11 @@ export const IssueView = React.memo(function IssueView({
           {headerBar}
           <div className="flex min-h-0 flex-1 items-start gap-[12px]">
             {groups.map((group) => (
-              <section
+              <Card
                 key={group.key}
+                render={<section />}
                 aria-label={group.label}
-                className="flex min-w-0 flex-1 flex-col rounded-[20px] bg-[#141416] px-2 pt-1 pb-2"
+                className="min-w-0 flex-1 gap-0 rounded-[20px] bg-[#141416] px-2 py-0 pt-1 pb-2 text-[13px] text-inherit ring-0"
               >
                 <h2 className="m-0 flex min-h-[36px] items-center gap-2 px-[6px] text-[12px] font-normal text-[#9A9AA0]">
                   {group.label}
@@ -926,7 +940,7 @@ export const IssueView = React.memo(function IssueView({
                     {group.issues.map(renderBoardCard)}
                   </ul>
                 )}
-              </section>
+              </Card>
             ))}
           </div>
         </div>

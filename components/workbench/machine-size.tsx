@@ -5,6 +5,7 @@ import { SlidersHorizontalIcon } from "lucide-react"
 
 import { machineView, raiseEngineLimits, saveMachine } from "@/actions/machines"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import {
   Select,
   SelectContent,
@@ -100,7 +101,7 @@ export function MachineSize({
   const field = "flex flex-col gap-1.5"
 
   return (
-    <div className="flex w-full flex-col gap-3 rounded-lg border p-3">
+    <Card className="w-full gap-3 rounded-lg border bg-transparent p-3 text-[13px] text-inherit ring-0">
       <label className={field}>
         <span className="flex justify-between">
           <span className="label-mono">processors</span>
@@ -207,6 +208,6 @@ export function MachineSize({
           Cancel
         </Button>
       </div>
-    </div>
+    </Card>
   )
 }

@@ -19,7 +19,9 @@ import {
   chooseLocalModel,
   type LocalModelsPanel,
 } from "@/actions/ollama"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useWorkspace } from "@/components/workspace/context"
@@ -152,7 +154,7 @@ export function LocalModelsCard() {
   const pullFor = (model: string) => panel?.pulls.find((p) => same(p.model, model))
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-surface/50 p-4">
+    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-start gap-3">
         <span
           className={cn(
@@ -184,7 +186,7 @@ export function LocalModelsCard() {
         </a>
       </div>
 
-      <div className="flex flex-col divide-y rounded-lg border">
+      <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-[13px] text-inherit ring-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
           <CpuIcon className="size-3.5 text-muted-foreground" />
           <span className="font-mono text-[12px]">
@@ -273,9 +275,12 @@ export function LocalModelsCard() {
               {[model.parameters, size(model.size)].filter(Boolean).join(" · ")}
             </span>
             {isDefault(model.name) ? (
-              <span className="ml-auto rounded-sm border border-rigel/30 px-1.5 py-px font-mono text-[10px] text-rigel">
+              <Badge
+                variant="outline"
+                className="ml-auto h-auto rounded-sm border-rigel/30 px-1.5 py-px font-mono text-[10px] font-normal text-rigel"
+              >
                 default
-              </span>
+              </Badge>
             ) : (
               <Button
                 size="xs"
@@ -296,12 +301,12 @@ export function LocalModelsCard() {
             )}
           </div>
         ))}
-      </div>
+      </Card>
 
       {panel?.running && (
         <div className="flex flex-col gap-2">
           <span className="label-mono">Download</span>
-          <div className="flex flex-col divide-y rounded-lg border">
+          <Card className="gap-0 divide-y rounded-lg border bg-transparent py-0 text-[13px] text-inherit ring-0">
             {panel.recommended.map((model) => {
               const pull = pullFor(model.model)
               const fits = model.minMemory <= panel.memoryGb
@@ -313,9 +318,12 @@ export function LocalModelsCard() {
                       {model.size}
                     </span>
                     {model.model === panel.best && (
-                      <span className="rounded-sm border border-ok/30 px-1.5 py-px font-mono text-[10px] text-ok">
+                      <Badge
+                        variant="outline"
+                        className="h-auto rounded-sm border-ok/30 px-1.5 py-px font-mono text-[10px] font-normal text-ok"
+                      >
                         best for this computer
-                      </span>
+                      </Badge>
                     )}
                     {!fits && (
                       <span className="font-mono text-[10px] text-warn">
@@ -349,7 +357,7 @@ export function LocalModelsCard() {
                 </div>
               )
             })}
-          </div>
+          </Card>
 
           <form
             className="flex items-center gap-2"
@@ -392,6 +400,6 @@ export function LocalModelsCard() {
           </p>
         </div>
       )}
-    </div>
+    </Card>
   )
 }

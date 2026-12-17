@@ -9,6 +9,8 @@ import {
   XIcon,
 } from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
+import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -252,7 +254,12 @@ function WorkerRow({
         </span>
         <span className="truncate text-[12px] text-[var(--ink-muted)]">
           {worker.source === "orchestrator" ? "Orchestrator · " : ""}
-          {formatHarnessBadge(worker.harness)}
+          <Badge
+            variant="ghost"
+            className="inline h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
+          >
+            {formatHarnessBadge(worker.harness)}
+          </Badge>
           {worker.issueIdentifier ? ` · ${worker.issueIdentifier}` : ""}
           {state === "lost" ? " · Lost" : ""}
         </span>
@@ -412,9 +419,9 @@ export const ActivityPanel = React.memo(function ActivityPanel({
           )}
         </div>
         {spawnOpen && (
-          <form
-            onSubmit={handleSpawn}
-            className="mx-1 mb-2 flex flex-col gap-2 rounded-[12px] bg-[var(--surface)] p-2.5"
+          <Card
+            render={<form onSubmit={handleSpawn} />}
+            className="mx-1 mb-2 gap-2 rounded-[12px] bg-[var(--surface)] p-2.5 text-[13px] text-inherit ring-0"
           >
             <Input
               autoFocus
@@ -461,7 +468,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
                 Start
               </button>
             </div>
-          </form>
+          </Card>
         )}
         {loading && workers.length === 0 ? (
           <div className="flex justify-center py-2">
