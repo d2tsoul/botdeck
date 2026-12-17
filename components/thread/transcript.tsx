@@ -1527,14 +1527,18 @@ function MessageJump({
   messageCount: number
   onHighlight: (id: string | null) => void
 }) {
+  const { stopScroll } = useStickToBottomContext()
   const searchParams = useSearchParams()
   const targetId = searchParams?.get("message") ?? null
   const scrolledForRef = React.useRef<string | null>(null)
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cleanupSettleRef = React.useRef<(() => void) | null>(null)
 
   React.useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
+      cleanupSettleRef.current?.()
+      cleanupSettleRef.current = null
     }
   }, [])
 
@@ -1545,6 +1549,8 @@ function MessageJump({
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
+      cleanupSettleRef.current?.()
+      cleanupSettleRef.current = null
       onHighlight(null)
       return
     }
@@ -1556,16 +1562,75 @@ function MessageJump({
     const el = document.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
     if (!el) return
     scrolledForRef.current = targetId
-    el.scrollIntoView({ behavior: "smooth", block: "center" })
+    stopScroll()
+    const farAway = Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 2
+    el.scrollIntoView({ behavior: farAway ? "instant" : "smooth", block: "center" })
+    cleanupSettleRef.current?.()
+    cleanupSettleRef.current = farAway ? settleJumpCenter(el, stopScroll) : null
     onHighlight(targetId)
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
       timerRef.current = null
       onHighlight(null)
     }, 2200)
-  }, [targetId, messageCount, onHighlight])
+  }, [targetId, messageCount, onHighlight, stopScroll])
 
   return null
+}
+
+export function settleJumpCenter(
+  el: HTMLElement,
+  stopScroll: () => void,
+  settleMs = 250
+): () => void {
+  const recenter = () => {
+    if (!el.isConnected) return
+    stopScroll()
+    el.scrollIntoView({ behavior: "instant", block: "center" })
+  }
+
+  let frame2: number | null = null
+  const frame1 = requestAnimationFrame(() => {
+    recenter()
+    frame2 = requestAnimationFrame(() => {
+      frame2 = null
+      recenter()
+    })
+  })
+
+  let ro: ResizeObserver | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  if (typeof ResizeObserver !== "undefined") {
+    const targets: Element[] = [el]
+    let prev = el.previousElementSibling
+    for (let i = 0; i < 4 && prev; i++, prev = prev.previousElementSibling) {
+      targets.push(prev)
+    }
+    let next = el.nextElementSibling
+    for (let i = 0; i < 4 && next; i++, next = next.nextElementSibling) {
+      targets.push(next)
+    }
+    ro = new ResizeObserver(() => {
+      recenter()
+    })
+    for (const target of targets) ro.observe(target)
+    settleTimer = setTimeout(() => {
+      ro?.disconnect()
+      ro = null
+      settleTimer = null
+    }, settleMs)
+  }
+
+  return () => {
+    cancelAnimationFrame(frame1)
+    if (frame2 !== null) cancelAnimationFrame(frame2)
+    ro?.disconnect()
+    ro = null
+    if (settleTimer) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  }
 }
 
 export function Transcript({
@@ -1649,7 +1714,12 @@ export function Transcript({
         <MessageJump messageCount={shown.length} onHighlight={setHighlightedId} />
       </React.Suspense>
       <AddToChat />
-      <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
+      <ConversationContent
+        className={cn(
+          "mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8",
+          shown.length >= 20 && "transcript-long"
+        )}
+      >
         {messages.length === 0 && empty}
         {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
         {shown.map((message, index) => {
@@ -1689,7 +1759,7 @@ export function Transcript({
               data-anchor={anchor}
               data-highlighted={highlightedId === message.id ? "true" : undefined}
               className={cn(
-                "scroll-mt-6 rounded-2xl transition-colors duration-700",
+                "transcript-message scroll-mt-6 rounded-2xl transition-colors duration-700",
                 highlightedId === message.id && "bg-rigel/15 ring-1 ring-rigel/40"
               )}
             >
