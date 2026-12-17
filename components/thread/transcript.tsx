@@ -1656,14 +1656,14 @@ function MessageReactions({
     if (align === "left") {
       return (
         <>
-          <div className="relative w-full">
+          <div className="flex w-full items-end gap-1">
             {children}
             <div
               className={cn(
-                "absolute right-0 bottom-0 flex items-center gap-0.5 transition-opacity",
+                "flex shrink-0 items-center gap-0.5 transition-opacity",
                 open
-                  ? "opacity-100"
-                  : "opacity-0 group-hover/message:opacity-100 focus-within:opacity-100"
+                  ? "pointer-events-auto opacity-100"
+                  : "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
               )}
             >
               {leading}

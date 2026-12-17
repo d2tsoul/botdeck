@@ -359,13 +359,40 @@ describe("Transcript message grouping rendering", () => {
     expect(wa3).toContain("rounded-tl-[6px]")
     expect(wa3).not.toContain("rounded-bl-[6px]")
 
-    // Compact action bar takes no reserved row below bubbles, while copy + react stay attached
+    // Compact action bar sits beside the bubble stack without overlaying cards or reserving a row below
     for (const w of [wa1, wa2, wa3]) {
       expect(w).toContain('data-testid="message-copy"')
       expect(w).toContain('data-testid="message-react"')
-      expect(w).toContain("absolute right-0 bottom-0")
+      expect(w).toContain("flex w-full items-end gap-1")
+      expect(w).toContain("pointer-events-none")
+      expect(w).toContain("group-hover/message:pointer-events-auto")
+      expect(w).toContain("focus-within:pointer-events-auto")
+      expect(w).not.toContain("absolute right-0 bottom-0")
       expect(w).not.toContain("-mt-2 items-start")
     }
+  })
+
+  it("places compact assistant actions beside full-width card bubbles instead of overlaying them", () => {
+    const messages: XirynMessage[] = [
+      botMsg("a1", [{ type: "text", text: "Code:\n\n```ts\nconst x = 1\n```" }]),
+      botMsg("a2", [{ type: "text", text: "Follow-up." }]),
+    ]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        members,
+        status: "ready",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const wa1 = messageWrapperHtml(out, "a1")
+    expect(wa1).toContain('data-group="first"')
+    expect(wa1).toContain('data-ghost-card="code"')
+    expect(wa1).toContain("flex w-full items-end gap-1")
+    expect(wa1).toContain("shrink-0")
+    expect(wa1).not.toContain("absolute right-0 bottom-0")
   })
 
   it("keeps reaction chips inside the owning grouped assistant wrapper", () => {
