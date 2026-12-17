@@ -29,8 +29,11 @@ import {
   STUB_FINAL_TEXT,
   STUB_LEARNED_MEMORY,
   STUB_LIST_MARKDOWN,
+  STUB_LONG_REPLY_FIRST_LINE,
+  STUB_LONG_REPLY_MARKER,
   STUB_MEMORY_EXTRACT_MARKER,
   startStubModel,
+  stubReply,
   turnHasToolResult,
   // @ts-expect-error -- plain ESM script, no type declarations
 } from "../scripts/walkthrough-stub-model.mjs"
@@ -123,6 +126,28 @@ describe("walkthrough stub model", () => {
     expect(STUB_LIST_MARKDOWN.match(/^\d+\. /gm)?.length).toBeGreaterThanOrEqual(2)
     expect(chunks.some(({ chunk }) => chunk.choices[0].delta.tool_calls)).toBe(false)
     expect(chunks.at(-1)!.chunk.choices[0].finish_reason).toBe("stop")
+  })
+
+  it("streams a long ~80-paragraph reply starting with STUB_LONG_REPLY_FIRST_LINE when given the marker after the tool round-trip", () => {
+    const prompt = `Please answer (${STUB_LONG_REPLY_MARKER})`
+    const stepOne = stubReply({
+      messages: [{ role: "user", content: prompt }],
+    }) as Chunk[]
+    expect(stepOne.some((p) => p.choices?.[0]?.delta?.tool_calls)).toBe(true)
+
+    const stepTwo = stubReply({
+      messages: [
+        { role: "user", content: prompt },
+        { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function" }] },
+        { role: "tool", tool_call_id: "c1", content: "[]" },
+      ],
+    }) as Chunk[]
+    const fullText = stepTwo.map((p) => p.choices?.[0]?.delta?.content ?? "").join("")
+    expect(fullText.startsWith(STUB_LONG_REPLY_FIRST_LINE)).toBe(true)
+    const paragraphs = fullText.split("\n\n").filter(Boolean)
+    expect(paragraphs.length).toBeGreaterThanOrEqual(75)
+    expect(paragraphs.length).toBeLessThanOrEqual(85)
+    expect(stepTwo.some((p) => p.choices?.[0]?.delta?.tool_calls)).toBe(false)
   })
 
   it("starts each new turn at step one, ignoring earlier turns' tool results", () => {
@@ -459,6 +484,25 @@ describe("scripts/walkthrough.mjs", () => {
     expect(step).toContain('data-testid="reaction-option"')
     expect(step).toContain('testId(page, "message-reaction")')
     expect(step).toContain('"react-reply.png"')
+  })
+
+  it("places long-reply-anchor right after react-reply and before add-to-chat and saves long-reply-anchor.png", () => {
+    const script = fs.readFileSync(path.join(ROOT, "scripts/walkthrough.mjs"), "utf8")
+    const react = script.indexOf('name: "react-reply"')
+    const anchor = script.indexOf('name: "long-reply-anchor"')
+    const addToChat = script.indexOf('name: "add-to-chat"')
+    expect(react).toBeGreaterThan(-1)
+    expect(anchor).toBeGreaterThan(react)
+    expect(addToChat).toBeGreaterThan(anchor)
+    expect(script.slice(react + 1, anchor)).not.toMatch(/\n {6}name: "/)
+    expect(script.slice(anchor + 1, addToChat)).not.toMatch(/\n {6}name: "/)
+    const step = script.slice(anchor, addToChat)
+    expect(step).toContain("STUB_LONG_REPLY_MARKER")
+    expect(step).toContain("STUB_LONG_REPLY_FIRST_LINE")
+    expect(step).toContain('testId(page, "composer-stop")')
+    expect(step).toContain('state: "detached"')
+    expect(step).toContain("Scroll to latest")
+    expect(step).toContain('"long-reply-anchor.png"')
   })
 
   it("launches electron/main.mjs", () => {
