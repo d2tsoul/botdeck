@@ -1394,6 +1394,86 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "grouped-messages",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        const texts = ["Grouped one", "Grouped two", "Grouped three"]
+        for (const text of texts) {
+          await send(text, { viaEnter: true })
+        }
+        await waitFor(
+          async () =>
+            (await page
+              .getByText("Batched reply: Grouped one + Grouped two + Grouped three")
+              .count()) >= 1,
+          {
+            timeoutMs: 30_000,
+            what: "one batched reply covering all three grouped messages",
+          }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+        const rects = await page.evaluate((labels) => {
+          const users = [...document.querySelectorAll('[data-testid="user-message"]')]
+          const bubbles = labels.map((label) => {
+            const msg = users.find((el) => el.textContent?.includes(label))
+            const bubble = msg?.querySelector('[data-testid="user-bubble"]')
+            if (!bubble) return null
+            const r = bubble.getBoundingClientRect()
+            return { top: r.top, bottom: r.bottom, height: r.height }
+          })
+          const lastMsg = users.find((el) =>
+            el.textContent?.includes(labels[labels.length - 1])
+          )
+          const lastWrapper = lastMsg?.closest("[data-message-id]")
+          let botRect = null
+          let sibling = lastWrapper?.nextElementSibling ?? null
+          while (sibling) {
+            const botBubble = sibling.querySelector?.('[data-testid="bot-bubble"]')
+            if (botBubble) {
+              const r = botBubble.getBoundingClientRect()
+              botRect = { top: r.top, bottom: r.bottom, height: r.height }
+              break
+            }
+            sibling = sibling.nextElementSibling
+          }
+          return { bubbles, botRect }
+        }, texts)
+        assert(
+          rects.bubbles.every(Boolean),
+          `missing owner bubbles for grouped-messages: ${JSON.stringify(rects.bubbles)}`
+        )
+        assert(rects.botRect, "missing bot bubble after grouped owner messages")
+        const [first, second, third] = rects.bubbles
+        const gap01 = second.top - first.bottom
+        const gap12 = third.top - second.bottom
+        assert(
+          gap01 >= 2 && gap01 <= 6,
+          `expected gap between Grouped one and Grouped two in 2..6px, got ${gap01.toFixed(1)}px`
+        )
+        assert(
+          gap12 >= 2 && gap12 <= 6,
+          `expected gap between Grouped two and Grouped three in 2..6px, got ${gap12.toFixed(1)}px`
+        )
+        const groupHeight = third.bottom - first.top
+        const maxBubbleHeight = Math.max(first.height, second.height, third.height)
+        const maxGroupHeight = 3 * maxBubbleHeight + 12
+        assert(
+          groupHeight <= maxGroupHeight,
+          `expected grouped height <= ${maxGroupHeight.toFixed(1)}px, got ${groupHeight.toFixed(1)}px`
+        )
+        const botGap = rects.botRect.top - third.bottom
+        assert(
+          botGap >= 16,
+          `expected gap from last owner bubble to first bot bubble >= 16px, got ${botGap.toFixed(1)}px`
+        )
+        console.log(
+          `  [grouped-messages] groupHeight=${groupHeight.toFixed(1)}px (max ${maxGroupHeight.toFixed(1)}px), gaps=[${gap01.toFixed(1)}px, ${gap12.toFixed(1)}px], botGap=${botGap.toFixed(1)}px`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "grouped-messages.png"))
+      },
+    },
+    {
       name: "batch-before-text",
       run: async () => {
         await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
