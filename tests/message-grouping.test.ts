@@ -419,4 +419,116 @@ describe("Transcript message grouping rendering", () => {
     expect(wa1).toContain("🔥")
     expect(wa2).not.toContain('data-testid="message-reaction"')
   })
+
+  it("groups a pending owner message with preceding saved owner messages and keeps latest-question on shown", () => {
+    const messages: XirynMessage[] = [userMsg("u1", "First"), userMsg("u2", "Second")]
+    const pending: XirynMessage[] = [userMsg("p1", "Pending third")]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        pending,
+        members,
+        status: "streaming",
+        isSquad: false,
+        empty: null,
+        footer: React.createElement("div", { "data-testid": "custom-footer" }, "Footer"),
+      })
+    )
+
+    const w1 = messageWrapperHtml(out, "u1")
+    const w2 = messageWrapperHtml(out, "u2")
+    const wp1 = messageWrapperHtml(out, "p1")
+
+    expect(w1).toContain('data-group="first"')
+    expect(w1).not.toContain("-mt-4")
+    expect(w2).toContain('data-group="middle"')
+    expect(w2).toContain("-mt-4")
+    expect(w2).toContain('data-anchor="latest-question"')
+    expect(wp1).toContain('data-group="last"')
+    expect(wp1).toContain("-mt-4")
+    expect(wp1).not.toContain('data-anchor="latest-question"')
+    expect(out.indexOf('data-message-id="p1"')).toBeLessThan(
+      out.indexOf('data-testid="custom-footer"')
+    )
+  })
+
+  it("does not group a pending owner message with a preceding visible bot reply", () => {
+    const messages: XirynMessage[] = [
+      userMsg("u1", "Question"),
+      botMsg("a1", [{ type: "text", text: "Answer." }]),
+    ]
+    const pending: XirynMessage[] = [userMsg("p1", "Follow-up")]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        pending,
+        members,
+        status: "streaming",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const wp1 = messageWrapperHtml(out, "p1")
+    expect(wp1).toContain('data-group="single"')
+    expect(wp1).not.toContain("-mt-4")
+  })
+
+  it("groups two pending owner messages after a bot reply as first and last", () => {
+    const messages: XirynMessage[] = [
+      userMsg("u1", "Question"),
+      botMsg("a1", [{ type: "text", text: "Answer." }]),
+    ]
+    const pending: XirynMessage[] = [
+      userMsg("p1", "Follow-up one"),
+      userMsg("p2", "Follow-up two"),
+    ]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        pending,
+        members,
+        status: "streaming",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const wp1 = messageWrapperHtml(out, "p1")
+    const wp2 = messageWrapperHtml(out, "p2")
+    expect(wp1).toContain('data-group="first"')
+    expect(wp1).not.toContain("-mt-4")
+    expect(wp2).toContain('data-group="last"')
+    expect(wp2).toContain("-mt-4")
+  })
+
+  it("groups pending owner messages with the preceding owner message across an empty streaming assistant placeholder", () => {
+    const messages: XirynMessage[] = [
+      userMsg("u1", "First"),
+      botMsg("a1", [{ type: "step-start" } as XirynMessage["parts"][number]]),
+    ]
+    const pending: XirynMessage[] = [userMsg("p1", "Second"), userMsg("p2", "Third")]
+    const out = html(
+      React.createElement(Transcript, {
+        messages,
+        pending,
+        members,
+        status: "streaming",
+        isSquad: false,
+        empty: null,
+      })
+    )
+
+    const w1 = messageWrapperHtml(out, "u1")
+    const wp1 = messageWrapperHtml(out, "p1")
+    const wp2 = messageWrapperHtml(out, "p2")
+
+    expect(out).not.toContain('data-message-id="a1"')
+    expect(w1).toContain('data-group="first"')
+    expect(w1).not.toContain("-mt-4")
+    expect(wp1).toContain('data-group="middle"')
+    expect(wp1).toContain("-mt-4")
+    expect(wp2).toContain('data-group="last"')
+    expect(wp2).toContain("-mt-4")
+  })
 })

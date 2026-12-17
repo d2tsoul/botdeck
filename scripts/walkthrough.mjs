@@ -1474,6 +1474,62 @@ function buildSteps(ctx) {
       },
     },
     {
+      name: "row-no-jump",
+      run: async () => {
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        const texts = ["Row no jump one", "Row no jump two", "Row no jump three"]
+        await send(texts[0], { viaEnter: true })
+        await testId(page, "bot-thinking").first().waitFor({ timeout: 5_000 })
+        await send(texts[1], { viaEnter: true })
+        await send(texts[2], { viaEnter: true })
+        const thirdSentAt = Date.now()
+        const readThirdTop = () =>
+          page.evaluate((label) => {
+            const users = [...document.querySelectorAll('[data-testid="user-message"]')]
+            const msg = users.find((el) => el.textContent?.includes(label))
+            const bubble = msg?.querySelector('[data-testid="user-bubble"]')
+            if (!bubble) return null
+            const log = bubble.closest('[role="log"]')
+            const scroller = log?.firstElementChild ?? log
+            const bubbleTop = bubble.getBoundingClientRect().top
+            if (!scroller) return bubbleTop
+            return bubbleTop - scroller.getBoundingClientRect().top + scroller.scrollTop
+          }, texts[2])
+        await sleep(50)
+        const top50 = await waitFor(readThirdTop, {
+          timeoutMs: 2_000,
+          what: "third user bubble at ~50 ms",
+        })
+        await captureWindow(electronApp, path.join(ctx.outDir, "row-no-jump.png"))
+        const remaining = 1_500 - (Date.now() - thirdSentAt)
+        if (remaining > 0) await sleep(remaining)
+        const top1500 = await readThirdTop()
+        assert(typeof top1500 === "number", "third user bubble missing at ~1,500 ms")
+        const delta = Math.abs(top1500 - top50)
+        console.log(
+          `  [row-no-jump] top50=${top50.toFixed(1)}px, top1500=${top1500.toFixed(1)}px, delta=${delta.toFixed(1)}px`
+        )
+        assert(
+          delta <= 2,
+          `third user bubble jumped: top50=${top50.toFixed(1)}px, top1500=${top1500.toFixed(1)}px (delta ${delta.toFixed(1)}px > 2px)`
+        )
+        await waitFor(
+          async () =>
+            (await page
+              .getByText(
+                "Batched reply: Row no jump one + Row no jump two + Row no jump three"
+              )
+              .count()) >= 1,
+          {
+            timeoutMs: 30_000,
+            what: "one batched reply covering all three row-no-jump messages",
+          }
+        )
+        await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+      },
+    },
+    {
       name: "batch-before-text",
       run: async () => {
         await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
