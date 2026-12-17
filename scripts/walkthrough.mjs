@@ -122,7 +122,7 @@ export function walkthroughEnv(
     XIRYN_WALKTHROUGH: "1",
     XIRYN_SIDE_REPLY_AFTER_MS: "1000",
     XIRYN_STEER_BATCH_MS: "500",
-    XIRYN_CLAUDE_INPUT_IDLE_MS: "200",
+    XIRYN_CLAUDE_INPUT_IDLE_MS: "3000",
     CUSTOM_BASE_URL: stubUrl,
     CUSTOM_API_KEY: "walkthrough",
   }
@@ -1474,6 +1474,94 @@ function buildSteps(ctx) {
           { timeoutMs: 15_000, what: "main Claude Code turn to finish" }
         )
         await testId(page, "composer-send").first().waitFor({ timeout: 10_000 })
+      },
+      after: async () => {
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.rmSync(ctx.stubClaude.releaseMainFlag, { force: true })
+        }
+        await page.evaluate(
+          (id) => localStorage.removeItem(`ghost:model:${id}`),
+          ctx.secondAgentId
+        )
+      },
+    },
+    {
+      name: "claude-idle-settle",
+      run: async () => {
+        if (ctx.stubClaude?.signedOutFlag) {
+          fs.rmSync(ctx.stubClaude.signedOutFlag, { force: true })
+        }
+        if (ctx.stubClaude?.releaseMainFlag) {
+          fs.writeFileSync(ctx.stubClaude.releaseMainFlag, "1")
+        }
+        await page.goto(`${baseUrl}/a/${ctx.secondAgentId}`)
+        await testId(page, "composer-input").waitFor()
+        await page.getByRole("button", { name: "Select model" }).click()
+        await page.getByRole("menuitem", { name: /Claude Opus 5\.5/ }).click()
+
+        // Arm an in-page MutationObserver before sending so we capture the exact
+        // frame the final reply text appears and the frame bot-thinking clears
+        // and composer-send returns (with XIRYN_CLAUDE_INPUT_IDLE_MS=3000).
+        await page.evaluate((finalText) => {
+          const countMatches = () => {
+            const text = document.body.innerText ?? ""
+            let count = 0
+            let idx = 0
+            while ((idx = text.indexOf(finalText, idx)) !== -1) {
+              count++
+              idx += finalText.length
+            }
+            return count
+          }
+          const isSettled = () => {
+            const thinking = document.querySelectorAll('[data-testid="bot-thinking"]')
+            const sendBtn = document.querySelector('[data-testid="composer-send"]')
+            return (
+              thinking.length === 0 &&
+              Boolean(sendBtn && sendBtn.getClientRects().length > 0)
+            )
+          }
+          const beforeCount = countMatches()
+          window.__claudeSettleMeasure = new Promise((resolve) => {
+            let textAt = null
+            const check = () => {
+              if (textAt === null && countMatches() > beforeCount) {
+                textAt = performance.now()
+              }
+              if (textAt !== null && isSettled()) {
+                observer.disconnect()
+                clearTimeout(timer)
+                resolve(Math.round((performance.now() - textAt) * 10) / 10)
+              }
+            }
+            const observer = new MutationObserver(check)
+            observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+              characterData: true,
+              attributes: true,
+            })
+            const timer = setTimeout(() => {
+              observer.disconnect()
+              resolve(null)
+            }, 15_000)
+          })
+        }, STUB_CLAUDE_FINAL_TEXT)
+
+        await send("Quick Claude settle check.")
+        const settleMs = await page.evaluate(() => window.__claudeSettleMeasure)
+        console.log(
+          `  claude-idle-settle: ${settleMs} ms from final text to settled UI (limit 500 ms)`
+        )
+        assert(
+          typeof settleMs === "number" && Number.isFinite(settleMs),
+          "claude-idle-settle: timed out waiting for UI to settle after final reply text"
+        )
+        assert(
+          settleMs < 500,
+          `claude-idle-settle: UI took ${settleMs} ms to settle after final text (limit 500 ms)`
+        )
+        await captureWindow(electronApp, path.join(ctx.outDir, "claude-idle-settle.png"))
       },
       after: async () => {
         if (ctx.stubClaude?.releaseMainFlag) {

@@ -66,7 +66,11 @@ import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
 import { parseModelSpec } from "@/lib/providers/catalog"
-import { harnessTurnValues, type HarnessUsage } from "@/lib/harnesses/usage"
+import {
+  harnessTurnValues,
+  sumHarnessUsage,
+  type HarnessUsage,
+} from "@/lib/harnesses/usage"
 import { toMicros } from "@/lib/providers/pricing"
 import {
   findHarnessBinary,
@@ -362,13 +366,54 @@ type PendingBatch = {
   started: Promise<Run | null>
 }
 
+type LingeringHarness = {
+  endInput: () => void
+  kill: () => void
+  ended: Promise<void>
+  draining?: Promise<void>
+}
+
 const globalForRuns = globalThis as unknown as {
   __xirynRuns?: Map<string, Run>
   __xirynPendingBatches?: Map<string, PendingBatch>
+  __xirynLingeringHarnesses?: Map<string, LingeringHarness>
 }
 const runs = () => (globalForRuns.__xirynRuns ??= new Map<string, Run>())
 const pendingBatches = () =>
   (globalForRuns.__xirynPendingBatches ??= new Map<string, PendingBatch>())
+const lingeringHarnesses = () =>
+  (globalForRuns.__xirynLingeringHarnesses ??= new Map<string, LingeringHarness>())
+
+const LINGERING_SHUTDOWN_MS = 5_000
+
+function lingeringShutdownMs() {
+  const raw = process.env.XIRYN_CLAUDE_LINGERING_SHUTDOWN_MS
+  const ms = Number(raw)
+  return raw && Number.isFinite(ms) && ms >= 0 ? ms : LINGERING_SHUTDOWN_MS
+}
+
+async function drainLingeringHarness(threadId: string) {
+  const lingering = lingeringHarnesses().get(threadId)
+  if (!lingering) return
+  if (!lingering.draining) {
+    lingering.endInput()
+    lingering.draining = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const exited = await Promise.race([
+        lingering.ended.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), lingeringShutdownMs())
+        }),
+      ])
+      clearTimeout(timer)
+      if (!exited) {
+        lingering.kill()
+        await lingering.ended
+      }
+    })()
+  }
+  await lingering.draining
+}
 
 export function getActiveRun(threadId: string) {
   const run = runs().get(threadId)
@@ -862,9 +907,17 @@ export function stopRun(threadId: string) {
   const pending = pendingBatches().get(threadId)
   if (pending) pending.cancelled = true
   const run = getActiveRun(threadId)
-  if (!run) return Boolean(pending)
-  run.controller.abort()
-  return true
+  if (run) {
+    run.controller.abort()
+    return true
+  }
+  const lingering = lingeringHarnesses().get(threadId)
+  if (lingering) {
+    lingeringHarnesses().delete(threadId)
+    lingering.kill()
+    return true
+  }
+  return Boolean(pending)
 }
 
 // Stops a run and waits until it has written its last row, so nothing lands
@@ -878,6 +931,17 @@ export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([
       run.ended,
+      new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
+    ])
+    clearTimeout(timer)
+  }
+  const lingering = lingeringHarnesses().get(threadId)
+  if (lingering) {
+    lingeringHarnesses().delete(threadId)
+    lingering.kill()
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      lingering.ended,
       new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
     ])
     clearTimeout(timer)
@@ -1775,6 +1839,7 @@ export async function startTurn({
   // Asked first: from the check below until the run is registered nothing
   // may wait, or two messages at once could both start a turn
   const sight = await sightOf(loadMembers(loadThread(threadId)))
+  await drainLingeringHarness(threadId)
   if (pendingBatch?.cancelled) {
     throw new TurnError("Turn was stopped.", 409)
   }
@@ -2505,7 +2570,7 @@ function startHarnessRun({
   const messageId = nanoid()
   // An image tool closes the open text part; text after it streams under a
   // fresh id, so the pre-image narration never merges with the real reply
-  let textId: string | null = nanoid()
+  const textId = nanoid()
   publish(run, {
     type: "start",
     messageId,
@@ -2528,30 +2593,73 @@ function startHarnessRun({
   }
 
   void (async () => {
-    // Narration before the first image tool call, and the reply after it
-    let preImageText = ""
-    let postImageText: string | null = null
     let failure: string | null = null
     let exitCode = 1
     let usage: HarnessUsage | null = null
-    const imageParts: {
-      type: "file"
-      mediaType: string
-      url: string
-      filename: string
-    }[] = []
-    // Local files the harness wrote, so their raw markdown links can go
-    const capturedSources = new Set<string>()
-    // The live forming card (`data-image-forming`) waiting for its picture
-    let forming: { id: string; prompt?: string } | null = null
     // With steering and side replies, the reply is saved in order: text,
     // what the person sent, its side reply (if any), and the later text
     type Piece =
       | { kind: "text"; text: string }
       | { kind: "steer"; steer: Steer }
       | { kind: "side-reply"; data: SideReplyData }
-    const pieces: Piece[] = []
-    let pieceText = ""
+    type TurnState = {
+      run: Run
+      messageId: string
+      textId: string | null
+      preImageText: string
+      postImageText: string | null
+      imageParts: {
+        type: "file"
+        mediaType: string
+        url: string
+        filename: string
+      }[]
+      capturedSources: Set<string>
+      forming: { id: string; prompt?: string } | null
+      pieces: Piece[]
+      pieceText: string
+      usage: HarnessUsage | null
+      settled: boolean
+      isLate: boolean
+      onAbort: () => void
+    }
+    const processController = new AbortController()
+    let processControls: { endInput: () => void; kill: () => void } | null = null
+    let endProcess!: () => void
+    const processEnded = new Promise<void>((resolve) => (endProcess = resolve))
+    let suppressLateWake = false
+    let lingeringEntry: LingeringHarness | null = null
+    let permissionFallback = false
+    let permissionNoteAdded = false
+    let activeTurn: TurnState | null = null
+    const attachAbort = (targetRun: Run) => {
+      const onAbort = () => {
+        if (activeTurn?.run === targetRun && !activeTurn.settled) {
+          processController.abort()
+        }
+      }
+      if (targetRun.controller.signal.aborted) onAbort()
+      else targetRun.controller.signal.addEventListener("abort", onAbort, { once: true })
+      return onAbort
+    }
+    const initialTurn: TurnState = {
+      run,
+      messageId,
+      textId,
+      preImageText: "",
+      postImageText: null,
+      imageParts: [],
+      capturedSources: new Set<string>(),
+      forming: null,
+      pieces: [],
+      pieceText: "",
+      usage: null,
+      settled: false,
+      isLate: false,
+      onAbort: () => {},
+    }
+    activeTurn = initialTurn
+    initialTurn.onAbort = attachAbort(run)
     // Steers whose `data-steer` bubble was already emitted (normal read or side reply)
     const shownSteerIds = new Set<string>()
     // Steers whose side reply succeeded (main echo should not duplicate or re-answer)
@@ -2559,15 +2667,15 @@ function startHarnessRun({
     // Ends the text so far and shows the steering the agent just read
     const markRead = (steers: Steer[]) => {
       markSteersRead(steers)
-      if (textId) publish(run, { type: "text-end", id: textId })
-      textId = null
-      pieces.push({ kind: "text", text: pieceText })
-      pieceText = ""
+      if (initialTurn.textId) publish(run, { type: "text-end", id: initialTurn.textId })
+      initialTurn.textId = null
+      initialTurn.pieces.push({ kind: "text", text: initialTurn.pieceText })
+      initialTurn.pieceText = ""
       for (const steer of steers) {
         shownSteerIds.add(steer.id)
         logSteer(run, "read", steer.id)
         publish(run, steerPart(steer))
-        pieces.push({ kind: "steer", steer })
+        initialTurn.pieces.push({ kind: "steer", steer })
       }
     }
     // Claude Code gets steering written to its stdin right away and reads it
@@ -2645,15 +2753,15 @@ function startHarnessRun({
         updatePendingSideReply(memberIds, { sideReplyStatus: "running" })
         logSteer(run, "side-reply-start", memberIds.join(","), ` session=${sessionId}`)
 
-        if (textId) publish(run, { type: "text-end", id: textId })
-        textId = null
-        if (pieceText) {
-          pieces.push({ kind: "text", text: pieceText })
-          pieceText = ""
+        if (initialTurn.textId) publish(run, { type: "text-end", id: initialTurn.textId })
+        initialTurn.textId = null
+        if (initialTurn.pieceText) {
+          initialTurn.pieces.push({ kind: "text", text: initialTurn.pieceText })
+          initialTurn.pieceText = ""
         }
         for (const member of members) {
           publish(run, steerPart(member))
-          pieces.push({ kind: "steer", steer: member })
+          initialTurn.pieces.push({ kind: "steer", steer: member })
         }
 
         const sideData: SideReplyData = {
@@ -2662,7 +2770,7 @@ function startHarnessRun({
           text: "",
         }
         const sidePiece: Piece = { kind: "side-reply", data: sideData }
-        pieces.push(sidePiece)
+        initialTurn.pieces.push(sidePiece)
         publish(run, sideReplyPart({ ...sideData }))
 
         const sideController = new AbortController()
@@ -2715,8 +2823,8 @@ function startHarnessRun({
         }
 
         if (currentSide.cancelled) {
-          const pieceIdx = pieces.indexOf(sidePiece)
-          if (pieceIdx !== -1) pieces.splice(pieceIdx, 1)
+          const pieceIdx = initialTurn.pieces.indexOf(sidePiece)
+          if (pieceIdx !== -1) initialTurn.pieces.splice(pieceIdx, 1)
           sideData.status = "done"
           sideData.text = ""
           publish(run, sideReplyPart({ id: steer.id, status: "done", text: "" }))
@@ -2919,20 +3027,261 @@ function startHarnessRun({
       markRead(members)
     }
     const publishForming = (
+      targetRun: Run,
       id: string,
       data: { prompt?: string; status: "forming" | "done"; url?: string }
-    ) => publish(run, { type: "data-image-forming", id, data: { id, ...data } })
-    const onText = (delta: string) => {
-      if (claude) mainText += delta
-      pieceText += delta
-      if (postImageText === null) preImageText += delta
-      else postImageText += delta
-      if (!textId) {
-        textId = nanoid()
-        publish(run, { type: "text-start", id: textId })
+    ) => publish(targetRun, { type: "data-image-forming", id, data: { id, ...data } })
+    const ensureActiveTurn = (): TurnState | null => {
+      if (activeTurn && !activeTurn.settled) return activeTurn
+      if (suppressLateWake || processController.signal.aborted) return null
+      if (lingeringEntry && lingeringHarnesses().get(threadId) === lingeringEntry) {
+        lingeringHarnesses().delete(threadId)
       }
-      publish(run, { type: "text-delta", id: textId, delta })
+      if (worker && worker.status !== "working") {
+        updateWorker(worker.id, { status: "working" })
+      }
+      const lateRun = createRun(threadId, next, {
+        batch: [],
+        channel,
+        routine,
+        initialExternalSessionId: activeSessionId,
+      })
+      lateRun.harness = harness.harness
+      emit({
+        type: "turn-started",
+        threadId,
+        href,
+        name: agent.name,
+        glyph: agent.glyph,
+        via: channel,
+      })
+      const lateMessageId = nanoid()
+      const lateTextId = nanoid()
+      publish(lateRun, {
+        type: "start",
+        messageId: lateMessageId,
+        messageMetadata: { agentId: agent.id, model },
+      })
+      publish(lateRun, { type: "text-start", id: lateTextId })
+      const state: TurnState = {
+        run: lateRun,
+        messageId: lateMessageId,
+        textId: lateTextId,
+        preImageText: "",
+        postImageText: null,
+        imageParts: [],
+        capturedSources: new Set<string>(),
+        forming: null,
+        pieces: [],
+        pieceText: "",
+        usage: null,
+        settled: false,
+        isLate: true,
+        onAbort: () => {},
+      }
+      state.onAbort = attachAbort(lateRun)
+      activeTurn = state
+      return state
     }
+    const onText = (delta: string) => {
+      const state = ensureActiveTurn()
+      if (!state) return
+      const cleanDelta =
+        state.isLate && !state.preImageText && state.postImageText === null
+          ? delta.replace(/^\n+/, "")
+          : delta
+      if (!cleanDelta) return
+      if (claude && state.run === run) mainText += cleanDelta
+      state.pieceText += cleanDelta
+      if (state.postImageText === null) state.preImageText += cleanDelta
+      else state.postImageText += cleanDelta
+      if (!state.textId) {
+        state.textId = nanoid()
+        publish(state.run, { type: "text-start", id: state.textId })
+      }
+      publish(state.run, { type: "text-delta", id: state.textId, delta: cleanDelta })
+    }
+    const settleTurn = (
+      state: TurnState,
+      opts: {
+        exitCode: number
+        failure: string | null
+        aborted: boolean
+        usage: HarnessUsage | null
+      }
+    ) => {
+      if (state.settled) return
+      state.settled = true
+      state.run.controller.signal.removeEventListener("abort", state.onAbort)
+      if (activeTurn === state) activeTurn = null
+      const {
+        run: targetRun,
+        messageId: targetMessageId,
+        textId: targetTextId,
+        preImageText,
+        postImageText,
+        imageParts,
+        capturedSources,
+        pieces,
+        pieceText,
+      } = state
+      const { exitCode: code, failure: turnFailure, aborted, usage: turnUsage } = opts
+      const durationMs = Date.now() - targetRun.startedAt
+      try {
+        if (targetRun.batchReplaced) {
+          if (targetTextId) publish(targetRun, { type: "text-end", id: targetTextId })
+          return
+        }
+        if (targetTextId) publish(targetRun, { type: "text-end", id: targetTextId })
+        if (turnFailure) publish(targetRun, { type: "error", errorText: turnFailure })
+        const spent = harnessTurnValues(turnUsage)
+        const metadata = { agentId: agent.id, model, cost: spent.costUsd, durationMs }
+        publish(targetRun, { type: "finish", messageMetadata: metadata })
+
+        // The image cards show the pictures: drop the pre-image narration and
+        // agy's raw local links / "Saved at" filenames
+        // ```ghost-task blocks become real issues, shown as task cards
+        const cleaned = (raw: string, postImage: string | null = null) =>
+          createIssuesFromReplyText(
+            cleanHarnessImageReply(raw, postImage, capturedSources),
+            agent.id
+          ).text
+        let text: string
+        let parts: ReplyPart[]
+        if (pieces.length === 0) {
+          text = cleaned(preImageText, postImageText)
+          parts = text ? [{ type: "text", text }] : []
+        } else {
+          if (pieceText) pieces.push({ kind: "text", text: pieceText })
+          parts = pieces.flatMap((piece): ReplyPart[] => {
+            if (piece.kind === "steer") return [steerPart(piece.steer) as ReplyPart]
+            if (piece.kind === "side-reply") {
+              if (!piece.data.text.trim() && !piece.data.error) return []
+              return [sideReplyPart(piece.data) as ReplyPart]
+            }
+            const pieceClean = cleaned(piece.text)
+            return pieceClean ? [{ type: "text", text: pieceClean }] : []
+          })
+          text = parts
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n\n")
+        }
+        if (parts.length || imageParts.length) {
+          const unansweredIds = new Set(targetRun.sent.map((steer) => steer.id))
+          saveReply(
+            threadId,
+            {
+              id: targetMessageId,
+              role: "assistant",
+              parts: [...parts, ...imageParts],
+              metadata,
+            } as XirynMessage,
+            unansweredIds
+          )
+        }
+        const preview = previewText(text, 140)
+        db.update(threads)
+          .set({ activeAt: new Date(), ...(preview && { preview }) })
+          .where(eq(threads.id, threadId))
+          .run()
+        db.insert(turns)
+          .values({
+            id: targetRun.id,
+            threadId,
+            agentId: agent.id,
+            model,
+            inputTokens: spent.inputTokens,
+            outputTokens: spent.outputTokens,
+            reasoningTokens: 0,
+            cachedTokens: spent.cachedTokens,
+            steps: 1,
+            toolCalls: 0,
+            durationMs,
+            costMicros: spent.costMicros,
+            contextTokens: spent.contextTokens,
+            contextWindow: spent.contextWindow,
+            status: turnFailure ? "failed" : aborted ? "stopped" : "completed",
+            error: turnFailure,
+          })
+          .run()
+
+        if (worker) {
+          finishWorker(worker.id, {
+            status: code === 0 && !turnFailure ? "finished" : "failed",
+            summary: (turnFailure ?? previewText(text, 10_000)).slice(0, 10_000) || null,
+          })
+        }
+        if (!aborted) {
+          emit({
+            type: "turn-finished",
+            threadId,
+            href,
+            name: agent.name,
+            glyph: agent.glyph,
+            via: channel,
+            preview: previewText(text),
+            ok: !turnFailure,
+            ...(turnFailure && { error: turnFailure }),
+            durationMs,
+            model,
+          })
+        }
+      } catch (error) {
+        console.error("[xiryn] harness turn: saving failed:", error)
+      } finally {
+        settleSteers(targetRun)
+        finish(targetRun)
+      }
+    }
+    let pendingSettle: Promise<void> | null = null
+    const registerLingering = () => {
+      if (suppressLateWake || processController.signal.aborted) return
+      if (!lingeringEntry) {
+        lingeringEntry = {
+          endInput: () => {
+            suppressLateWake = true
+            processControls?.endInput()
+          },
+          kill: () => {
+            suppressLateWake = true
+            processController.abort()
+            processControls?.kill()
+          },
+          ended: processEnded,
+        }
+      }
+      lingeringHarnesses().set(threadId, lingeringEntry)
+    }
+    const onSettled = claude
+      ? () => {
+          const state = activeTurn
+          if (!state || state.settled) return
+          if (state.run === run) {
+            mainEnded = true
+            clearAllSideReplyTimers()
+          }
+          const finalize = () => {
+            if (state.settled) return
+            if (permissionFallback && !permissionNoteAdded) {
+              permissionNoteAdded = true
+              const note = permissionFallbackNote(agent)
+              if (note) onText(`${state.pieceText ? "\n\n" : ""}${note}`)
+            }
+            registerLingering()
+            settleTurn(state, {
+              exitCode: 0,
+              failure: null,
+              aborted: state.run.controller.signal.aborted,
+              usage: state.usage,
+            })
+          }
+          if (state.run === run && sideReplyActive) {
+            pendingSettle = sideReplyActive.then(finalize)
+          } else {
+            finalize()
+          }
+        }
+      : undefined
     try {
       const result = await runHarnessTurn({
         harness: harness.harness,
@@ -2944,7 +3293,7 @@ function startHarnessRun({
         effort,
         permissionMode: agent.permissionMode,
         cwd: worker?.cwd,
-        signal: run.controller.signal,
+        signal: processController.signal,
         nextMessage,
         inputIdleMs: claudeInputIdleMs(),
         onSteerReady,
@@ -2952,39 +3301,57 @@ function startHarnessRun({
         onText,
         onTool: claude ? (name) => mainTools.push(name) : undefined,
         onSessionId: keepSession,
-        onImageStart: (imagePrompt) => {
-          if (postImageText === null) {
-            postImageText = ""
-            if (textId) publish(run, { type: "text-end", id: textId })
-            textId = null
+        onResult: (_text, eventUsage) => {
+          if (eventUsage && activeTurn && !activeTurn.settled) {
+            activeTurn.usage = sumHarnessUsage(activeTurn.usage, eventUsage)
           }
-          if (forming) return
-          forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
-          publishForming(forming.id, { prompt: forming.prompt, status: "forming" })
+        },
+        onSettled,
+        onProcessReady: (controls) => {
+          processControls = controls
+        },
+        onPermissionFallback: () => {
+          permissionFallback = true
+        },
+        onImageStart: (imagePrompt) => {
+          const state = ensureActiveTurn()
+          if (!state) return
+          if (state.postImageText === null) {
+            state.postImageText = ""
+            if (state.textId) publish(state.run, { type: "text-end", id: state.textId })
+            state.textId = null
+          }
+          if (state.forming) return
+          state.forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
+          publishForming(state.run, state.forming.id, {
+            prompt: state.forming.prompt,
+            status: "forming",
+          })
         },
         onImage: (source) => {
+          const state = ensureActiveTurn()
+          if (!state) return
           const image = registerGeneratedImage(source)
           if (!image) return
-          capturedSources.add(source)
+          state.capturedSources.add(source)
           // Land the picture in the forming card first, so it isn't shown twice
-          if (forming) {
-            publishForming(forming.id, {
-              prompt: forming.prompt,
+          if (state.forming) {
+            publishForming(state.run, state.forming.id, {
+              prompt: state.forming.prompt,
               status: "done",
               url: image.url,
             })
-            forming = null
+            state.forming = null
           }
           const part = { type: "file" as const, ...image }
-          imageParts.push(part)
-          publish(run, { type: "file", mediaType: image.mediaType, url: image.url })
+          state.imageParts.push(part)
+          publish(state.run, { type: "file", mediaType: image.mediaType, url: image.url })
         },
       })
       exitCode = result.exitCode
       failure = result.error
       usage = result.usage ?? null
-      const note = result.permissionFallback ? permissionFallbackNote(agent) : null
-      if (note) onText(`${pieceText ? "\n\n" : ""}${note}`)
+      if (result.permissionFallback) permissionFallback = true
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error)
     }
@@ -2992,114 +3359,25 @@ function startHarnessRun({
     clearAllSideReplyTimers()
     // Keep the run active until any in-flight side reply has also finished
     if (sideReplyActive) await sideReplyActive
-    const aborted = run.controller.signal.aborted
-    const durationMs = Date.now() - run.startedAt
-
-    try {
-      if (run.batchReplaced) {
-        if (textId) publish(run, { type: "text-end", id: textId })
-        return
-      }
-      if (textId) publish(run, { type: "text-end", id: textId })
-      if (failure) publish(run, { type: "error", errorText: failure })
-      const spent = harnessTurnValues(usage)
-      const metadata = { agentId: agent.id, model, cost: spent.costUsd, durationMs }
-      publish(run, { type: "finish", messageMetadata: metadata })
-
-      // The image cards show the pictures: drop the pre-image narration and
-      // agy's raw local links / "Saved at" filenames
-      // ```ghost-task blocks become real issues, shown as task cards
-      const cleaned = (raw: string, postImage: string | null = null) =>
-        createIssuesFromReplyText(
-          cleanHarnessImageReply(raw, postImage, capturedSources),
-          agent.id
-        ).text
-      let text: string
-      let parts: ReplyPart[]
-      if (pieces.length === 0) {
-        text = cleaned(preImageText, postImageText)
-        parts = text ? [{ type: "text", text }] : []
-      } else {
-        if (pieceText) pieces.push({ kind: "text", text: pieceText })
-        parts = pieces.flatMap((piece): ReplyPart[] => {
-          if (piece.kind === "steer") return [steerPart(piece.steer) as ReplyPart]
-          if (piece.kind === "side-reply") {
-            if (!piece.data.text.trim() && !piece.data.error) return []
-            return [sideReplyPart(piece.data) as ReplyPart]
-          }
-          const pieceClean = cleaned(piece.text)
-          return pieceClean ? [{ type: "text", text: pieceClean }] : []
-        })
-        text = parts
-          .flatMap((part) => (part.type === "text" ? [part.text] : []))
-          .join("\n\n")
-      }
-      if (parts.length || imageParts.length) {
-        const unansweredIds = new Set(run.sent.map((steer) => steer.id))
-        saveReply(
-          threadId,
-          {
-            id: messageId,
-            role: "assistant",
-            parts: [...parts, ...imageParts],
-            metadata,
-          } as XirynMessage,
-          unansweredIds
-        )
-      }
-      const preview = previewText(text, 140)
-      db.update(threads)
-        .set({ activeAt: new Date(), ...(preview && { preview }) })
-        .where(eq(threads.id, threadId))
-        .run()
-      db.insert(turns)
-        .values({
-          id: run.id,
-          threadId,
-          agentId: agent.id,
-          model,
-          inputTokens: spent.inputTokens,
-          outputTokens: spent.outputTokens,
-          reasoningTokens: 0,
-          cachedTokens: spent.cachedTokens,
-          steps: 1,
-          toolCalls: 0,
-          durationMs,
-          costMicros: spent.costMicros,
-          contextTokens: spent.contextTokens,
-          contextWindow: spent.contextWindow,
-          status: failure ? "failed" : aborted ? "stopped" : "completed",
-          error: failure,
-        })
-        .run()
-
-      if (worker) {
-        finishWorker(worker.id, {
-          status: exitCode === 0 && !failure ? "finished" : "failed",
-          summary: (failure ?? previewText(text, 10_000)).slice(0, 10_000) || null,
-        })
-      }
-      if (!aborted) {
-        emit({
-          type: "turn-finished",
-          threadId,
-          href,
-          name: agent.name,
-          glyph: agent.glyph,
-          via: channel,
-          preview: previewText(text),
-          ok: !failure,
-          ...(failure && { error: failure }),
-          durationMs,
-          model,
-        })
-      }
-    } catch (error) {
-      console.error("[xiryn] harness turn: saving failed:", error)
-    } finally {
-      settleSteers(run)
-      finish(run)
+    if (pendingSettle) await pendingSettle
+    if (lingeringEntry && lingeringHarnesses().get(threadId) === lingeringEntry) {
+      lingeringHarnesses().delete(threadId)
     }
+    if (activeTurn && !activeTurn.settled) {
+      if (permissionFallback && !permissionNoteAdded) {
+        permissionNoteAdded = true
+        const note = permissionFallbackNote(agent)
+        if (note) onText(`${activeTurn.pieceText ? "\n\n" : ""}${note}`)
+      }
+      settleTurn(activeTurn, {
+        exitCode,
+        failure,
+        aborted:
+          activeTurn.run.controller.signal.aborted || processController.signal.aborted,
+        usage: activeTurn.isLate ? activeTurn.usage : (usage ?? activeTurn.usage),
+      })
+    }
+    endProcess()
   })()
 
   return run

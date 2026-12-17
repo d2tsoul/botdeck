@@ -617,7 +617,15 @@ export type HarnessTurnInput = HarnessArgsInput & {
   // claude echoed a pushed steer back: it has read it
   onSteerRead?: (id: string) => void
   // Every result event (claude sends one each time it finishes answering)
-  onResult?: (text: string) => void
+  onResult?: (text: string, usage?: HarnessUsage) => void
+  // claude only: fires once per idle window, at the moment startIdle() runs
+  // after a result with no unread steers or queued nextMessage
+  onSettled?: () => void
+  // Hands over process controls once the child is spawned so the caller can
+  // close stdin or terminate a lingering process
+  onProcessReady?: (controls: { endInput: () => void; kill: () => void }) => void
+  // Fires when claude lacks the requested permission mode and falls back to Ask
+  onPermissionFallback?: () => void
   // claude only: how long stdin stays open after a result with no stdout
   // before it closes (default CLAUDE_INPUT_IDLE_MS). Background tasks keep
   // claude working after a result, so a result alone doesn't close it
@@ -698,6 +706,7 @@ export async function runHarnessTurn(
     input.harness === "claude" ? claudePermissionFlag(input.permissionMode) : null
   if (permission && !(await claudeSupportsPermissionMode(binary, permission))) {
     if (input.signal?.aborted) return aborted
+    input.onPermissionFallback?.()
     const result = await spawnHarnessTurn(binary, { ...input, permissionMode: null })
     return { ...result, permissionFallback: true }
   }
@@ -742,6 +751,11 @@ function spawnHarnessTurn(
       inputOpen = false
       child.stdin?.end()
     }
+    const kill = () => {
+      clearIdle()
+      child.kill("SIGTERM")
+    }
+    input.onProcessReady?.({ endInput, kill })
     // Messages written that aren't steers: their echoes are expected
     const messages = new Set<string>()
     const writeMessage = (content: string, images?: HarnessImage[]) => {
@@ -787,6 +801,7 @@ function spawnHarnessTurn(
     }
 
     let text = ""
+    let turnHasText = false
     let resultText = ""
     let sessionId: string | null = null
     let usage: HarnessUsage | null = null
@@ -825,6 +840,7 @@ function spawnHarnessTurn(
           // claude sends whole messages, one per step: keep them apart
           const delta = harness === "claude" && text ? `\n\n${event.delta}` : event.delta
           text += delta
+          turnHasText = true
           onText?.(delta)
         } else if (event.type === "tool") onTool?.(event.name)
         else if (event.type === "image") addImage(event.path)
@@ -856,12 +872,22 @@ function spawnHarnessTurn(
           input.onSteerRead?.(id!)
         } else if (event.type === "result") {
           resultText = event.text
-          input.onResult?.(event.text)
+          if (!turnHasText && resultText) {
+            const delta = harness === "claude" && text ? `\n\n${resultText}` : resultText
+            text += delta
+            onText?.(delta)
+          }
+          turnHasText = false
+          input.onResult?.(event.text, event.usage)
           setSession(event.sessionId)
           imagesFromReply()
           // Background tasks may still be running: stdin closes only once
           // claude has been quiet for inputIdleMs
-          if (inputOpen && unread.length === 0 && !sendNext()) startIdle()
+          if (inputOpen && unread.length === 0 && !sendNext()) {
+            const alreadyIdle = idleTimer !== null
+            startIdle()
+            if (!alreadyIdle) input.onSettled?.()
+          }
         } else {
           error = event.message
           endInput()
@@ -885,19 +911,15 @@ function spawnHarnessTurn(
       stderr = (stderr + chunk).slice(-4000)
     })
 
-    const abort = () => {
-      clearIdle()
-      child.kill("SIGTERM")
-    }
-    signal?.addEventListener("abort", abort, { once: true })
+    signal?.addEventListener("abort", kill, { once: true })
 
     child.on("error", (err) => {
       clearIdle()
-      signal?.removeEventListener("abort", abort)
+      signal?.removeEventListener("abort", kill)
       reject(err)
     })
     child.on("close", (code) => {
-      signal?.removeEventListener("abort", abort)
+      signal?.removeEventListener("abort", kill)
       if (buffer) handle(buffer)
       // A last result may have started it: nothing outlives the process
       clearIdle()

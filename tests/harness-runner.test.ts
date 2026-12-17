@@ -949,6 +949,155 @@ describe.skipIf(process.platform === "win32")("runHarnessTurn", () => {
     })
     expect(result.exitCode).toBe(130)
   })
+
+  it.skipIf(process.platform === "win32")(
+    "fires onSettled before the promise resolves when entering the idle window, and still writes pushes during the window",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-settled-"))
+      try {
+        const file = path.join(dir, "claude")
+        const stdinLog = path.join(dir, "stdin.log")
+        fs.writeFileSync(
+          file,
+          `#!${process.execPath}
+const fs = require("node:fs")
+const rl = require("node:readline").createInterface({ input: process.stdin })
+const out = (e) => process.stdout.write(JSON.stringify(e) + "\\n")
+let n = 0
+rl.on("line", (line) => {
+  n++
+  const msg = JSON.parse(line)
+  const content = msg.message?.content ?? ""
+  fs.appendFileSync(${JSON.stringify(stdinLog)}, JSON.stringify(content) + "\\n")
+  if (n === 1) {
+    out({ type: "system", subtype: "init", session_id: ${JSON.stringify(SESSION)} })
+    out({ type: "assistant", message: { content: [{ type: "text", text: "first reply" }] } })
+    out({ type: "result", subtype: "success", result: "first reply", session_id: ${JSON.stringify(SESSION)} })
+    return
+  }
+  out({ type: "user", message: { role: "user", content } })
+  out({ type: "assistant", message: { content: [{ type: "text", text: "second reply" }] } })
+  out({ type: "result", subtype: "success", result: "second reply", session_id: ${JSON.stringify(SESSION)} })
+})
+rl.on("close", () => process.exit(0))
+`,
+          { mode: 0o755 }
+        )
+
+        let push: ((steer: { id: string; text: string }) => boolean) | undefined
+        let controls: { endInput: () => void; kill: () => void } | undefined
+        let resolved = false
+        let settledCount = 0
+        const settledGates: (() => void)[] = []
+        const waitSettled = (target: number) =>
+          new Promise<void>((resolve) => {
+            if (settledCount >= target) resolve()
+            else settledGates.push(() => settledCount >= target && resolve())
+          })
+
+        const turnPromise = runHarnessTurn({
+          harness: "claude",
+          prompt: "hello",
+          binaryPath: file,
+          inputIdleMs: 10_000,
+          onSteerReady: (ready) => (push = ready),
+          onProcessReady: (c) => (controls = c),
+          onSettled: () => {
+            settledCount++
+            for (const notify of settledGates.splice(0)) notify()
+          },
+        }).then((res) => {
+          resolved = true
+          return res
+        })
+
+        await waitSettled(1)
+        expect(resolved).toBe(false)
+        expect(settledCount).toBe(1)
+
+        // A push during the idle window is still written to stdin
+        expect(push?.({ id: "s1", text: "follow up" })).toBe(true)
+        await waitSettled(2)
+        expect(resolved).toBe(false)
+        expect(settledCount).toBe(2)
+
+        controls?.endInput()
+        const result = await turnPromise
+        expect(result.exitCode).toBe(0)
+        expect(result.text).toBe("first reply\n\nsecond reply")
+        const logged = fs
+          .readFileSync(stdinLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l))
+        expect(logged).toEqual(["hello", "[steer:s1]\nfollow up"])
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "never fires onSettled while steers are unread or while nextMessage returns a message",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-settled-guard-"))
+      try {
+        const file = path.join(dir, "claude")
+        fs.writeFileSync(
+          file,
+          `#!${process.execPath}
+const rl = require("node:readline").createInterface({ input: process.stdin })
+const out = (e) => process.stdout.write(JSON.stringify(e) + "\\n")
+let n = 0
+rl.on("line", (line) => {
+  n++
+  const msg = JSON.parse(line)
+  const content = msg.message?.content ?? ""
+  if (n === 1) {
+    out({ type: "assistant", message: { content: [{ type: "text", text: "turn 1" }] } })
+    out({ type: "result", subtype: "success", result: "turn 1", session_id: ${JSON.stringify(SESSION)} })
+    return
+  }
+  out({ type: "user", message: { role: "user", content } })
+  out({ type: "assistant", message: { content: [{ type: "text", text: "turn 2" }] } })
+  out({ type: "result", subtype: "success", result: "turn 2", session_id: ${JSON.stringify(SESSION)} })
+})
+rl.on("close", () => process.exit(0))
+`,
+          { mode: 0o755 }
+        )
+
+        let queuedNext: string | null = "from nextMessage"
+        const settledEvents: string[] = []
+        let controls: { endInput: () => void; kill: () => void } | undefined
+
+        const turnPromise = runHarnessTurn({
+          harness: "claude",
+          prompt: "first",
+          binaryPath: file,
+          inputIdleMs: 10_000,
+          nextMessage: () => {
+            const next = queuedNext
+            queuedNext = null
+            return next
+          },
+          onProcessReady: (c) => (controls = c),
+          onResult: (text) => settledEvents.push(`result:${text}`),
+          onSettled: () => {
+            settledEvents.push("settled")
+            controls?.endInput()
+          },
+        })
+
+        const result = await turnPromise
+        expect(result.exitCode).toBe(0)
+        // First result was consumed by nextMessage(), so onSettled only fired after turn 2
+        expect(settledEvents).toEqual(["result:turn 1", "result:turn 2", "settled"])
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
 })
 
 // The `--model` / `--effort` value buildHarnessArgs passes

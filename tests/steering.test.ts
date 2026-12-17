@@ -996,9 +996,44 @@ describe.skipIf(process.platform === "win32")("steering a Claude Code bot", () =
   })
 
   it("sends a steer claude can no longer take through settleSteers", async () => {
+    // Emit an error event (which closes stdin without settling the run yet),
+    // wait for release-all to exit, then answer the follow-up turn normally.
+    const file = path.join(dir, "claude")
+    const countFile = path.join(dir, "invocations.txt")
+    fs.writeFileSync(
+      file,
+      `#!${process.execPath}
+const fs = require("node:fs")
+const path = require("node:path")
+const dir = ${JSON.stringify(dir)}
+const countFile = ${JSON.stringify(countFile)}
+const n = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 1
+fs.writeFileSync(countFile, String(n))
+const out = (e) => process.stdout.write(JSON.stringify(e) + "\\n")
+const rl = require("node:readline").createInterface({ input: process.stdin })
+rl.on("line", () => {
+  if (n === 1) {
+    out({ type: "assistant", message: { content: [{ type: "text", text: "reply 1" }] } })
+    out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "s1" })
+  } else {
+    out({ type: "assistant", message: { content: [{ type: "text", text: "reply 2" }] } })
+    out({ type: "result", subtype: "success", result: "reply 2", session_id: "s1" })
+  }
+})
+rl.on("close", () => {
+  if (n === 1) {
+    fs.writeFileSync(path.join(dir, "stdin-closed"), "1")
+    const check = () => (fs.existsSync(path.join(dir, "release-all")) ? process.exit(0) : setTimeout(check, 10))
+    check()
+  } else {
+    process.exit(0)
+  }
+})
+`,
+      { mode: 0o755 }
+    )
     const run = await startTurn({ threadId, message: userMessage("u1", "hi") })
-    cli.release(1)
-    await waitFor(() => cli.lines().at(-1) === "closed", "stdin to close")
+    await waitFor(() => fs.existsSync(path.join(dir, "stdin-closed")), "stdin to close")
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     expect(steerRun(threadId, "one more thing", "late")?.held).toBe(true)
     expect(run.sent).toEqual([])
