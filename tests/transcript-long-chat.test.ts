@@ -8,9 +8,9 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
 import * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { Transcript } from "@/components/thread/transcript"
+import { settleJumpCenter, Transcript } from "@/components/thread/transcript"
 import * as schema from "@/db/schema"
 import type { XirynMessage } from "@/lib/agent/tools"
 import {
@@ -215,5 +215,136 @@ describe("Transcript message wrapper content-visibility", () => {
     expect(css).toMatch(
       /\.transcript-long\s+\.transcript-message\s*\{[^}]*contain-intrinsic-size:\s*auto\s+\d+px/s
     )
+    expect(css).toMatch(
+      /\.transcript-long\s+\.transcript-message:has\(\[role="toolbar"\]\)\s*\{[^}]*content-visibility:\s*visible[^}]*z-index:\s*20/s
+    )
+  })
+})
+
+describe("settleJumpCenter", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("re-centers across two animation frames and neighbour ResizeObserver updates, then disconnects", () => {
+    vi.useFakeTimers()
+
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafQueue.delete(id)
+    })
+
+    const observed: Element[] = []
+    let roCallback: ResizeObserverCallback | null = null
+    let disconnected = false
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb
+      }
+      observe(target: Element) {
+        observed.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        disconnected = true
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
+
+    // Build a chain of 11 sibling elements with target in the middle (index 5)
+    const nodes = Array.from({ length: 11 }, (_, i) => ({
+      id: `msg-${i}`,
+      isConnected: true,
+      previousElementSibling: null as unknown,
+      nextElementSibling: null as unknown,
+      scrollIntoView: vi.fn(),
+    }))
+    for (let i = 0; i < nodes.length; i++) {
+      nodes[i].previousElementSibling = i > 0 ? nodes[i - 1] : null
+      nodes[i].nextElementSibling = i < nodes.length - 1 ? nodes[i + 1] : null
+    }
+    const target = nodes[5]
+    const stopScroll = vi.fn()
+
+    const cleanup = settleJumpCenter(target as unknown as HTMLElement, stopScroll, 250)
+
+    // Observes target + up to 4 previous + 4 next siblings (9 total)
+    expect(observed).toHaveLength(9)
+    expect(observed[0]).toBe(target)
+
+    // Frame 1 re-centers and schedules frame 2
+    const frame1Entries = [...rafQueue.entries()]
+    expect(frame1Entries).toHaveLength(1)
+    rafQueue.clear()
+    frame1Entries[0][1](16)
+    expect(stopScroll).toHaveBeenCalledTimes(1)
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(target.scrollIntoView).toHaveBeenLastCalledWith({
+      behavior: "instant",
+      block: "center",
+    })
+
+    // Frame 2 re-centers again after content-visibility heights settle
+    const frame2Entries = [...rafQueue.entries()]
+    expect(frame2Entries).toHaveLength(1)
+    rafQueue.clear()
+    frame2Entries[0][1](32)
+    expect(stopScroll).toHaveBeenCalledTimes(2)
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(2)
+
+    // Neighbour resize re-centers while within settle window
+    expect(roCallback).not.toBeNull()
+    roCallback!([], {} as ResizeObserver)
+    expect(stopScroll).toHaveBeenCalledTimes(3)
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(3)
+
+    // After settleMs, observer disconnects
+    expect(disconnected).toBe(false)
+    vi.advanceTimersByTime(250)
+    expect(disconnected).toBe(true)
+
+    // Cleanup is idempotent
+    cleanup()
+    expect(rafQueue.size).toBe(0)
+  })
+
+  it("skips re-centering once the target element is disconnected and cancels pending frames on cleanup", () => {
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafQueue.delete(id)
+    })
+
+    const target = {
+      isConnected: false,
+      previousElementSibling: null,
+      nextElementSibling: null,
+      scrollIntoView: vi.fn(),
+    }
+    const stopScroll = vi.fn()
+
+    const cleanup = settleJumpCenter(target as unknown as HTMLElement, stopScroll)
+    const [firstId, firstCb] = [...rafQueue.entries()][0]
+    rafQueue.delete(firstId)
+    firstCb(16)
+    expect(stopScroll).not.toHaveBeenCalled()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+
+    // Cleanup cancels the queued second frame
+    expect(rafQueue.size).toBe(1)
+    cleanup()
+    expect(rafQueue.size).toBe(0)
   })
 })

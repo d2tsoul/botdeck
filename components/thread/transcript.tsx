@@ -1532,12 +1532,13 @@ function MessageJump({
   const targetId = searchParams?.get("message") ?? null
   const scrolledForRef = React.useRef<string | null>(null)
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  const rafRef = React.useRef<number | null>(null)
+  const cleanupSettleRef = React.useRef<(() => void) | null>(null)
 
   React.useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      cleanupSettleRef.current?.()
+      cleanupSettleRef.current = null
     }
   }, [])
 
@@ -1548,10 +1549,8 @@ function MessageJump({
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current)
-        rafRef.current = null
-      }
+      cleanupSettleRef.current?.()
+      cleanupSettleRef.current = null
       onHighlight(null)
       return
     }
@@ -1566,17 +1565,8 @@ function MessageJump({
     stopScroll()
     const farAway = Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 2
     el.scrollIntoView({ behavior: farAway ? "instant" : "smooth", block: "center" })
-    if (farAway) {
-      // Off-screen messages using content-visibility: auto switch from their
-      // intrinsic size estimate to their real height once scrolled into view;
-      // re-center on the next frame so the target lands in the middle.
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = null
-        stopScroll()
-        el.scrollIntoView({ behavior: "instant", block: "center" })
-      })
-    }
+    cleanupSettleRef.current?.()
+    cleanupSettleRef.current = farAway ? settleJumpCenter(el, stopScroll) : null
     onHighlight(targetId)
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
@@ -1586,6 +1576,61 @@ function MessageJump({
   }, [targetId, messageCount, onHighlight, stopScroll])
 
   return null
+}
+
+export function settleJumpCenter(
+  el: HTMLElement,
+  stopScroll: () => void,
+  settleMs = 250
+): () => void {
+  const recenter = () => {
+    if (!el.isConnected) return
+    stopScroll()
+    el.scrollIntoView({ behavior: "instant", block: "center" })
+  }
+
+  let frame2: number | null = null
+  const frame1 = requestAnimationFrame(() => {
+    recenter()
+    frame2 = requestAnimationFrame(() => {
+      frame2 = null
+      recenter()
+    })
+  })
+
+  let ro: ResizeObserver | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  if (typeof ResizeObserver !== "undefined") {
+    const targets: Element[] = [el]
+    let prev = el.previousElementSibling
+    for (let i = 0; i < 4 && prev; i++, prev = prev.previousElementSibling) {
+      targets.push(prev)
+    }
+    let next = el.nextElementSibling
+    for (let i = 0; i < 4 && next; i++, next = next.nextElementSibling) {
+      targets.push(next)
+    }
+    ro = new ResizeObserver(() => {
+      recenter()
+    })
+    for (const target of targets) ro.observe(target)
+    settleTimer = setTimeout(() => {
+      ro?.disconnect()
+      ro = null
+      settleTimer = null
+    }, settleMs)
+  }
+
+  return () => {
+    cancelAnimationFrame(frame1)
+    if (frame2 !== null) cancelAnimationFrame(frame2)
+    ro?.disconnect()
+    ro = null
+    if (settleTimer) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  }
 }
 
 export function Transcript({

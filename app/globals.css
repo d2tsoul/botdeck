@@ -640,10 +640,17 @@
     app-region: no-drag;
   }
 
-  /* Skip painting off-screen transcript messages in long chats while keeping them in the DOM */
+  /* Skip painting off-screen transcript messages in long chats while keeping them in the DOM.
+     Lift containment and elevate z-index while a popover (e.g. reaction picker) is open so it
+     is neither clipped by paint containment nor covered by sibling wrappers. */
   .transcript-long .transcript-message {
     content-visibility: auto;
     contain-intrinsic-size: auto 180px;
+  }
+  .transcript-long .transcript-message:has([role="toolbar"]) {
+    content-visibility: visible;
+    position: relative;
+    z-index: 20;
   }
 }
 
