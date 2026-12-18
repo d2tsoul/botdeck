@@ -47,17 +47,24 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
+  fetchAgentActivity,
   fetchAgentWorkers,
   formatHarnessBadge,
   isWorkerOwnedByAgent,
+  liveSessionsCacheKey,
   SPAWN_WORKER_EVENT,
   upsertWorkerView,
   workerDisplayState,
   workersCacheKey,
   workerSessionHref,
+  type LiveSessionView as LiveSessionRecord,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 import { fileKindOf, type ThreadFileView } from "@/components/workbench/file-viewer"
+import {
+  LiveSessionView,
+  type LiveSessionMeta,
+} from "@/components/workbench/live-session-view"
 import { OPEN_MEMORY_EVENT } from "@/components/workbench/memory"
 import { type RightPanelTab, useWorkspace } from "@/components/workspace/context"
 import { useNotifications } from "@/components/workspace/notifier"
@@ -260,6 +267,7 @@ const MODE_TABS = [
 function ThreadHeader({
   props,
   activeWorker,
+  liveSession,
   finishingWorker,
   messages,
   mode,
@@ -272,6 +280,7 @@ function ThreadHeader({
 }: {
   props: ThreadViewProps
   activeWorker: WorkerView | null
+  liveSession: LiveSessionMeta | null
   finishingWorker: boolean
   messages: XirynMessage[]
   mode: MiddleMode
@@ -286,6 +295,7 @@ function ThreadHeader({
   const router = useRouter()
   const { openPlansDialog } = useWorkspace()
   const workerState = activeWorker ? workerDisplayState(activeWorker) : null
+  const inSubView = Boolean(activeWorker || liveSession)
   const exportTitle = activeWorker ? activeWorker.title : title
 
   const markdown = () =>
@@ -317,7 +327,7 @@ function ThreadHeader({
   return (
     <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-4">
       <div className="flex min-w-0 items-center">
-        {!activeWorker && (
+        {!inSubView && (
           <PillSwitch
             label="Workspace view"
             value={mode}
@@ -380,6 +390,49 @@ function ThreadHeader({
               Mark finished
             </button>
           )}
+        </div>
+      ) : liveSession ? (
+        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
+          <button
+            type="button"
+            onClick={onReturnToMain}
+            title={`Return to ${owner.name}`}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            <span className="max-w-28 truncate">{owner.name}</span>
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px bg-border/80" />
+          <div
+            data-testid="live-session-status"
+            data-status={liveSession.status}
+            className="flex min-w-0 items-center gap-1.5 px-1.5 text-[12.5px]"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                liveSession.status === "working"
+                  ? "animate-pulse-dot bg-emerald-400 text-emerald-400"
+                  : liveSession.status === "failed"
+                    ? "bg-destructive"
+                    : "bg-[var(--ink-faint)]"
+              )}
+            />
+            <span className="max-w-52 truncate font-medium text-foreground">
+              {liveSession.title || liveSession.role || "Live session"}
+            </span>
+            {liveSession.model && (
+              <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
+                · {liveSession.model}
+              </span>
+            )}
+            {liveSession.phase && (
+              <span className="hidden max-w-44 shrink-0 truncate text-[11px] text-muted-foreground md:inline">
+                · {liveSession.phase}
+              </span>
+            )}
+          </div>
         </div>
       ) : (
         <span aria-hidden="true" />
@@ -1277,14 +1330,59 @@ export function ThreadView(props: ThreadViewProps) {
   // session). The URL (?worker=<id>) is the source of truth, so the persistent
   // Right Panel can highlight it and navigation stays shareable.
   const workerParam = kind === "agent" ? searchParams.get("worker") : null
+  const sessionParam =
+    kind === "agent" && !workerParam ? searchParams.get("session") : null
+  const taskParam = sessionParam ? searchParams.get("task") : null
+  const parentParam = sessionParam ? searchParams.get("parent") : null
   const [loadedWorker, setActiveWorker] = React.useState<WorkerView | null>(null)
+  const [liveSessionMetaState, setLiveSessionMetaState] = React.useState<{
+    key: string
+    meta: LiveSessionMeta
+  } | null>(null)
   // Read-only view of the Activity panel's worker list, so a worker that ends
   // in the background (turn end, reconcile, orchestrator) updates this page too
   const workersKey = kind === "agent" ? workersCacheKey(props.owner.id) : null
+  const liveSessionsKey = kind === "agent" ? liveSessionsCacheKey(props.owner.id) : null
   const { data: cachedWorkers } = useCachedFetch<WorkerView[]>(
     workersKey,
     () => fetchAgentWorkers(props.owner.id),
     { enabled: false }
+  )
+  const { data: cachedLiveSessions } = useCachedFetch<LiveSessionRecord[]>(
+    liveSessionsKey,
+    async () => (await fetchAgentActivity(props.owner.id)).liveSessions,
+    { enabled: false }
+  )
+  const activeLiveKey = sessionParam ? `${sessionParam}:${taskParam ?? ""}` : null
+  const initialLiveSession = React.useMemo(
+    () =>
+      sessionParam
+        ? (cachedLiveSessions?.find(
+            (s) =>
+              s.conversationId === sessionParam && (!taskParam || s.taskId === taskParam)
+          ) ?? null)
+        : null,
+    [cachedLiveSessions, sessionParam, taskParam]
+  )
+  const activeLiveMeta: LiveSessionMeta | null = sessionParam
+    ? liveSessionMetaState?.key === activeLiveKey
+      ? liveSessionMetaState.meta
+      : {
+          status: initialLiveSession?.status ?? "working",
+          phase: initialLiveSession?.phase ?? null,
+          title:
+            initialLiveSession?.title ??
+            (taskParam ? `Workflow ${taskParam}` : `Session ${sessionParam.slice(0, 8)}`),
+          model: initialLiveSession?.model ?? null,
+          role: initialLiveSession?.role ?? (taskParam ? "Workflow" : "Subagent"),
+        }
+    : null
+  const handleLiveStatusChange = React.useCallback(
+    (meta: LiveSessionMeta) => {
+      if (!activeLiveKey) return
+      setLiveSessionMetaState({ key: activeLiveKey, meta })
+    },
+    [activeLiveKey]
   )
   const cachedWorker = loadedWorker
     ? cachedWorkers?.find((w) => w.id === loadedWorker.id)
@@ -1364,8 +1462,10 @@ export function ThreadView(props: ThreadViewProps) {
   const returnToMainSession = React.useCallback(() => {
     loadSeqRef.current++
     setMode("chat")
-    if (workerParam) React.startTransition(() => router.replace(pathname))
-  }, [pathname, router, workerParam])
+    if (workerParam || sessionParam || taskParam || parentParam) {
+      React.startTransition(() => router.replace(pathname))
+    }
+  }, [pathname, router, workerParam, sessionParam, taskParam, parentParam])
 
   // Clicking the agent on the left sidebar immediately returns to its main session
   React.useEffect(() => {
@@ -1471,17 +1571,17 @@ export function ThreadView(props: ThreadViewProps) {
   // "Open in Issues →" on a task card jumps to the Issues tab
   React.useEffect(() => {
     const openIssues = () => {
-      if (workerParam) returnToMainSession()
+      if (workerParam || sessionParam) returnToMainSession()
       setMode("issues")
     }
     window.addEventListener(OPEN_ISSUES_EVENT, openIssues)
     return () => window.removeEventListener(OPEN_ISSUES_EVENT, openIssues)
-  }, [workerParam, returnToMainSession])
+  }, [workerParam, sessionParam, returnToMainSession])
 
   // Composer → Create menu
   const handleCreate = (action: CreateActionId) => {
     if (action === "issue") {
-      if (workerParam) returnToMainSession()
+      if (workerParam || sessionParam) returnToMainSession()
       setMode("issues")
     } else if (action === "attach") {
       if (kind === "agent") openPanel("files")
@@ -1529,10 +1629,25 @@ export function ThreadView(props: ThreadViewProps) {
 
   const middlePane = (
     <div
-      key={workerParam ? `worker:${workerParam}` : mode}
+      key={
+        workerParam
+          ? `worker:${workerParam}`
+          : sessionParam
+            ? `session:${sessionParam}:${taskParam ?? ""}`
+            : mode
+      }
       className="h-full min-h-0 animate-panel-enter overflow-hidden"
     >
-      {mode === "chat" || workerParam ? (
+      {sessionParam ? (
+        <LiveSessionView
+          conversationId={sessionParam}
+          taskId={taskParam}
+          parentSessionId={parentParam}
+          initialSession={initialLiveSession}
+          onStatusChange={handleLiveStatusChange}
+          onReturnToMain={returnToMainSession}
+        />
+      ) : mode === "chat" || workerParam ? (
         chatPane
       ) : (
         <IssueView
@@ -1549,11 +1664,12 @@ export function ThreadView(props: ThreadViewProps) {
       <ThreadHeader
         props={props}
         activeWorker={activeWorker}
+        liveSession={activeLiveMeta}
         finishingWorker={finishingWorker}
-        messages={visibleMessages}
+        messages={sessionParam ? [] : visibleMessages}
         mode={mode}
         onModeChange={(next) => {
-          if (workerParam) returnToMainSession()
+          if (workerParam || sessionParam) returnToMainSession()
           setMode(next)
         }}
         onReturnToMain={returnToMainSession}

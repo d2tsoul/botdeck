@@ -18,6 +18,10 @@ import {
 import { activeThreadIds, loadMessages, MESSAGE_PAGE_SIZE } from "@/lib/agent/runtime"
 import { describeSetting, getSetting } from "@/lib/config"
 import {
+  isValidConversationId,
+  listActiveAgySessions,
+} from "@/lib/harnesses/agy-sessions"
+import {
   harnessAvailability,
   harnessSpecString,
   pickInstalledHarness,
@@ -90,18 +94,34 @@ export function getNavigation() {
 
   const running = new Set(activeThreadIds())
   const busy = new Set<string>()
+  const activeAgyByAgent = new Map<string, string[]>()
   if (running.size > 0) {
     for (const thread of db
-      .select({ id: threads.id, agentId: threads.agentId, squadId: threads.squadId })
+      .select({
+        id: threads.id,
+        agentId: threads.agentId,
+        squadId: threads.squadId,
+        externalSessionId: threads.externalSessionId,
+        externalSessionHarness: threads.externalSessionHarness,
+      })
       .from(threads)
       .where(inArray(threads.id, [...running]))
       .all()) {
       const owner = thread.agentId ?? thread.squadId
       if (owner) busy.add(owner)
+      if (
+        thread.agentId &&
+        thread.externalSessionHarness === "agy" &&
+        isValidConversationId(thread.externalSessionId)
+      ) {
+        const list = activeAgyByAgent.get(thread.agentId) ?? []
+        list.push(thread.externalSessionId.toLowerCase())
+        activeAgyByAgent.set(thread.agentId, list)
+      }
     }
   }
 
-  // Workers still running, per agent, for the sidebar's activity dot
+  // Workers (plus active agy workflow/subagent sessions) still running, per agent
   const working = new Map(
     db
       .select({ agentId: workerSessions.agentId, count: sql<number>`count(*)` })
@@ -111,6 +131,15 @@ export function getNavigation() {
       .all()
       .map((row) => [row.agentId, Number(row.count)])
   )
+  for (const [agentId, sessionIds] of activeAgyByAgent) {
+    const count = listActiveAgySessions({
+      parentSessionIds: sessionIds,
+      activeParentSessionIds: new Set(sessionIds),
+    }).length
+    if (count > 0) {
+      working.set(agentId, (working.get(agentId) ?? 0) + count)
+    }
+  }
 
   return {
     agents: agentRows.map((agent) => ({

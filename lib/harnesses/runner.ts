@@ -374,7 +374,19 @@ function parseAgyEvent(event: Json): HarnessStreamEvent[] {
       const stepError = errorMessageOf(step.error)
       if (step.state === "ERROR" && stepError && !IMAGE_TOOL.test(JSON.stringify(step)))
         return [...out, { type: "error", message: stepError }]
-      return [...out, ...imageStartOf(step), ...generatedImages(step)]
+      const imageStarts = imageStartOf(step)
+      if (
+        step.state === "ACTIVE" &&
+        step.step_type !== "agent_response" &&
+        imageStarts.length === 0
+      ) {
+        const call = (step.tool_call ?? {}) as Json
+        const toolName = str(step.tool_name) ?? str(call.name)
+        if (toolName === "run_workflow" || toolName === "invoke_subagent") {
+          out.push({ type: "tool", name: toolName })
+        }
+      }
+      return [...out, ...imageStarts, ...generatedImages(step)]
     }
     case "result": {
       const result = (event.result ?? {}) as Json

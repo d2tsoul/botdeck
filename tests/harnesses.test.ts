@@ -184,6 +184,29 @@ describe("parseProcessLine", () => {
     expect(parseProcessLine("  PID COMM ARGS")).toBeNull()
     expect(parseProcessLine("")).toBeNull()
   })
+
+  it("keeps live agy and claude turns whose prompt text mentions grep, rg, hook or disclaim", () => {
+    expect(
+      parseProcessLine(
+        `42 /Users/me/.local/bin/agy /Users/me/.local/bin/agy --output-format stream-json --mode auto --resume ${SESSION} --model gemini-4-neon-high -p Fix grep rg hook and disclaim handling --resume 11111111-1111-1111-1111-111111111111`
+      )
+    ).toEqual({
+      pid: 42,
+      harness: "agy",
+      sessionId: SESSION,
+      model: "gemini-4-neon-high",
+    })
+    expect(
+      parseProcessLine(
+        `43 /Users/me/.local/bin/claude claude --resume ${SESSION} -- Fix grep hook disclaimer`
+      )
+    ).toEqual({
+      pid: 43,
+      harness: "claude",
+      sessionId: SESSION,
+      model: null,
+    })
+  })
 })
 
 describe("parseClaudeProjectDirName", () => {

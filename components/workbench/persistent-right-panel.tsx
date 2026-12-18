@@ -6,7 +6,9 @@ import { XIcon } from "lucide-react"
 
 import {
   ActivityPanel,
+  liveSessionHref,
   workerSessionHref,
+  type LiveSessionView,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
 import { FileViewer } from "@/components/workbench/file-viewer"
@@ -66,12 +68,21 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
     route && nav.agents.some((agent) => agent.id === route.agentId) ? route.agentId : null
   const threadId = route?.threadId ?? null
   const activeWorkerId = agentId ? searchParams.get("worker") : null
+  const activeSessionId = agentId && !activeWorkerId ? searchParams.get("session") : null
+  const activeTaskId = activeSessionId ? searchParams.get("task") : null
 
   const selectWorker = React.useCallback(
     (worker: WorkerView) => {
       React.startTransition(() => router.push(workerSessionHref(worker)))
     },
     [router]
+  )
+  const selectLiveSession = React.useCallback(
+    (session: LiveSessionView) => {
+      if (!agentId) return
+      React.startTransition(() => router.push(liveSessionHref(agentId, session)))
+    },
+    [agentId, router]
   )
   const close = React.useCallback(() => setRightPanelOpen(false), [setRightPanelOpen])
   const { data: orchestratorWorkers } = useOrchestratorWorkers()
@@ -143,8 +154,11 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
               agentId={agentId}
               activeThreadId={threadId}
               activeWorkerId={activeWorkerId}
+              activeSessionId={activeSessionId}
+              activeTaskId={activeTaskId}
               refreshKey={refreshWorkersKey}
               onSelectWorker={selectWorker}
+              onSelectLiveSession={selectLiveSession}
             />
           </div>
           <div

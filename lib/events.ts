@@ -61,6 +61,13 @@ export type XirynEvent =
       memoryId: string
       via: "web" | "telegram"
     }
+  | {
+      // Live agy workflow/subagent activity changed: open Activity panels
+      // refresh immediately; never refreshes the page or notifies
+      type: "session-activity"
+      threadId: string
+      agentId: string
+    }
 
 type Listener = (event: XirynEvent) => void
 
@@ -82,6 +89,7 @@ export function emit(event: XirynEvent) {
     event.type !== "issues-changed" &&
     event.type !== "worker-updated" &&
     event.type !== "memory-saved" &&
+    event.type !== "session-activity" &&
     event.via !== "telegram"
   )
     desktopNotice(event)
@@ -90,7 +98,9 @@ export function emit(event: XirynEvent) {
 function desktopNotice(
   event: Exclude<
     XirynEvent,
-    { type: "issues-changed" | "worker-updated" | "memory-saved" }
+    {
+      type: "issues-changed" | "worker-updated" | "memory-saved" | "session-activity"
+    }
   >
 ) {
   switch (event.type) {

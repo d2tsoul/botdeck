@@ -609,6 +609,42 @@ describe("parseHarnessStreamLine", () => {
     ).toEqual([])
   })
 
+  it("emits tool events for active agy run_workflow and non-image invoke_subagent calls", () => {
+    expect(
+      agy({
+        event: "step_update",
+        step_update: {
+          state: "ACTIVE",
+          step_type: "tool_call",
+          tool_name: "run_workflow",
+        },
+      })
+    ).toEqual([{ type: "tool", name: "run_workflow" }])
+    expect(
+      agy({
+        event: "step_update",
+        step_update: {
+          state: "ACTIVE",
+          step_type: "subagent",
+          tool_name: "invoke_subagent",
+          subagent_info: {
+            subagents: [{ type_name: "research", role: "Explorer" }],
+          },
+        },
+      })
+    ).toEqual([{ type: "tool", name: "invoke_subagent" }])
+    expect(
+      agy({
+        event: "step_update",
+        step_update: {
+          state: "DONE",
+          step_type: "tool_call",
+          tool_name: "run_workflow",
+        },
+      })
+    ).toEqual([])
+  })
+
   it("skips blank, non-JSON and malformed lines", () => {
     for (const line of ["", "   ", "Loading…", "{not json", "[1,2]"]) {
       expect(parseHarnessStreamLine("claude", line)).toEqual([])

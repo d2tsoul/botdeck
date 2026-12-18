@@ -4161,7 +4161,13 @@ function startHarnessRun({
           onSteerReady,
           onSteerRead,
           onText,
-          onTool: claude ? (name) => mainTools.push(name) : undefined,
+          onTool: (name) => {
+            if (claude) {
+              mainTools.push(name)
+            } else if (name === "run_workflow" || name === "invoke_subagent") {
+              emit({ type: "session-activity", threadId, agentId: agent.id })
+            }
+          },
           onSessionId: keepSession,
           onResult: (_text, eventUsage) => {
             if (eventUsage && activeTurn && !activeTurn.settled) {

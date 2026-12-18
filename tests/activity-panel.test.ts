@@ -10,16 +10,26 @@ import { listAgentRoutines } from "@/actions/routines"
 import {
   ACTIVITY_SECTIONS,
   findWorkerForIssue,
+  formatLiveElapsed,
   formatRelativeTime,
   formatHarnessBadge,
   indexWorkersByIssue,
+  isLiveSessionActive,
   isWorkerOwnedByAgent,
+  liveSessionHref,
+  liveSessionsCacheKey,
   partitionWorkers,
   upsertWorkerView,
   workerDisplayState,
   workerSessionHref,
   type WorkerView,
 } from "@/components/workbench/activity-panel"
+import {
+  humanizeAgyToolName,
+  liveSessionStreamUrl,
+  mergeAgySteps,
+  type AgySessionStep,
+} from "@/components/workbench/live-session-view"
 import * as schema from "@/db/schema"
 import { agents, routines } from "@/db/schema"
 
@@ -363,5 +373,108 @@ describe("upsertWorkerView", () => {
     const next = upsertWorkerView(list, a)
     expect(next).not.toBe(list)
     expect(next).toEqual(list)
+  })
+})
+
+describe("live session UI helpers", () => {
+  const parent = "11111111-1111-1111-1111-111111111111"
+  const child = "22222222-2222-2222-2222-222222222222"
+
+  it("builds deep links for workflows and subagents", () => {
+    expect(liveSessionsCacheKey("agent-1")).toBe("live-sessions:agent-1")
+    expect(
+      liveSessionHref("agent-1", {
+        conversationId: parent,
+        taskId: "task-12",
+        parentSessionId: parent,
+      })
+    ).toBe(`/a/agent-1?session=${parent}&task=task-12`)
+    expect(
+      liveSessionHref("agent-1", {
+        conversationId: child,
+        taskId: "task-12",
+        parentSessionId: parent,
+      })
+    ).toBe(`/a/agent-1?session=${child}&task=task-12&parent=${parent}`)
+    expect(
+      liveSessionHref("agent-1", {
+        conversationId: child,
+        taskId: null,
+        parentSessionId: parent,
+      })
+    ).toBe(`/a/agent-1?session=${child}&parent=${parent}`)
+  })
+
+  it("matches active live session highlighting by conversationId and taskId", () => {
+    expect(
+      isLiveSessionActive({ conversationId: child, taskId: "task-1" }, child, "task-1")
+    ).toBe(true)
+    expect(
+      isLiveSessionActive({ conversationId: child, taskId: "task-1" }, child, "task-2")
+    ).toBe(false)
+    expect(
+      isLiveSessionActive({ conversationId: child, taskId: null }, child, null)
+    ).toBe(true)
+    expect(
+      isLiveSessionActive({ conversationId: child, taskId: null }, parent, null)
+    ).toBe(false)
+  })
+
+  it("formats elapsed durations for live sessions", () => {
+    const start = "2026-12-18T12:00:00.000Z"
+    const t0 = Date.parse(start)
+    expect(formatLiveElapsed(start, t0 + 14_000)).toBe("14s")
+    expect(formatLiveElapsed(start, t0 + 125_000)).toBe("2m")
+    expect(formatLiveElapsed(start, t0 + 3_900_000)).toBe("1h 05m")
+    expect(formatLiveElapsed("bad", t0)).toBe("")
+  })
+
+  it("builds stream URLs, humanizes tool names, and merges steps by stepIndex", () => {
+    expect(
+      liveSessionStreamUrl(child, { taskId: "task-9", parentSessionId: parent })
+    ).toBe(`/api/sessions/${child}/stream?taskId=task-9&parent=${parent}`)
+    expect(liveSessionStreamUrl(child, { format: "json" })).toBe(
+      `/api/sessions/${child}/stream?format=json`
+    )
+    expect(humanizeAgyToolName("run_workflow")).toBe("Run workflow")
+
+    const makeStep = (stepIndex: number, content: string): AgySessionStep => ({
+      stepIndex,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      timestamp: null,
+      model: null,
+      thinking: null,
+      toolCalls: [],
+      content,
+      exitCode: null,
+    })
+    const merged = mergeAgySteps(
+      [makeStep(2, "old-2"), makeStep(0, "s0")],
+      [makeStep(2, "new-2"), makeStep(1, "s1")]
+    )
+    expect(merged.map((s) => [s.stepIndex, s.content])).toEqual([
+      [0, "s0"],
+      [1, "s1"],
+      [2, "new-2"],
+    ])
+  })
+
+  it("wires live sessions into ActivityPanel and LiveSessionView into ThreadView", () => {
+    const activity = fs.readFileSync(
+      path.join(process.cwd(), "components/workbench/activity-panel.tsx"),
+      "utf8"
+    )
+    const threadView = fs.readFileSync(
+      path.join(process.cwd(), "components/thread/thread-view.tsx"),
+      "utf8"
+    )
+    expect(activity).toContain("activity-live-session-row")
+    expect(activity).toContain('event.type === "session-activity"')
+    expect(threadView).toContain("<LiveSessionView")
+    expect(threadView).toContain(
+      "workerParam || sessionParam || taskParam || parentParam"
+    )
   })
 })

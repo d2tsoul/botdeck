@@ -54,7 +54,14 @@ type Kind = "done" | "attention" | "error"
 function describe(
   event: Exclude<
     XirynEvent,
-    { type: "turn-started" | "issues-changed" | "worker-updated" | "memory-saved" }
+    {
+      type:
+        | "turn-started"
+        | "issues-changed"
+        | "worker-updated"
+        | "memory-saved"
+        | "session-activity"
+    }
   >
 ) {
   if (event.type !== "turn-finished") {
@@ -118,9 +125,10 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
         return
       }
       for (const listener of listeners.current) listener(event)
-      // Worker transcript updates are only for the open session view: no
-      // refresh, notification or sound
+      // Worker transcript updates and live agy session ticks are only for open
+      // panels/views: no refresh, notification or sound
       if (event.type === "worker-updated") return
+      if (event.type === "session-activity") return
       router.refresh()
       // A turn starting is news only for the page showing it; issue and memory
       // changes only refresh their open panels

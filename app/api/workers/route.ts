@@ -1,8 +1,16 @@
+import { and, eq, isNotNull } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
 
+import { db } from "@/db"
+import { threads, workerSessions } from "@/db/schema"
 import { activeThreadIds, startTurn } from "@/lib/agent/runtime"
-import { detectActiveSessions } from "@/lib/harnesses/detect"
+import {
+  isValidConversationId,
+  listActiveAgySessions,
+  type LiveSession,
+} from "@/lib/harnesses/agy-sessions"
+import { detectActiveSessions, type DetectedSession } from "@/lib/harnesses/detect"
 import {
   createWorker,
   createWorkerSchema,
@@ -35,6 +43,76 @@ const querySchema = z.object({
   source: z.enum(WORKER_SOURCES).optional(),
 })
 
+function findLiveAgySessions(
+  filter: z.infer<typeof querySchema>,
+  activeThreads: ReadonlySet<string>,
+  detectedSessions: readonly DetectedSession[]
+): LiveSession[] {
+  if (filter.source === "orchestrator") return []
+  if (filter.status && filter.status !== "working") return []
+
+  const parentIds = new Set<string>()
+  const activeParents = new Set<string>()
+
+  for (const session of detectedSessions) {
+    if (
+      session.harness === "agy" &&
+      session.status === "active" &&
+      isValidConversationId(session.id)
+    ) {
+      const normalized = session.id.toLowerCase()
+      activeParents.add(normalized)
+      if (!filter.agentId && !filter.issueId) parentIds.add(normalized)
+    }
+  }
+
+  if (!filter.issueId) {
+    const threadConds = [
+      eq(threads.externalSessionHarness, "agy"),
+      isNotNull(threads.externalSessionId),
+    ]
+    if (filter.agentId) threadConds.push(eq(threads.agentId, filter.agentId))
+    for (const row of db
+      .select({ id: threads.id, externalSessionId: threads.externalSessionId })
+      .from(threads)
+      .where(and(...threadConds))
+      .all()) {
+      if (!isValidConversationId(row.externalSessionId)) continue
+      const normalized = row.externalSessionId.toLowerCase()
+      parentIds.add(normalized)
+      if (activeThreads.has(row.id)) activeParents.add(normalized)
+    }
+  }
+
+  const workerConds = [
+    eq(workerSessions.harness, "agy"),
+    isNotNull(workerSessions.externalSessionId),
+  ]
+  if (filter.agentId) workerConds.push(eq(workerSessions.agentId, filter.agentId))
+  if (filter.issueId) workerConds.push(eq(workerSessions.issueId, filter.issueId))
+  if (filter.source) workerConds.push(eq(workerSessions.source, filter.source))
+
+  for (const row of db
+    .select({
+      threadId: workerSessions.threadId,
+      externalSessionId: workerSessions.externalSessionId,
+    })
+    .from(workerSessions)
+    .where(and(...workerConds))
+    .all()) {
+    if (!isValidConversationId(row.externalSessionId)) continue
+    const normalized = row.externalSessionId.toLowerCase()
+    parentIds.add(normalized)
+    if (activeThreads.has(row.threadId)) activeParents.add(normalized)
+  }
+
+  if (parentIds.size === 0 || activeParents.size === 0) return []
+  return listActiveAgySessions({
+    parentSessionIds: [...parentIds],
+    activeParentSessionIds: activeParents,
+  })
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const parsed = querySchema.safeParse({
@@ -47,18 +125,21 @@ export async function GET(request: Request) {
     return Response.json({ error: formatZodError(parsed.error) }, { status: 400 })
   }
 
+  const activeThreads = new Set(activeThreadIds())
   reconcileStaleWorkers({
-    activeThreadIds: new Set(activeThreadIds()),
+    activeThreadIds: activeThreads,
     cutoffMs: Math.max(SERVER_BOOT_AT, Date.now() - STALE_IDLE_MS),
   })
   const workers = listWorkers(parsed.data)
   const detectedSessions = await detectActiveSessions().catch(() => [])
+  const liveSessions = findLiveAgySessions(parsed.data, activeThreads, detectedSessions)
   return Response.json({
     workers,
     // Lost orchestrator workers sit with the finished ones until they report again
     working: workers.filter((w) => w.status === "working" && !w.lost),
     finished: workers.filter((w) => w.status !== "working" || w.lost),
     detectedSessions,
+    liveSessions,
   })
 }
 

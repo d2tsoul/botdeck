@@ -15,8 +15,9 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { useCachedFetch } from "@/lib/client-cache"
+import { setCached, useCachedFetch } from "@/lib/client-cache"
 import { useWorkspace } from "@/components/workspace/context"
+import { useNotifications } from "@/components/workspace/notifier"
 import { cn } from "@/lib/utils"
 
 /* ───────────────────────────── types ────────────────────────────── */
@@ -61,9 +62,32 @@ export type DetectedSessionView = {
   updatedAt: string
 }
 
+export type LiveSessionKind = "workflow" | "subagent"
+
+export type LiveSessionView = {
+  id: string
+  kind: LiveSessionKind
+  parentSessionId: string
+  conversationId: string
+  taskId: string | null
+  role: string
+  model: string | null
+  title: string
+  phase: string | null
+  status: WorkerStatus
+  startedAt: string
+  updatedAt: string
+}
+
+export type AgentActivityPayload = {
+  workers: WorkerView[]
+  liveSessions: LiveSessionView[]
+}
+
 type WorkersApiPayload = {
   workers?: WorkerView[]
   detectedSessions?: DetectedSessionView[]
+  liveSessions?: LiveSessionView[]
 }
 
 /* ─────────────────────────── pure helpers ───────────────────────── */
@@ -149,11 +173,46 @@ export function workerSessionHref(worker: Pick<WorkerView, "id" | "agentId">): s
   return `/a/${encodeURIComponent(worker.agentId)}?worker=${encodeURIComponent(worker.id)}`
 }
 
+// Canonical deep-link route to inspect a live agy workflow or subagent session
+export function liveSessionHref(
+  agentId: string,
+  session: Pick<LiveSessionView, "conversationId" | "taskId" | "parentSessionId">
+): string {
+  const params = new URLSearchParams({ session: session.conversationId })
+  if (session.taskId) params.set("task", session.taskId)
+  if (session.parentSessionId && session.parentSessionId !== session.conversationId) {
+    params.set("parent", session.parentSessionId)
+  }
+  return `/a/${encodeURIComponent(agentId)}?${params.toString()}`
+}
+
 export function isWorkerOwnedByAgent(
   worker: Pick<WorkerView, "agentId">,
   agentId: string | null | undefined
 ): boolean {
   return Boolean(agentId) && worker.agentId === agentId
+}
+
+export function formatLiveElapsed(startedAt: string, nowMs: number = Date.now()): string {
+  const start = Date.parse(startedAt)
+  if (Number.isNaN(start)) return ""
+  const seconds = Math.max(0, Math.floor((nowMs - start) / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
+}
+
+export function isLiveSessionActive(
+  session: Pick<LiveSessionView, "conversationId" | "taskId">,
+  activeSessionId: string | null | undefined,
+  activeTaskId: string | null | undefined
+): boolean {
+  if (!activeSessionId || session.conversationId !== activeSessionId) return false
+  if (activeTaskId || session.taskId) {
+    return (activeTaskId ?? null) === (session.taskId ?? null)
+  }
+  return true
 }
 
 /* ──────────────────────── Ghost panel helpers ───────────────────── */
@@ -179,6 +238,8 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
 /* ───────────────────────── thread swipe helpers ─────────────────── */
 
 const POLL_INTERVAL_MS = 4000
+const LIVE_POLL_INTERVAL_MS = 2000
+const LIVE_TICK_INTERVAL_MS = 5000
 const SECTION_HEAD =
   "flex h-9 min-w-0 items-center justify-between gap-2 px-2.5 text-[12px] text-[var(--ink-muted)]"
 const ROW =
@@ -271,19 +332,95 @@ function WorkerRow({
   )
 }
 
+function LiveSessionRow({
+  session,
+  active,
+  nowMs,
+  onSelect,
+}: {
+  session: LiveSessionView
+  active: boolean
+  nowMs: number
+  onSelect: (session: LiveSessionView) => void
+}) {
+  const kindLabel = session.kind === "workflow" ? "Workflow" : "Subagent"
+  const subtitleParts = [
+    kindLabel,
+    session.model,
+    session.phase && session.phase !== session.title ? session.phase : null,
+  ].filter(Boolean)
+  return (
+    <button
+      type="button"
+      data-testid="activity-live-session-row"
+      data-session-id={session.id}
+      data-conversation-id={session.conversationId}
+      onClick={() => onSelect(session)}
+      aria-current={active ? "true" : undefined}
+      className={cn(ROW, active && "bg-[#222226]")}
+    >
+      <svg
+        aria-label="Working"
+        viewBox="0 0 18 18"
+        className="size-[18px] shrink-0 animate-spin motion-reduce:animate-none"
+        fill="none"
+      >
+        <circle cx="9" cy="9" r="6.5" stroke="var(--ring)" strokeWidth={2} />
+        <path
+          d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
+          stroke="var(--ink)"
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[13px] font-medium text-[var(--ink)]">
+          {session.title || session.role}
+        </span>
+        <span className="truncate text-[12px] text-[var(--ink-muted)]">
+          <Badge
+            variant="ghost"
+            className="inline h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
+          >
+            {subtitleParts[0]}
+          </Badge>
+          {subtitleParts.length > 1 ? ` · ${subtitleParts.slice(1).join(" · ")}` : ""}
+        </span>
+      </span>
+      <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
+        {formatLiveElapsed(session.startedAt, nowMs)}
+      </span>
+    </button>
+  )
+}
+
 export function workersCacheKey(agentId: string): string {
   return `workers:${agentId}`
 }
 
-const NO_WORKERS: WorkerView[] = []
+export function liveSessionsCacheKey(agentId: string): string {
+  return `live-sessions:${agentId}`
+}
 
-export async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> {
+const NO_WORKERS: WorkerView[] = []
+const NO_LIVE_SESSIONS: LiveSessionView[] = []
+
+export async function fetchAgentActivity(agentId: string): Promise<AgentActivityPayload> {
   const res = await fetch(`/api/workers?agentId=${encodeURIComponent(agentId)}`, {
     cache: "no-store",
   })
   if (!res.ok) throw new Error(`Couldn't load workers (${res.status})`)
   const data = (await res.json()) as WorkersApiPayload
-  return Array.isArray(data.workers) ? data.workers : []
+  return {
+    workers: Array.isArray(data.workers) ? data.workers : [],
+    liveSessions: Array.isArray(data.liveSessions) ? data.liveSessions : [],
+  }
+}
+
+export async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> {
+  const activity = await fetchAgentActivity(agentId)
+  setCached(liveSessionsCacheKey(agentId), activity.liveSessions)
+  return activity.workers
 }
 
 // Memoized + cache-backed: switching bots shows that bot's cached workers
@@ -291,28 +428,41 @@ export async function fetchAgentWorkers(agentId: string): Promise<WorkerView[]> 
 export const ActivityPanel = React.memo(function ActivityPanel({
   agentId,
   activeWorkerId = null,
+  activeSessionId = null,
+  activeTaskId = null,
   onSelectWorker,
+  onSelectLiveSession,
   refreshKey = 0,
 }: {
   agentId: string | null
   activeWorkerId?: string | null
+  activeSessionId?: string | null
+  activeTaskId?: string | null
   // Kept for existing callers; the bot's one chat has no thread list
   activeThreadId?: string | null
   onSelectWorker: (worker: WorkerView) => void
+  onSelectLiveSession?: (session: LiveSessionView) => void
   // Kept for existing callers; the Ghost header switch opens Issues
   onOpenIssues?: () => void
   onEditBot?: () => void
   refreshKey?: number
 }) {
   const { nav, status } = useWorkspace()
+  const { listen } = useNotifications()
   const agent = agentId ? (nav.agents.find((a) => a.id === agentId) ?? null) : null
 
   const workersQuery = useCachedFetch(
     agentId ? workersCacheKey(agentId) : null,
     () => fetchAgentWorkers(agentId!),
-    { staleTimeMs: POLL_INTERVAL_MS }
+    { staleTimeMs: LIVE_POLL_INTERVAL_MS }
+  )
+  const liveSessionsQuery = useCachedFetch<LiveSessionView[]>(
+    agentId ? liveSessionsCacheKey(agentId) : null,
+    async () => (await fetchAgentActivity(agentId!)).liveSessions,
+    { enabled: false }
   )
   const workers = workersQuery.data ?? NO_WORKERS
+  const liveSessions = liveSessionsQuery.data ?? NO_LIVE_SESSIONS
   const loading = workersQuery.data === undefined && !workersQuery.error
   const { refresh: refreshWorkers, mutate: setWorkers } = workersQuery
 
@@ -338,21 +488,43 @@ export const ActivityPanel = React.memo(function ActivityPanel({
     void refreshWorkers()
   }, [refreshKey, refreshWorkers])
 
-  // Background polling, only while the tab is visible
+  // Live tick for elapsed time on active agy sessions
+  const [nowMs, setNowMs] = React.useState(() => Date.now())
+  const hasLiveSessions = liveSessions.length > 0
+  React.useEffect(() => {
+    if (!hasLiveSessions) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowMs(Date.now())
+    }, LIVE_TICK_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [hasLiveSessions])
+
+  // Background polling (faster while live sessions or the bot's turn are active),
+  // only while the tab is visible, plus instant SSE refresh
+  const pollMs = hasLiveSessions || agent?.busy ? LIVE_POLL_INTERVAL_MS : POLL_INTERVAL_MS
   React.useEffect(() => {
     if (!agentId) return
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshWorkers()
-    }, POLL_INTERVAL_MS)
+    }, pollMs)
     const onVisible = () => {
       if (document.visibilityState === "visible") void refreshWorkers()
     }
+    const stopListening = listen((event) => {
+      if (
+        (event.type === "session-activity" && event.agentId === agentId) ||
+        event.type === "worker-updated"
+      ) {
+        void refreshWorkers()
+      }
+    })
     document.addEventListener("visibilitychange", onVisible)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", onVisible)
+      stopListening()
     }
-  }, [agentId, refreshWorkers])
+  }, [agentId, pollMs, refreshWorkers, listen])
 
   const { working, finished } = React.useMemo(() => partitionWorkers(workers), [workers])
   const handleSpawn = async (event: React.FormEvent) => {
@@ -470,21 +642,32 @@ export const ActivityPanel = React.memo(function ActivityPanel({
             </div>
           </Card>
         )}
-        {loading && workers.length === 0 ? (
+        {loading && workers.length === 0 && liveSessions.length === 0 ? (
           <div className="flex justify-center py-2">
             <Spinner className="size-4 text-[var(--ink-faint)]" />
           </div>
-        ) : working.length === 0 ? (
+        ) : working.length === 0 && liveSessions.length === 0 ? (
           <p className={EMPTY}>No active workers.</p>
         ) : (
-          working.map((worker) => (
-            <WorkerRow
-              key={worker.id}
-              worker={worker}
-              active={activeWorkerId === worker.id}
-              onSelect={onSelectWorker}
-            />
-          ))
+          <>
+            {working.map((worker) => (
+              <WorkerRow
+                key={worker.id}
+                worker={worker}
+                active={activeWorkerId === worker.id}
+                onSelect={onSelectWorker}
+              />
+            ))}
+            {liveSessions.map((session) => (
+              <LiveSessionRow
+                key={session.id}
+                session={session}
+                active={isLiveSessionActive(session, activeSessionId, activeTaskId)}
+                nowMs={nowMs}
+                onSelect={(selected) => onSelectLiveSession?.(selected)}
+              />
+            ))}
+          </>
         )}
       </section>
 

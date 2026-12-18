@@ -90,8 +90,27 @@ function flagValue(args: string[], flags: string[]): string | null {
   return null
 }
 
+function argvBeforePrompt(args: string[]): string[] {
+  const out: string[] = []
+  for (const arg of args) {
+    if (
+      arg === "-p" ||
+      arg.startsWith("-p=") ||
+      arg === "--prompt" ||
+      arg.startsWith("--prompt=") ||
+      arg === "--"
+    ) {
+      break
+    }
+    out.push(arg)
+  }
+  return out
+}
+
 // One line of `ps -eo pid,comm,args` → a running harness process, or null
-// for anything else (including grep, cmux hooks and disclaimer wrappers)
+// for anything else (including grep, cmux hooks and disclaimer wrappers).
+// Only `comm` and argv tokens prior to `-p`/`--prompt`/`--` are inspected so
+// prompt text mentioning grep/rg/hook/disclaim never hides a live session.
 export function parseProcessLine(line: string): ProcessInfo | null {
   const match = /^\s*(\d+)\s+(\S+)\s*(.*)$/.exec(line)
   if (!match) return null
@@ -99,23 +118,24 @@ export function parseProcessLine(line: string): ProcessInfo | null {
   const comm = match[2]
   const args = match[3].trim().split(/\s+/).filter(Boolean)
   if (!Number.isInteger(pid) || pid <= 0) return null
-  if (EXCLUDED_PROCESS.test(`${comm} ${match[3]}`)) return null
+  const prePromptArgs = argvBeforePrompt(args)
+  if (EXCLUDED_PROCESS.test([comm, ...prePromptArgs].join(" "))) return null
 
   // The binary itself, or a runtime (node, bun) launching it
   const harness =
     harnessOfToken(comm) ??
-    harnessOfToken(args[0]) ??
-    (args[0] && /^(node|bun|deno)$/.test(path.basename(args[0]))
-      ? harnessOfToken(args[1])
+    harnessOfToken(prePromptArgs[0]) ??
+    (prePromptArgs[0] && /^(node|bun|deno)$/.test(path.basename(prePromptArgs[0]))
+      ? harnessOfToken(prePromptArgs[1])
       : null)
   if (!harness) return null
 
-  const session = flagValue(args, ["--session-id", "--resume", "-r"])
+  const session = flagValue(prePromptArgs, ["--session-id", "--resume", "-r"])
   return {
     pid,
     harness,
     sessionId: session && UUID.test(session) ? session : null,
-    model: flagValue(args, ["--model"]),
+    model: flagValue(prePromptArgs, ["--model"]),
   }
 }
 
