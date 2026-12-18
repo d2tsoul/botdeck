@@ -58,6 +58,20 @@ import {
 import { learnFromTurn } from "@/lib/agent/learn"
 import { autoCompactThread, isModelInput } from "@/lib/agent/context"
 import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
+import {
+  cancelTurnDelivery,
+  enqueueTurnDelivery,
+  failTurnDelivery,
+  markDeliveryRunning,
+  recoverTurnDeliveries,
+  settleTurnDelivery,
+} from "@/lib/agent/deliveries"
+import {
+  buildHandoffPacket,
+  isResumeFailureError,
+  prependHandoffToPrompt,
+  resolveThreadSessionBinding,
+} from "@/lib/agent/handoff"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
 import { HARNESS_INSTALL_INFO, type EffortLevel } from "@/lib/harnesses/models"
@@ -67,6 +81,10 @@ import {
   isHarnessAuthError,
 } from "@/lib/harnesses/detect"
 import { DeltaBuffer } from "@/lib/harnesses/delta-buffer"
+import {
+  historyRecallPrompt,
+  writeHistoryMcpConfig,
+} from "@/lib/harnesses/history-bridge"
 import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
@@ -153,6 +171,9 @@ type Run = {
   deltaBuffer: DeltaBuffer
   // Who answers and on what, for a turn started from leftover steering
   next: { agentId: string; model: string | null; effort: EffortLevel | null }
+  // Crash-safe turn_deliveries row owned by this run, if any
+  deliveryId: string | null
+  deliveryFinalized: boolean
 }
 
 // A picture sent with a steer, as stored: /api/media/uploads/<file>
@@ -384,6 +405,7 @@ type WarmTurnInput = {
   batch: XirynMessage[]
   routine?: { id: string; name: string }
   pendingBatch?: PendingBatch
+  deliveryId?: string | null
 }
 
 type LingeringHarness = {
@@ -1110,6 +1132,120 @@ export async function recoverSteers(): Promise<void> {
       )
     }
   }
+}
+
+function finalizeDeliveryById(
+  deliveryId: string | null | undefined,
+  outcome:
+    | { status: "settled" }
+    | { status: "cancelled"; reason?: string }
+    | { status: "failed"; error: string }
+) {
+  if (!deliveryId) return
+  try {
+    if (outcome.status === "settled") {
+      settleTurnDelivery(deliveryId)
+    } else if (outcome.status === "cancelled") {
+      cancelTurnDelivery(deliveryId, outcome.reason)
+    } else {
+      failTurnDelivery(deliveryId, outcome.error)
+    }
+  } catch (error) {
+    console.error(
+      `[xiryn] deliveries: failed to mark delivery ${deliveryId} as ${outcome.status}:`,
+      error
+    )
+  }
+}
+
+function finalizeRunDelivery(
+  run: Run,
+  outcome:
+    | { status: "settled" }
+    | { status: "cancelled"; reason?: string }
+    | { status: "failed"; error: string }
+) {
+  if (!run.deliveryId || run.deliveryFinalized) return
+  run.deliveryFinalized = true
+  finalizeDeliveryById(run.deliveryId, outcome)
+}
+
+// Reconciles turn_deliveries rows left in `running` after a server crash/restart
+// and replays queued user turns in strict FIFO order per thread through startTurn,
+// without re-inserting user messages already saved in `messages`.
+export async function recoverTurnDeliveriesOnBoot(): Promise<void> {
+  const inFlight = [...runs().values()].filter((run) => !run.done).map((run) => run.ended)
+  if (inFlight.length > 0) {
+    await Promise.allSettled(inFlight)
+  }
+  await recoverTurnDeliveries(async (delivery) => {
+    const rawMsg = delivery.payload?.userMessage as Partial<XirynMessage> | undefined
+    let userMessage: XirynMessage | null =
+      rawMsg && Array.isArray(rawMsg.parts)
+        ? ({
+            ...rawMsg,
+            id:
+              typeof rawMsg.id === "string" && rawMsg.id
+                ? rawMsg.id
+                : delivery.userMessageId,
+            role: "user",
+            parts: rawMsg.parts,
+          } as XirynMessage)
+        : null
+
+    if (!userMessage) {
+      const existing = db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, delivery.userMessageId),
+            eq(messages.threadId, delivery.threadId)
+          )
+        )
+        .get()
+      if (existing) {
+        userMessage = {
+          id: existing.id,
+          role: "user",
+          parts: (Array.isArray(existing.parts)
+            ? existing.parts
+            : []) as XirynMessage["parts"],
+          ...(existing.metadata
+            ? { metadata: existing.metadata as XirynMessage["metadata"] }
+            : {}),
+        }
+      }
+    }
+
+    if (!userMessage) {
+      const fallbackText =
+        typeof (rawMsg as { text?: unknown } | undefined)?.text === "string"
+          ? ((rawMsg as { text: string }).text ?? "")
+          : ""
+      userMessage = {
+        id: delivery.userMessageId,
+        role: "user",
+        parts: fallbackText ? [{ type: "text", text: fallbackText }] : [],
+      }
+    }
+
+    const channel = delivery.payload?.channel === "telegram" ? "telegram" : "web"
+    const run = await startTurn({
+      threadId: delivery.threadId,
+      message: userMessage,
+      agentId: delivery.agentId ?? undefined,
+      channel,
+      model: delivery.payload?.requestedModel ?? null,
+      effort: (delivery.payload?.effort as EffortLevel | null) ?? null,
+      routine: delivery.payload?.routine
+        ? { id: delivery.id, name: delivery.payload.routine }
+        : undefined,
+      deliveryId: delivery.id,
+      skipUserMessageSave: true,
+    })
+    await run.ended
+  })
 }
 
 export function stopRun(threadId: string) {
@@ -1941,6 +2077,7 @@ function createRun(
     channel: "web" | "telegram"
     routine?: { id: string; name: string }
     initialExternalSessionId?: string | null
+    deliveryId?: string | null
   }
 ): Run {
   let end = () => {}
@@ -1962,6 +2099,8 @@ function createRun(
       publishNow(run, { type: "text-delta", id: item.id, delta: item.delta })
     }),
     next,
+    deliveryId: opts.deliveryId ?? null,
+    deliveryFinalized: false,
     id: nanoid(),
     threadId,
     chunks: [],
@@ -2019,6 +2158,8 @@ export async function startTurn({
   batchMessages,
   overrideExternalSessionId,
   pendingBatch,
+  deliveryId,
+  skipUserMessageSave,
 }: {
   threadId: string
   message: XirynMessage
@@ -2034,6 +2175,10 @@ export async function startTurn({
   batchMessages?: XirynMessage[]
   overrideExternalSessionId?: string | null
   pendingBatch?: PendingBatch
+  // Internal: existing running turn_deliveries row (from BootRecovery)
+  deliveryId?: string | null
+  // Internal: do not re-insert userMessage when already saved in messages
+  skipUserMessageSave?: boolean
 }) {
   if (getWorkerByThreadId(threadId)?.source === "orchestrator") {
     throw new TurnError("This worker runs outside Ghost.", 409)
@@ -2109,6 +2254,14 @@ export async function startTurn({
   const prompt = textOf(userMessage)
   const saveUserMessage = () => {
     if (batchMessages) return
+    if (skipUserMessageSave) {
+      const existing = db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.id, userMessage.id))
+        .get()
+      if (existing) return
+    }
     db.transaction((tx) => {
       saveMessage(threadId, userMessage, new Date(), tx)
       if (settledSteerIds && settledSteerIds.length > 0) {
@@ -2132,6 +2285,29 @@ export async function startTurn({
     : `/a/${first.id}/${threadId}`
 
   const requestedModel = model?.trim() || null
+  const ensureRunningDelivery = (): string | null => {
+    if (deliveryId) return deliveryId
+    try {
+      const row = enqueueTurnDelivery({
+        threadId,
+        agentId: first.id,
+        userMessageId: userMessage.id,
+        payload: {
+          userMessage: userMessage as unknown as Record<string, unknown>,
+          channel,
+          href,
+          requestedModel,
+          effort: effort ?? null,
+          routine: routine?.name ?? null,
+        },
+      })
+      markDeliveryRunning(row.id)
+      return row.id
+    } catch (error) {
+      console.error("[xiryn] deliveries: failed to enqueue turn delivery:", error)
+      return null
+    }
+  }
   // Leftover steering continues with the same agent, model and effort
   const next: Run["next"] = {
     agentId: first.id,
@@ -2208,21 +2384,26 @@ export async function startTurn({
       if (joined) return await joined
     }
     saveUserMessage()
+    const activeDeliveryId = ensureRunningDelivery()
     const own = !pendingBatch ? registerOwnPending() : undefined
     const activePending = pendingBatch ?? own?.pending
+    let deliveryOwnedByRun = false
     try {
-      // Claude Code and Antigravity can't resume each other's sessions
-      const savedHarness = resolveHarness(first)?.harness
-      const sameHarness = !requestedModel || savedHarness === harness.harness
+      // Exact (harness, sessionId) binding prevents cross-harness --resume collisions
+      const agentDefaultHarness = resolveHarness(first)?.harness ?? null
+      const binding = resolveThreadSessionBinding({
+        thread: {
+          externalSessionId: thread.externalSessionId,
+          externalSessionHarness: thread.externalSessionHarness ?? null,
+        },
+        targetHarness: harness.harness,
+        agentDefaultHarness,
+        overrideExternalSessionId,
+      })
       const resolvedHarnessModel =
         harness.model?.trim() || DEFAULT_HARNESS_MODELS[harness.harness]
       const workerCwd = getWorkerByThreadId(threadId)?.cwd ?? null
-      const sessionId =
-        overrideExternalSessionId !== undefined
-          ? overrideExternalSessionId
-          : sameHarness
-            ? thread.externalSessionId
-            : null
+      const sessionId = binding.sessionId
 
       // Reuse an already-warm persistent CLI process for this thread when its
       // config matches, skipping process boot, CLI init, and session reload.
@@ -2266,8 +2447,10 @@ export async function startTurn({
           batch,
           routine,
           pendingBatch: activePending,
+          deliveryId: activeDeliveryId,
         })
         if (reused) {
+          deliveryOwnedByRun = true
           own?.complete(reused)
           return reused
         }
@@ -2287,11 +2470,19 @@ export async function startTurn({
           : [userMessage]
       const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
       const harnessImages = batch.flatMap(attachedPictures)
+      const handoff = !binding.canResume
+        ? buildHandoffPacket(threadId, {
+            excludeMessageIds: batch.map((m) => m.id),
+            reason: binding.reason,
+          })
+        : null
+      const effectivePrompt = prependHandoffToPrompt(handoff, harnessPrompt)
       const run = startHarnessRun({
         threadId,
         agent: first,
         harness,
-        prompt: harnessPrompt,
+        prompt: effectivePrompt,
+        rawPrompt: harnessPrompt,
         images: harnessImages,
         externalSessionId: sessionId,
         href,
@@ -2301,10 +2492,20 @@ export async function startTurn({
         batch,
         routine,
         pendingBatch: activePending,
+        deliveryId: activeDeliveryId,
       })
+      deliveryOwnedByRun = true
       own?.complete(run)
       return run
     } catch (error) {
+      if (!deliveryOwnedByRun) {
+        finalizeDeliveryById(
+          activeDeliveryId,
+          activePending?.cancelled
+            ? { status: "cancelled", reason: "Turn was stopped." }
+            : { status: "failed", error: describeError(error) }
+        )
+      }
       own?.abort()
       throw error
     }
@@ -2333,6 +2534,7 @@ export async function startTurn({
   })()
 
   saveUserMessage()
+  const activeDeliveryId = ensureRunningDelivery()
   const own = !pendingBatch ? registerOwnPending() : undefined
   const activePending = pendingBatch ?? own?.pending
 
@@ -2340,6 +2542,7 @@ export async function startTurn({
   let batch: XirynMessage[]
   let history: XirynMessage[]
   let run: Run
+  let deliveryOwnedByRun = false
   try {
     // Asked first: from the check below until the run is registered nothing
     // may wait, or two messages at once could both start a turn
@@ -2357,13 +2560,27 @@ export async function startTurn({
         ? [...batchMessages]
         : [userMessage]
     history = loadMessages(threadId)
-    run = createRun(threadId, next, { batch, channel, routine })
+    run = createRun(threadId, next, {
+      batch,
+      channel,
+      routine,
+      deliveryId: activeDeliveryId,
+    })
+    deliveryOwnedByRun = true
     if (own) {
       own.complete(run)
     } else {
       handoffPendingBatch(threadId, run, activePending)
     }
   } catch (error) {
+    if (!deliveryOwnedByRun) {
+      finalizeDeliveryById(
+        activeDeliveryId,
+        activePending?.cancelled
+          ? { status: "cancelled", reason: "Turn was stopped." }
+          : { status: "failed", error: describeError(error) }
+      )
+    }
     own?.abort()
     throw error
   }
@@ -2510,7 +2727,11 @@ export async function startTurn({
   }
 
   try {
-    const modelHistory = collapseBatchForModel(history, batch)
+    const baseHistory =
+      skipUserMessageSave && history.at(-1)?.id !== userMessage.id
+        ? [...history.filter((m) => m.id !== userMessage.id), userMessage]
+        : history
+    const modelHistory = collapseBatchForModel(baseHistory, batch)
     const initialMessages = await convertToModelMessages(
       inlineUploads(
         splitSteers(
@@ -2520,6 +2741,10 @@ export async function startTurn({
       { tools, ignoreIncompleteToolCalls: true }
     )
     if (run.batchReplaced || run.controller.signal.aborted) {
+      finalizeRunDelivery(run, {
+        status: "cancelled",
+        reason: run.batchReplaced ? "Replaced by pre-text batch" : "Turn stopped",
+      })
       settleSteers(run)
       finish(run)
       return run
@@ -2644,7 +2869,7 @@ export async function startTurn({
 
     const stream = toUIMessageStream<ToolSet, XirynMessage>({
       stream: answered,
-      originalMessages: history,
+      originalMessages: baseHistory,
       generateMessageId: () => nanoid(),
       messageMetadata: ({ part }) => {
         if (part.type === "start") return { agentId: first.id, model: firstSpec }
@@ -2661,7 +2886,13 @@ export async function startTurn({
       },
       onError: (error) => describeError(error, activeSpec),
       onEnd: ({ responseMessage, isAborted }) => {
-        if (run.batchReplaced) return
+        if (run.batchReplaced) {
+          finalizeRunDelivery(run, {
+            status: "cancelled",
+            reason: "Replaced by pre-text batch",
+          })
+          return
+        }
         const durationMs = Date.now() - run.startedAt
         const reply = {
           ...responseMessage,
@@ -2696,6 +2927,13 @@ export async function startTurn({
           .run()
 
         const turnStatus = failure ? "failed" : isAborted ? "stopped" : "completed"
+        if (failure) {
+          finalizeRunDelivery(run, { status: "failed", error: failure })
+        } else if (isAborted) {
+          finalizeRunDelivery(run, { status: "cancelled", reason: "Turn stopped" })
+        } else {
+          finalizeRunDelivery(run, { status: "settled" })
+        }
         db.insert(turns)
           .values({
             // Shares the run's id, so a routine's history can find it
@@ -2816,14 +3054,46 @@ export async function startTurn({
         }
       } catch (error) {
         if (!run.batchReplaced) {
-          publish(run, { type: "error", errorText: describeError(error) })
+          const detail = describeError(error)
+          publish(run, { type: "error", errorText: detail })
+          finalizeRunDelivery(
+            run,
+            run.controller.signal.aborted
+              ? { status: "cancelled", reason: "Turn stopped" }
+              : { status: "failed", error: detail }
+          )
+        } else {
+          finalizeRunDelivery(run, {
+            status: "cancelled",
+            reason: "Replaced by pre-text batch",
+          })
         }
       } finally {
+        if (run.batchReplaced) {
+          finalizeRunDelivery(run, {
+            status: "cancelled",
+            reason: "Replaced by pre-text batch",
+          })
+        } else if (run.controller.signal.aborted) {
+          finalizeRunDelivery(run, { status: "cancelled", reason: "Turn stopped" })
+        } else if (failure) {
+          finalizeRunDelivery(run, { status: "failed", error: failure })
+        } else {
+          finalizeRunDelivery(run, { status: "settled" })
+        }
         settleSteers(run)
         finish(run)
       }
     })()
   } catch (error) {
+    finalizeRunDelivery(
+      run,
+      run.batchReplaced
+        ? { status: "cancelled", reason: "Replaced by pre-text batch" }
+        : run.controller.signal.aborted
+          ? { status: "cancelled", reason: "Turn stopped" }
+          : { status: "failed", error: describeError(error) }
+    )
     settleSteers(run)
     finish(run)
     throw error
@@ -2850,15 +3120,39 @@ export function permissionFallbackNote(agent: Pick<Agent, "id" | "name">) {
   return `This version of Claude Code doesn't support auto permissions, so ${agent.name} is running in Ask mode. Update Claude Code to fix this.`
 }
 
-export function harnessSystemPrompt(agent: Agent, query?: string) {
+export function harnessSystemPrompt(
+  agent: Agent,
+  query?: string,
+  options?: { threadId?: string; hasMcpTool?: boolean }
+) {
   return [
     `You are ${agent.name}, ${agent.role}.`,
     agent.instructions?.trim(),
     memoryPrompt(agent.id, undefined, query ? { query } : undefined),
+    options?.threadId
+      ? historyRecallPrompt({
+          threadId: options.threadId,
+          hasMcpTool: options.hasMcpTool ?? true,
+        })
+      : null,
     ghostFormattingPrompt(),
   ]
     .filter(Boolean)
     .join("\n\n")
+}
+
+function resolveHistoryMcpConfigPath(
+  harness: HarnessId,
+  threadId: string,
+  agentId: string
+): string | null {
+  if (harness !== "claude") return null
+  try {
+    return writeHistoryMcpConfig({ threadId, agentId })
+  } catch (error) {
+    console.error("[xiryn] history-mcp: failed to write config:", error)
+    return null
+  }
 }
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -2894,6 +3188,7 @@ function startHarnessRun({
   agent,
   harness,
   prompt,
+  rawPrompt,
   images,
   externalSessionId,
   href,
@@ -2903,11 +3198,13 @@ function startHarnessRun({
   batch,
   routine,
   pendingBatch,
+  deliveryId = null,
 }: {
   threadId: string
   agent: Agent
   harness: HarnessSpec
   prompt: string
+  rawPrompt?: string
   images?: HarnessImage[]
   externalSessionId: string | null
   href: string
@@ -2917,8 +3214,15 @@ function startHarnessRun({
   batch: XirynMessage[]
   routine?: { id: string; name: string }
   pendingBatch?: PendingBatch
+  deliveryId?: string | null
 }): Run {
   const model = harnessSpecString(harness)
+  const rawTurnPrompt = rawPrompt ?? prompt
+  const mcpConfigPath = resolveHistoryMcpConfigPath(harness.harness, threadId, agent.id)
+  const harnessSystem = harnessSystemPrompt(agent, rawTurnPrompt, {
+    threadId,
+    hasMcpTool: Boolean(mcpConfigPath),
+  })
   const worker = getWorkerByThreadId(threadId)
   if (worker && worker.status !== "working")
     updateWorker(worker.id, { status: "working" })
@@ -2928,6 +3232,7 @@ function startHarnessRun({
     channel,
     routine,
     initialExternalSessionId: externalSessionId,
+    deliveryId,
   })
   run.harness = harness.harness
   handoffPendingBatch(threadId, run, pendingBatch)
@@ -2966,11 +3271,26 @@ function startHarnessRun({
     activeSessionId = sessionId
     if (lingeringEntry) lingeringEntry.sessionId = sessionId
     db.update(threads)
-      .set({ externalSessionId: sessionId })
+      .set({
+        externalSessionId: sessionId,
+        externalSessionHarness: harness.harness,
+      })
       .where(eq(threads.id, threadId))
       .run()
     if (worker) updateWorker(worker.id, { externalSessionId: sessionId })
     onSessionReady?.()
+  }
+  const clearSession = () => {
+    activeSessionId = null
+    if (lingeringEntry) lingeringEntry.sessionId = null
+    db.update(threads)
+      .set({
+        externalSessionId: null,
+        externalSessionHarness: null,
+      })
+      .where(eq(threads.id, threadId))
+      .run()
+    if (worker) updateWorker(worker.id, { externalSessionId: null })
   }
 
   void (async () => {
@@ -3204,7 +3524,10 @@ function startHarnessRun({
             prompt: steer.text,
             images: steerHarnessImages(steer.images ?? []),
             systemPrompt: [
-              harnessSystemPrompt(agent, steer.text),
+              harnessSystemPrompt(agent, steer.text, {
+                threadId,
+                hasMcpTool: Boolean(mcpConfigPath),
+              }),
               SIDE_REPLY_SYSTEM_NOTE,
               turnNote,
             ]
@@ -3214,6 +3537,7 @@ function startHarnessRun({
             forkSession: true,
             effort,
             permissionMode: agent.permissionMode,
+            mcpConfigPath,
             cwd: worker?.cwd,
             signal: sideController.signal,
             inputIdleMs: 0,
@@ -3543,6 +3867,10 @@ function startHarnessRun({
       try {
         if (targetRun.batchReplaced) {
           if (targetTextId) publish(targetRun, { type: "text-end", id: targetTextId })
+          finalizeRunDelivery(targetRun, {
+            status: "cancelled",
+            reason: "Replaced by pre-text batch",
+          })
           return
         }
         if (targetTextId) publish(targetRun, { type: "text-end", id: targetTextId })
@@ -3618,6 +3946,13 @@ function startHarnessRun({
           })
           .run()
 
+        if (turnFailure) {
+          finalizeRunDelivery(targetRun, { status: "failed", error: turnFailure })
+        } else if (aborted) {
+          finalizeRunDelivery(targetRun, { status: "cancelled", reason: "Turn stopped" })
+        } else {
+          finalizeRunDelivery(targetRun, { status: "settled" })
+        }
         if (worker) {
           finishWorker(worker.id, {
             status: code === 0 && !turnFailure ? "finished" : "failed",
@@ -3645,6 +3980,16 @@ function startHarnessRun({
       } catch (error) {
         console.error("[xiryn] harness turn: saving failed:", error)
       } finally {
+        finalizeRunDelivery(
+          targetRun,
+          targetRun.batchReplaced
+            ? { status: "cancelled", reason: "Replaced by pre-text batch" }
+            : turnFailure
+              ? { status: "failed", error: turnFailure }
+              : aborted
+                ? { status: "cancelled", reason: "Turn stopped" }
+                : { status: "settled" }
+        )
         settleSteers(targetRun)
         finish(targetRun)
       }
@@ -3670,6 +4015,7 @@ function startHarnessRun({
         channel: warmInput.channel,
         routine: warmInput.routine,
         initialExternalSessionId: activeSessionId,
+        deliveryId: warmInput.deliveryId ?? null,
       })
       warmRun.harness = harness.harness
       const warmMessageId = nanoid()
@@ -3790,78 +4136,128 @@ function startHarnessRun({
         finalize()
       }
     }
-    try {
-      const result = await runHarnessTurn({
-        harness: harness.harness,
-        model: harness.model,
-        prompt,
-        images,
-        systemPrompt: harnessSystemPrompt(agent, prompt),
-        externalSessionId,
-        effort,
-        permissionMode: agent.permissionMode,
-        cwd: worker?.cwd,
-        signal: processController.signal,
-        nextMessage,
-        inputIdleMs: claudeInputIdleMs(),
-        onSteerReady,
-        onSteerRead,
-        onText,
-        onTool: claude ? (name) => mainTools.push(name) : undefined,
-        onSessionId: keepSession,
-        onResult: (_text, eventUsage) => {
-          if (eventUsage && activeTurn && !activeTurn.settled) {
-            activeTurn.usage = sumHarnessUsage(activeTurn.usage, eventUsage)
-          }
-        },
-        onSettled,
-        onProcessReady: (controls) => {
-          processControls = controls
-        },
-        onPermissionFallback: () => {
-          permissionFallback = true
-        },
-        onImageStart: (imagePrompt) => {
-          const state = ensureActiveTurn()
-          if (!state) return
-          if (state.postImageText === null) {
-            state.postImageText = ""
-            if (state.textId) publish(state.run, { type: "text-end", id: state.textId })
-            state.textId = null
-          }
-          if (state.forming) return
-          state.forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
-          publishForming(state.run, state.forming.id, {
-            prompt: state.forming.prompt,
-            status: "forming",
-          })
-        },
-        onImage: (source) => {
-          const state = ensureActiveTurn()
-          if (!state) return
-          const image = registerGeneratedImage(source)
-          if (!image) return
-          state.capturedSources.add(source)
-          // Land the picture in the forming card first, so it isn't shown twice
-          if (state.forming) {
+    const executeAttempt = async (
+      attemptPrompt: string,
+      attemptSessionId: string | null
+    ) => {
+      failure = null
+      exitCode = 1
+      usage = null
+      try {
+        const result = await runHarnessTurn({
+          harness: harness.harness,
+          model: harness.model,
+          prompt: attemptPrompt,
+          images,
+          systemPrompt: harnessSystem,
+          externalSessionId: attemptSessionId,
+          effort,
+          permissionMode: agent.permissionMode,
+          mcpConfigPath,
+          cwd: worker?.cwd,
+          signal: processController.signal,
+          nextMessage,
+          inputIdleMs: claudeInputIdleMs(),
+          onSteerReady,
+          onSteerRead,
+          onText,
+          onTool: claude ? (name) => mainTools.push(name) : undefined,
+          onSessionId: keepSession,
+          onResult: (_text, eventUsage) => {
+            if (eventUsage && activeTurn && !activeTurn.settled) {
+              activeTurn.usage = sumHarnessUsage(activeTurn.usage, eventUsage)
+            }
+          },
+          onSettled,
+          onProcessReady: (controls) => {
+            processControls = controls
+          },
+          onPermissionFallback: () => {
+            permissionFallback = true
+          },
+          onImageStart: (imagePrompt) => {
+            const state = ensureActiveTurn()
+            if (!state) return
+            if (state.postImageText === null) {
+              state.postImageText = ""
+              if (state.textId) publish(state.run, { type: "text-end", id: state.textId })
+              state.textId = null
+            }
+            if (state.forming) return
+            state.forming = { id: nanoid(), ...(imagePrompt && { prompt: imagePrompt }) }
             publishForming(state.run, state.forming.id, {
               prompt: state.forming.prompt,
-              status: "done",
+              status: "forming",
+            })
+          },
+          onImage: (source) => {
+            const state = ensureActiveTurn()
+            if (!state) return
+            const image = registerGeneratedImage(source)
+            if (!image) return
+            state.capturedSources.add(source)
+            // Land the picture in the forming card first, so it isn't shown twice
+            if (state.forming) {
+              publishForming(state.run, state.forming.id, {
+                prompt: state.forming.prompt,
+                status: "done",
+                url: image.url,
+              })
+              state.forming = null
+            }
+            const part = { type: "file" as const, ...image }
+            state.imageParts.push(part)
+            publish(state.run, {
+              type: "file",
+              mediaType: image.mediaType,
               url: image.url,
             })
-            state.forming = null
-          }
-          const part = { type: "file" as const, ...image }
-          state.imageParts.push(part)
-          publish(state.run, { type: "file", mediaType: image.mediaType, url: image.url })
-        },
+          },
+        })
+        exitCode = result.exitCode
+        failure = result.error
+        usage = result.usage ?? null
+        if (result.permissionFallback) permissionFallback = true
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    await executeAttempt(prompt, externalSessionId)
+
+    const shouldRetryAfterResumeFailure =
+      Boolean(externalSessionId) &&
+      !currentTurn.settled &&
+      !currentRun.batchReplaced &&
+      !currentRun.controller.signal.aborted &&
+      !processController.signal.aborted &&
+      !currentRun.hasText &&
+      !currentTurn.preImageText &&
+      currentTurn.postImageText === null &&
+      currentTurn.imageParts.length === 0 &&
+      (Boolean(failure) || exitCode !== 0) &&
+      isResumeFailureError(failure)
+
+    if (shouldRetryAfterResumeFailure) {
+      console.error(
+        `[xiryn] harness: --resume failed for thread=${threadId} harness=${harness.harness}; clearing session and retrying with handoff`
+      )
+      if (lingeringEntry && lingeringHarnesses().get(threadId) === lingeringEntry) {
+        lingeringHarnesses().delete(threadId)
+      }
+      lingeringEntry = null
+      processControls = null
+      rawPushSteer = null
+      currentRun.pushSteer = undefined
+      currentRun.pushAnsweredNote = undefined
+      currentRun.initialExternalSessionId = null
+      clearSession()
+      const retryHandoff = buildHandoffPacket(threadId, {
+        excludeMessageIds: batch.map((m) => m.id),
+        reason: "resume_failed",
       })
-      exitCode = result.exitCode
-      failure = result.error
-      usage = result.usage ?? null
-      if (result.permissionFallback) permissionFallback = true
-    } catch (error) {
-      failure = error instanceof Error ? error.message : String(error)
+      const retryPrompt = prependHandoffToPrompt(retryHandoff, rawTurnPrompt)
+      await executeAttempt(retryPrompt, null)
     }
     mainEnded = true
     clearAllSideReplyTimers()

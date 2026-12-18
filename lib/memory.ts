@@ -1,13 +1,20 @@
 import { and, eq } from "drizzle-orm"
 
 import { db, type DB } from "@/db"
-import { memories, memoryInputSchema, type Memory, type MemoryOrigin } from "@/db/schema"
+import {
+  memories,
+  memoryInputSchema,
+  type Memory,
+  type MemoryOrigin,
+  type MemoryTier,
+} from "@/db/schema"
 
 export type InsertBotMemoryInput = {
   agentId: string
   content: string
   origin?: MemoryOrigin
   sourceMessageId?: string | null
+  tier?: MemoryTier
 }
 
 export function insertBotMemory(input: InsertBotMemoryInput, database: DB = db): Memory {
@@ -20,6 +27,7 @@ export function insertBotMemory(input: InsertBotMemoryInput, database: DB = db):
       content: data.content,
       origin: input.origin ?? "bot",
       sourceMessageId: input.sourceMessageId ?? null,
+      tier: input.tier ?? "essential",
     })
     .returning()
     .get()
@@ -28,6 +36,7 @@ export function insertBotMemory(input: InsertBotMemoryInput, database: DB = db):
 export type UpdateMemoryOptions = {
   agentId?: string
   sourceMessageId?: string | null
+  tier?: MemoryTier
 }
 
 export function updateMemoryContent(
@@ -50,6 +59,7 @@ export function updateMemoryContent(
     ...(options.sourceMessageId !== undefined
       ? { sourceMessageId: options.sourceMessageId }
       : {}),
+    ...(options.tier !== undefined ? { tier: options.tier } : {}),
   }
   return database.update(memories).set(set).where(where).returning().get() ?? null
 }

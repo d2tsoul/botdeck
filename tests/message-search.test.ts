@@ -428,6 +428,24 @@ describe("migration 0021_message_search", () => {
           original_thread_id text,
           created_at integer NOT NULL
         );
+        CREATE TABLE memories (
+          id text PRIMARY KEY NOT NULL,
+          agent_id text,
+          scope text DEFAULT 'bot' NOT NULL,
+          content text NOT NULL,
+          origin text DEFAULT 'bot' NOT NULL,
+          source_message_id text,
+          created_at integer NOT NULL
+        );
+        CREATE TABLE threads (
+          id text PRIMARY KEY NOT NULL,
+          agent_id text,
+          squad_id text,
+          title text,
+          preview text,
+          active_at integer NOT NULL,
+          created_at integer NOT NULL
+        );
       `)
       sqlite
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")

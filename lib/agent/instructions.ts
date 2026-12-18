@@ -11,6 +11,7 @@ import {
   type Memory,
   type Squad,
 } from "@/db/schema"
+import { botAgentsMdPromptSection } from "@/lib/agent/bot-workspace"
 
 // The system prompt is assembled fresh for every turn (and again when a
 // squad delegates), so edits to an agent and new memories apply at once.
@@ -71,13 +72,23 @@ function estimateMemoryTokens(line: string): number {
   return Math.ceil(line.length / 4)
 }
 
-// Merges bot and shared memories, ranks by relevance to `query` then recency,
-// and greedily packs them into MEMORY_TOKEN_BUDGET.
+function safeBotAgentsMdSection(agentId: string, dataDir?: string): string | null {
+  try {
+    return botAgentsMdPromptSection(agentId, dataDir)
+  } catch {
+    return null
+  }
+}
+
+// Merges bot and shared memories, prioritizes essential notes (leaving
+// searchable notes for on-demand `memory_search` unless `includeSearchable`
+// is set), ranks by relevance to `query` then recency, and greedily packs
+// them into MEMORY_TOKEN_BUDGET.
 export function selectMemories(
   agentId: string | null,
   database: DB = db,
-  options?: { query?: string }
-): { selected: Memory[]; dropped: number } {
+  options?: { query?: string; includeSearchable?: boolean }
+): { selected: Memory[]; dropped: number; searchableCount: number } {
   const botRows = agentId
     ? listMemoriesWithRowId(
         and(eq(memories.scope, "bot"), eq(memories.agentId, agentId)),
@@ -87,9 +98,13 @@ export function selectMemories(
   const sharedRows = listMemoriesWithRowId(eq(memories.scope, "shared"), database)
   const combined = [...botRows, ...sharedRows]
 
+  const essentialRows = combined.filter(({ note }) => note.tier !== "searchable")
+  const searchableRows = combined.filter(({ note }) => note.tier === "searchable")
+  const candidates = options?.includeSearchable ? combined : essentialRows
+
   const queryWords = options?.query ? extractWords(options.query) : new Set<string>()
 
-  const ranked = combined
+  const ranked = candidates
     .map(({ note, rowid }) => {
       let score = 0
       if (queryWords.size > 0) {
@@ -107,6 +122,9 @@ export function selectMemories(
       }
     })
     .sort((a, b) => {
+      const aEssential = a.note.tier !== "searchable" ? 1 : 0
+      const bEssential = b.note.tier !== "searchable" ? 1 : 0
+      if (bEssential !== aEssential) return bEssential - aEssential
       if (b.score !== a.score) return b.score - a.score
       const timeDiff = b.note.createdAt.getTime() - a.note.createdAt.getTime()
       if (timeDiff !== 0) return timeDiff
@@ -114,14 +132,20 @@ export function selectMemories(
     })
 
   const selected: Memory[] = []
+  const selectedIds = new Set<string>()
   let usedTokens = 0
   for (const item of ranked) {
     if (usedTokens + item.tokens > MEMORY_TOKEN_BUDGET) continue
     selected.push(item.note)
+    selectedIds.add(item.note.id)
     usedTokens += item.tokens
   }
 
-  return { selected, dropped: ranked.length - selected.length }
+  const searchableCount = options?.includeSearchable
+    ? searchableRows.filter(({ note }) => !selectedIds.has(note.id)).length
+    : searchableRows.length
+
+  return { selected, dropped: ranked.length - selected.length, searchableCount }
 }
 
 // Both memory levels, for SDK and CLI harness turns alike. Kept only in
@@ -129,9 +153,13 @@ export function selectMemories(
 export function memoryPrompt(
   agentId: string,
   database: DB = db,
-  options?: { query?: string }
+  options?: { query?: string; includeSearchable?: boolean; dataDir?: string }
 ) {
-  const { selected, dropped } = selectMemories(agentId, database, options)
+  const { selected, dropped, searchableCount } = selectMemories(
+    agentId,
+    database,
+    options
+  )
   const botLines = selected.filter((note) => note.scope === "bot").map(formatMemoryLine)
   const sharedLines = selected
     .filter((note) => note.scope === "shared")
@@ -144,6 +172,12 @@ export function memoryPrompt(
   const sharedBlock =
     sharedLines.length > 0 ? sharedLines.join("\n") : "Shared memory is empty."
 
+  const searchableLine =
+    searchableCount > 0
+      ? `(${searchableCount} older searchable ${searchableCount === 1 ? "memory" : "memories"} can be recalled on demand with \`memory_search\`.)`
+      : null
+  const agentsMdSection = safeBotAgentsMdSection(agentId, options?.dataDir)
+
   return [
     `# Memory
 These are the notes saved so far. They are already loaded — no tool call needed to read them.
@@ -155,6 +189,8 @@ ${botBlock}
 ## Shared memory (seen by every bot in this app)
 ${sharedBlock}`,
     dropped > 0 ? `(${dropped} less relevant notes are not shown.)` : null,
+    searchableLine,
+    agentsMdSection,
   ]
     .filter(Boolean)
     .join("\n\n")
@@ -284,7 +320,8 @@ ${[
       ? "- **Web through your browser.** There are no web search tools (Firecrawl isn't configured), so search and read pages with Chromium on your desktop, or `curl` from the shell for plain pages and APIs."
       : "- **No web access.** Firecrawl is not configured; work from what you know and say when something may be out of date.",
   "- **Tasks & Issues.** Use `issue_create`, `issue_list`, and `issue_update` to add or update tasks in Ghost's Issues tab whenever the person asks to track work.",
-  '- **Memory.** Notes you save with `memory_write` persist across every thread you are part of; pass `scope: "shared"` for facts every bot in this app should know. Remove stale ones with `memory_forget`.',
+  '- **Memory.** Notes you save with `memory_write` persist across every thread you are part of; pass `scope: "shared"` for facts every bot in this app should know. Use `memory_search` to recall older searchable memories on demand, and remove stale ones with `memory_forget`.',
+  "- **Conversation history.** Use `history_search` and `history_read` to verify exact earlier messages, decisions, or turns that may have been compacted out of active context.",
 ].join("\n")}`,
 
     `${memoryPrompt(agent.id)}

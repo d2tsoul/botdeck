@@ -507,6 +507,10 @@ describe.skipIf(process.platform === "win32")(
         "main turn to start"
       )
       steerRun(threadId, "use tabs", "s-fast")
+      await waitFor(
+        () => stub.mainStdinLines().some((l) => l.includes("s-fast")),
+        "main to receive s-fast on stdin"
+      )
       // Release main right away so it echoes s-fast well before 1000 ms
       stub.release("main")
       await run.ended

@@ -1,0 +1,16 @@
+{
+  "name": "ghost-chat-server",
+  "version": "1.0.0",
+  "description": "Lightweight self-hosted chat relay server for Ghost (chat relay only — no AI models or keys ever stored on the server)",
+  "type": "module",
+  "private": true,
+  "main": "server.mjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "dependencies": {}
+}

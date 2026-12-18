@@ -13,6 +13,7 @@ import {
   type Agent,
   type MessageRow,
 } from "@/db/schema"
+import { botAgentsMdPromptSection } from "@/lib/agent/bot-workspace"
 import { selectMemories } from "@/lib/agent/instructions"
 import { isCompacted, isThreadDivider } from "@/lib/one-chat"
 
@@ -201,6 +202,18 @@ export function computeThreadContext(
   const { selected: selectedNotes } = selectMemories(agent?.id ?? null, database)
   for (const note of selectedNotes) {
     breakdown.memory += estimateTokens(note.content) + 6
+  }
+
+  // Per-bot workspace AGENTS.md notes, when present
+  if (agent?.id) {
+    try {
+      const agentsMd = botAgentsMdPromptSection(agent.id)
+      if (agentsMd) {
+        breakdown.memory += estimateTokens(agentsMd)
+      }
+    } catch {
+      // Ignore invalid agentId or unreadable workspace file
+    }
   }
 
   // Thread messages: chat, files, tools, and any inline system messages

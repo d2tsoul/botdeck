@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: ghost-chat-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DATA_DIR
+        value: /data
+      - key: BOOTSTRAP_SECRET
+        generateValue: true
+    disk:
+      name: chat-data
+      mountPath: /data
+      sizeGB: 5

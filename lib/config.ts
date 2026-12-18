@@ -51,6 +51,10 @@ const integrationSettings = {
   "telegram.pairCode": { env: null, internal: true },
   // JSON: which agent/squad and thread Telegram messages go to
   "telegram.target": { env: null, internal: true },
+  // Optional self-hosted Ghost Chat Relay (empty by default; local-first)
+  "chatRelay.serverUrl": { env: "CHAT_RELAY_URL" },
+  "chatRelay.token": { env: "CHAT_RELAY_TOKEN", secret: true },
+  "chatRelay.roomIds": { env: "CHAT_RELAY_ROOM_IDS" },
   // First-run setup screen: "done" or "skipped"; unset opens it on a fresh profile
   "onboarding.setup": { env: null, internal: true },
 } satisfies Record<string, SettingDef>

@@ -476,6 +476,9 @@ describe("steering persistence across restarts", () => {
       sqlite.exec(
         "CREATE TABLE messages (id text PRIMARY KEY NOT NULL, thread_id text NOT NULL, role text NOT NULL, parts text NOT NULL, metadata text, original_thread_id text, created_at integer NOT NULL)"
       )
+      sqlite.exec(
+        "CREATE TABLE threads (id text PRIMARY KEY NOT NULL, agent_id text, squad_id text, title text, preview text, active_at integer NOT NULL, created_at integer NOT NULL)"
+      )
       sqlite
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run("0016_turn_context", 1797900000000)

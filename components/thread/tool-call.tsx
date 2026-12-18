@@ -114,6 +114,17 @@ const META: Record<string, Meta> = {
   },
   memory_write: { icon: BrainIcon, label: "remember", summary: (i) => str(i.note) },
   memory_forget: { icon: EraserIcon, label: "forget", summary: (i) => str(i.id) },
+  memory_search: { icon: BrainIcon, label: "recall", summary: (i) => str(i.query) },
+  history_search: {
+    icon: SearchIcon,
+    label: "search history",
+    summary: (i) => str(i.query),
+  },
+  history_read: {
+    icon: FileTextIcon,
+    label: "read history",
+    summary: (i) => str(i.aroundMessageId) || str(i.threadId) || "recent turns",
+  },
   routine_create: {
     icon: AlarmClockIcon,
     label: "schedule",

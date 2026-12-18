@@ -91,11 +91,12 @@ describe("local API token file", () => {
     expect(tokens.isLocalApiToken(next)).toBe(true)
   })
 
-  it("only allowlists the issues, workers and milestones APIs", () => {
+  it("only allowlists the issues, workers, milestones and history APIs", () => {
     expect(tokens.LOCAL_API_PREFIXES).toEqual([
       "/api/issues",
       "/api/workers",
       "/api/milestones",
+      "/api/history",
     ])
     expect(tokens.isLocalApiPath("/api/issues")).toBe(true)
     expect(tokens.isLocalApiPath("/api/issues/abc")).toBe(true)
@@ -104,6 +105,10 @@ describe("local API token file", () => {
     expect(tokens.isLocalApiPath("/api/milestones/abc")).toBe(true)
     expect(tokens.isLocalApiPath("/api/milestonesx")).toBe(false)
     expect(tokens.isLocalApiPath("/api/milestone")).toBe(false)
+    expect(tokens.isLocalApiPath("/api/history")).toBe(true)
+    expect(tokens.isLocalApiPath("/api/history/search")).toBe(true)
+    expect(tokens.isLocalApiPath("/api/history/read")).toBe(true)
+    expect(tokens.isLocalApiPath("/api/historyx")).toBe(false)
     expect(tokens.isLocalApiPath("/settings")).toBe(false)
   })
 })

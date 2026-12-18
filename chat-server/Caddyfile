@@ -1,0 +1,7 @@
+{$CHAT_DOMAIN:localhost} {
+  encode zstd gzip
+  reverse_proxy chat-server:8080 {
+    header_up X-Forwarded-Proto {scheme}
+    header_up X-Forwarded-Host {host}
+  }
+}

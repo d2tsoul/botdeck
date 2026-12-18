@@ -74,6 +74,8 @@ export type HarnessArgsInput = {
   effort?: EffortLevel | null
   // claude only; agy always runs in its own auto mode
   permissionMode?: ClaudePermissionMode | null
+  // claude only: optional path to a JSON file passed via `--mcp-config`
+  mcpConfigPath?: string | null
   // Pictures on the person's message, as absolute paths
   images?: HarnessImage[]
   // agy only: run in persistent stream-json stdin mode (one NDJSON message per
@@ -111,6 +113,7 @@ export function buildHarnessArgs({
   model,
   effort,
   permissionMode,
+  mcpConfigPath,
   images,
   streamInput,
 }: HarnessArgsInput): string[] {
@@ -175,6 +178,8 @@ export function buildHarnessArgs({
     effort && isEffortLevel(effort) ? effort : DEFAULT_CLAUDE_EFFORT
   )
   if (system) args.push("--append-system-prompt", system)
+  const mcpConfig = mcpConfigPath?.trim()
+  if (mcpConfig) args.push("--mcp-config", mcpConfig)
   return args
 }
 

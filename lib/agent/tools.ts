@@ -8,6 +8,7 @@ import {
   issues,
   memories,
   MEMORY_SCOPES,
+  MEMORY_TIERS,
   routines,
   routineScheduleSchema,
   squads,
@@ -16,6 +17,15 @@ import {
   type Issue,
   type Routine,
 } from "@/db/schema"
+import {
+  HISTORY_READ_MAX_CHARS,
+  HISTORY_READ_MAX_LIMIT,
+  HISTORY_READ_MAX_WINDOW,
+  HISTORY_SEARCH_MAX_LIMIT,
+  historyRead,
+  historySearch,
+} from "@/lib/agent/history"
+import { searchMemories } from "@/lib/agent/memory-distill"
 import {
   createIssue,
   emitIssueChanged,
@@ -533,13 +543,137 @@ export function createVaultTools(env: ToolEnv) {
   }
 }
 
+/* ──────────────────────────── history ─────────────────────────── */
+
+export function createHistoryTools(env: ToolEnv, database: DB = db) {
+  return {
+    history_search: tool({
+      description:
+        'Search past chat messages using full-text search to locate earlier turns, exact wording, or prior decisions. Defaults to the current thread; pass scope "agent" to search across all threads for this bot.',
+      inputSchema: z.object({
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .max(500)
+          .describe("Keywords or phrase to search for in past messages"),
+        scope: z
+          .enum(["thread", "agent"])
+          .optional()
+          .describe(
+            '"thread" (default): search only this thread. "agent": search across all threads for this bot.'
+          ),
+        threadId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Optional specific thread id to search"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(HISTORY_SEARCH_MAX_LIMIT)
+          .optional()
+          .describe("Maximum number of hits to return (default 10, max 50)"),
+      }),
+      execute: async ({ query, scope, threadId, limit }) => {
+        const scopedInput = threadId
+          ? { query, threadId, limit }
+          : scope === "agent"
+            ? { query, agentId: env.current().id, limit }
+            : { query, threadId: env.threadId, limit }
+        return {
+          query,
+          results: historySearch(scopedInput, database),
+        }
+      },
+    }),
+
+    history_read: tool({
+      description:
+        "Read exact chronological messages from a thread (including turns that were compacted out of active context), either around a specific aroundMessageId or by offset and limit.",
+      inputSchema: z.object({
+        threadId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Thread id to read from (defaults to the current thread)"),
+        aroundMessageId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Message id to center the returned window around"),
+        before: z
+          .number()
+          .int()
+          .min(0)
+          .max(HISTORY_READ_MAX_WINDOW)
+          .optional()
+          .describe("Messages to include before aroundMessageId (default 5)"),
+        after: z
+          .number()
+          .int()
+          .min(0)
+          .max(HISTORY_READ_MAX_WINDOW)
+          .optional()
+          .describe("Messages to include after aroundMessageId (default 5)"),
+        offset: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            "Starting index when paging (negative counts from the end, default 0)"
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(HISTORY_READ_MAX_LIMIT)
+          .optional()
+          .describe("Maximum number of messages to return when paging (default 20)"),
+        maxChars: z
+          .number()
+          .int()
+          .min(1)
+          .max(HISTORY_READ_MAX_CHARS)
+          .optional()
+          .describe("Maximum total characters of message text to return (default 24000)"),
+      }),
+      execute: async ({
+        threadId,
+        aroundMessageId,
+        before,
+        after,
+        offset,
+        limit,
+        maxChars,
+      }) =>
+        historyRead(
+          {
+            threadId: threadId ?? env.threadId,
+            aroundMessageId,
+            before,
+            after,
+            offset,
+            limit,
+            maxChars,
+          },
+          database
+        ),
+    }),
+  }
+}
+
 /* ──────────────────────────── memory ──────────────────────────── */
 
-export function createMemoryTools(env: ToolEnv) {
+export function createMemoryTools(env: ToolEnv, database: DB = db) {
   return {
     memory_write: tool({
       description:
-        "Save a durable note to your long-term memory. It will be in front of you in every future conversation, in every thread. Use it for facts about the person, their projects, preferences, decisions and standing instructions — and whenever they ask you to remember something.",
+        "Save a durable note to your long-term memory. Essential notes stay in front of you in every future conversation, in every thread; searchable notes stay indexed for on-demand recall via memory_search.",
       inputSchema: z.object({
         note: z
           .string()
@@ -554,15 +688,22 @@ export function createMemoryTools(env: ToolEnv) {
           .describe(
             '"bot" (default): private to you, across all your threads. "shared": seen by every bot in this app.'
           ),
+        tier: z
+          .enum(MEMORY_TIERS)
+          .optional()
+          .describe(
+            '"essential" (default): always loaded into your prompt. "searchable": stored for on-demand recall via memory_search.'
+          ),
       }),
-      execute: async ({ note, scope }) => {
-        const [row] = db
+      execute: async ({ note, scope, tier }) => {
+        const [row] = database
           .insert(memories)
           .values({
             agentId: scope === "shared" ? null : env.current().id,
             scope,
             content: note.trim(),
             origin: "bot",
+            tier: tier ?? "essential",
             sourceMessageId: env.sourceMessageId ?? null,
           })
           .returning({ id: memories.id })
@@ -578,7 +719,7 @@ export function createMemoryTools(env: ToolEnv) {
         id: z.string().describe("The note's id, shown in your memory"),
       }),
       execute: async ({ id }) => {
-        const removed = db
+        const removed = database
           .delete(memories)
           .where(
             and(
@@ -595,6 +736,49 @@ export function createMemoryTools(env: ToolEnv) {
         return { forgotten: id }
       },
     }),
+
+    memory_search: tool({
+      description:
+        "Search your long-term memories (including older searchable notes not loaded into the default prompt) as well as shared memories.",
+      inputSchema: z.object({
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .max(500)
+          .describe("Keywords or phrase to search for in saved memories"),
+        includeShared: z
+          .boolean()
+          .optional()
+          .describe("Include shared memories visible to all bots (default true)"),
+        tiers: z
+          .array(z.enum(MEMORY_TIERS))
+          .optional()
+          .describe('Memory tiers to search (defaults to ["searchable", "essential"])'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("Maximum number of memory hits to return (default 10)"),
+      }),
+      execute: async ({ query, includeShared, tiers, limit }) => ({
+        query,
+        results: searchMemories(
+          {
+            agentId: env.current().id,
+            query,
+            includeShared,
+            tiers,
+            limit,
+          },
+          database
+        ),
+      }),
+    }),
+
+    ...createHistoryTools(env, database),
   }
 }
 
@@ -963,11 +1147,35 @@ export function createIssueTools(env: ToolEnv, database: DB = db) {
   }
 }
 
+/* ────────────────────────── tool bundle ───────────────────────── */
+
+export function agentTools(
+  env: ToolEnv,
+  options?: {
+    workstation?: boolean
+    web?: boolean
+    routine?: boolean
+    database?: DB
+  }
+) {
+  const database = options?.database ?? db
+  return {
+    ...(options?.workstation
+      ? { ...createWorkstationTools(env), ...createVaultTools(env) }
+      : {}),
+    ...createMemoryTools(env, database),
+    ...(options?.web ? createWebTools() : {}),
+    ...(options?.routine ? {} : createRoutineTools(env)),
+    ...createIssueTools(env, database),
+  }
+}
+
 /* ───────────────────────────── types ──────────────────────────── */
 
 export type XirynTools = ReturnType<typeof createWorkstationTools> &
   ReturnType<typeof createVaultTools> &
   ReturnType<typeof createMemoryTools> &
+  ReturnType<typeof createHistoryTools> &
   ReturnType<typeof createWebTools> &
   ReturnType<typeof createRoutineTools> &
   ReturnType<typeof createIssueTools> &

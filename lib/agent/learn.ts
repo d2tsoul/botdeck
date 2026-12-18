@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm"
 import { z } from "zod"
 
 import { db, type DB } from "@/db"
-import { memories, memoryInputSchema } from "@/db/schema"
+import { memories, MEMORY_TIERS, memoryInputSchema, type MemoryTier } from "@/db/schema"
 import type { MemorySavedData } from "@/lib/agent/tools"
 import { emit, type XirynEvent } from "@/lib/events"
 import { insertBotMemory, updateMemoryContent } from "@/lib/memory"
@@ -149,6 +149,7 @@ export type ExistingMemorySummary = {
 export type ExtractedMemoryItem = {
   content: string
   replaces?: string
+  tier?: MemoryTier
 }
 
 const learnResponseSchema = z.object({
@@ -156,6 +157,7 @@ const learnResponseSchema = z.object({
     z.object({
       content: z.string(),
       replaces: z.string().optional(),
+      tier: z.enum(MEMORY_TIERS).optional(),
     })
   ),
 })
@@ -179,7 +181,7 @@ export function buildLearnPrompt({
     `Extract at most ${MAX_LEARN_ITEMS_PER_TURN} durable facts worth remembering about the owner from this exchange: preferences, projects, background, decisions, or standing instructions.`,
     "Skip greetings, one-off tasks, temporary details, and anything that looks like a secret, password, token, key, or payment card.",
     'Skip anything already covered by existing memories. If a new fact updates or replaces an existing memory, set "replaces" to that memory\'s id.',
-    'Reply with JSON only in the form {"items":[{"content":string,"replaces"?:string}]}. Use {"items":[]} if nothing should be saved.',
+    'Reply with JSON only in the form {"items":[{"content":string,"replaces"?:string,"tier"?:"essential"|"searchable"}]}. Omit "tier" or use "essential" for core facts; use "searchable" for secondary details. Use {"items":[]} if nothing should be saved.',
     "",
     "Existing memories:",
     existingBlock,
@@ -284,7 +286,11 @@ export async function learnFromTurn(
         row = updateMemoryContent(
           replaceId,
           content,
-          { agentId: input.agentId, sourceMessageId: input.sourceMessageId },
+          {
+            agentId: input.agentId,
+            sourceMessageId: input.sourceMessageId,
+            ...(candidate.tier !== undefined ? { tier: candidate.tier } : {}),
+          },
           database
         )
         if (row) {
@@ -302,6 +308,7 @@ export async function learnFromTurn(
             content,
             origin: "bot",
             sourceMessageId: input.sourceMessageId,
+            tier: candidate.tier ?? "essential",
           },
           database
         )

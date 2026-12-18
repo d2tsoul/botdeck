@@ -81,6 +81,8 @@ export const squadMembers = sqliteTable(
 
 /* ───────────────────────────── threads ──────────────────────────── */
 
+export const HARNESS_IDS = ["claude", "agy"] as const
+
 // A conversation with one agent (agentId) or with a squad (squadId)
 export const threads = sqliteTable(
   "threads",
@@ -92,6 +94,8 @@ export const threads = sqliteTable(
     preview: text(),
     // Native `claude` / `agy` session UUID, for `--resume`
     externalSessionId: text("external_session_id"),
+    // Which CLI harness owns `externalSessionId`
+    externalSessionHarness: text("external_session_harness", { enum: HARNESS_IDS }),
     // Swiped away from the Threads list; null while active
     archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
     // Set once this thread's messages were merged into its owner's one chat
@@ -182,6 +186,9 @@ export type MemoryScope = (typeof MEMORY_SCOPES)[number]
 export const MEMORY_ORIGINS = ["bot", "owner"] as const
 export type MemoryOrigin = (typeof MEMORY_ORIGINS)[number]
 
+export const MEMORY_TIERS = ["essential", "searchable"] as const
+export type MemoryTier = (typeof MEMORY_TIERS)[number]
+
 export const memories = sqliteTable(
   "memories",
   {
@@ -191,11 +198,13 @@ export const memories = sqliteTable(
     content: text().notNull(),
     sourceMessageId: text().references(() => messages.id, { onDelete: "set null" }),
     origin: text({ enum: MEMORY_ORIGINS }).notNull().default("bot"),
+    tier: text({ enum: MEMORY_TIERS }).notNull().default("essential"),
     createdAt: timestamp(),
   },
   (t) => [
     index("memories_agent_idx").on(t.agentId, t.createdAt),
     index("memories_scope_idx").on(t.scope, t.createdAt),
+    index("memories_tier_idx").on(t.agentId, t.tier, t.createdAt),
   ]
 )
 
@@ -228,6 +237,50 @@ export const turns = sqliteTable(
     createdAt: timestamp(),
   },
   (t) => [index("turns_created_idx").on(t.createdAt)]
+)
+
+/* ──────────────────────── turn deliveries ───────────────────────── */
+
+export const TURN_DELIVERY_STATUSES = [
+  "queued",
+  "running",
+  "settled",
+  "failed",
+  "cancelled",
+] as const
+export type TurnDeliveryStatus = (typeof TURN_DELIVERY_STATUSES)[number]
+
+export type TurnDeliveryPayload = {
+  userMessage: Record<string, unknown>
+  channel: "web" | "telegram"
+  href?: string | null
+  requestedModel?: string | null
+  effort?: string | null
+  routine?: string | null
+}
+
+// Crash-safe FIFO delivery queue & BootRecovery ledger for user turns
+export const turnDeliveries = sqliteTable(
+  "turn_deliveries",
+  {
+    id: id(),
+    threadId: text()
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    agentId: text().references(() => agents.id, { onDelete: "set null" }),
+    userMessageId: text().notNull(),
+    payload: text({ mode: "json" }).notNull().$type<TurnDeliveryPayload>(),
+    status: text({ enum: TURN_DELIVERY_STATUSES }).notNull().default("queued"),
+    attempts: integer().notNull().default(0),
+    error: text(),
+    createdAt: timestamp(),
+    startedAt: integer({ mode: "timestamp_ms" }),
+    finishedAt: integer({ mode: "timestamp_ms" }),
+  },
+  (t) => [
+    index("turn_deliveries_thread_status_idx").on(t.threadId, t.status, t.createdAt),
+    index("turn_deliveries_status_idx").on(t.status, t.createdAt),
+  ]
 )
 
 /* ──────────────────────────── routines ──────────────────────────── */
@@ -463,7 +516,6 @@ export const issueEvents = sqliteTable(
 
 /* ──────────────────────────── workers ───────────────────────────── */
 
-export const HARNESS_IDS = ["claude", "agy"] as const
 export const WORKER_STATUSES = ["working", "finished", "failed"] as const
 // Who runs the worker: Ghost itself, or the orchestrator outside Ghost
 export const WORKER_SOURCES = ["ghost", "orchestrator"] as const
@@ -650,6 +702,7 @@ export type SquadInput = z.infer<typeof squadInputSchema>
 export type Thread = typeof threads.$inferSelect
 export type Memory = typeof memories.$inferSelect
 export type Turn = typeof turns.$inferSelect
+export type TurnDelivery = typeof turnDeliveries.$inferSelect
 export type Routine = typeof routines.$inferSelect
 export type RoutineRun = typeof routineRuns.$inferSelect
 export type RoutineInput = z.infer<typeof routineInputSchema>

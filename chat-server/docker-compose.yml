@@ -1,0 +1,34 @@
+services:
+  chat-server:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      DATA_DIR: "/data"
+      PUBLIC_URL: "${PUBLIC_URL:-https://chat.example.com}"
+      BOOTSTRAP_SECRET: "${BOOTSTRAP_SECRET:-}"
+    volumes:
+      - chat_data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - chat-server
+    environment:
+      CHAT_DOMAIN: "${CHAT_DOMAIN:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  chat_data:
+  caddy_data:
+  caddy_config:

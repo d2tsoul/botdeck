@@ -7,9 +7,25 @@ export async function register() {
   connect()
 
   // Recover any steering messages that were pending when the server stopped
-  const { recoverSteers } = await import("./lib/agent/runtime")
+  const { recoverSteers, recoverTurnDeliveriesOnBoot } =
+    await import("./lib/agent/runtime")
   await recoverSteers().catch((error) =>
     console.error("[xiryn] steering: recovery failed:", error)
+  )
+
+  // Reconcile interrupted turn deliveries and replay any queued turns
+  void recoverTurnDeliveriesOnBoot().catch((error) =>
+    console.error("[xiryn] deliveries: boot recovery failed:", error)
+  )
+
+  // Periodically deduplicate/demote bot memories and sync per-bot AGENTS.md
+  const { startMemoryDistiller } = await import("./lib/agent/memory-distill")
+  startMemoryDistiller()
+
+  // Connect to the self-hosted chat relay if configured (no-op otherwise)
+  const { syncChatRelay } = await import("./lib/chat-relay/bridge")
+  void syncChatRelay().catch((error) =>
+    console.error("[xiryn] chat-relay: boot sync failed:", error)
   )
 
   // The link that opens Xiryn in the person's browser (lib/browser-key.ts).
