@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useWorkspace } from "@/components/workspace/context"
 import type {
   RelayBot,
   RelayInvite,
@@ -34,11 +35,13 @@ import type {
   RelayServerEvent,
   RelayUser,
 } from "@/lib/chat-relay/client"
-import type {
-  ChatRelayRoomMessagesPayload,
-  ChatRelayStatusPayload,
+import {
+  toBotHandle,
+  type ChatRelayRoomMessagesPayload,
+  type ChatRelayStatusPayload,
 } from "@/lib/chat-relay/invite-url"
 import { cn } from "@/lib/utils"
+import type { NavAgent } from "@/queries/workspace"
 
 /* ─────────────────────────── Constants & Types ─────────────────────────── */
 
@@ -58,6 +61,7 @@ type MentionCandidate = {
   handle: string
   displayName: string
   glyph?: string
+  avatarUrl?: string | null
   subtitle?: string
 }
 
@@ -75,6 +79,9 @@ const GROUP_WINDOW_MS = 3 * 60 * 1000
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
 const TYPING_TTL_MS = 8_000
 const NEAR_BOTTOM_PX = 120
+const RELAY_MEDIA_ID_RE = /^med_[a-f0-9]+$/
+const RELAY_MEDIA_PATH_RE = /^\/api\/media\/(med_[a-f0-9]+)$/
+const PROXY_MEDIA_PATH_RE = /^\/api\/chat-relay\/media\/med_[a-f0-9]+$/
 
 const MONTHS = [
   "Jan",
@@ -299,6 +306,88 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function resolveRelayAvatarUrl(
+  avatarUrl?: string | null,
+  avatarMediaId?: string | null
+): string | null {
+  const cleanMediaId = avatarMediaId?.trim() ?? ""
+  if (RELAY_MEDIA_ID_RE.test(cleanMediaId)) {
+    return `/api/chat-relay/media/${encodeURIComponent(cleanMediaId)}`
+  }
+
+  const cleanUrl = avatarUrl?.trim() ?? ""
+  if (!cleanUrl) return null
+
+  const relayPathMatch = cleanUrl.match(RELAY_MEDIA_PATH_RE)
+  if (relayPathMatch) {
+    return `/api/chat-relay/media/${encodeURIComponent(relayPathMatch[1])}`
+  }
+
+  if (PROXY_MEDIA_PATH_RE.test(cleanUrl)) {
+    return cleanUrl
+  }
+
+  if (/^https?:\/\//i.test(cleanUrl)) {
+    try {
+      const parsed = new URL(cleanUrl)
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.toString()
+      }
+    } catch {
+      return null
+    }
+  }
+
+  return null
+}
+
+function resolveBotAvatarUrl(
+  bot: RelayBot | undefined,
+  me: RelayUser | null,
+  localAgents: readonly NavAgent[]
+): string | null {
+  if (!bot) return null
+  const synced = resolveRelayAvatarUrl(bot.avatarUrl, bot.avatarMediaId)
+  if (synced) return synced
+
+  if (me && bot.ownerUserId === me.id && localAgents.length > 0) {
+    const lowerHandle = bot.handle.toLowerCase()
+    const lowerName = bot.displayName.trim().toLowerCase()
+    const match =
+      localAgents.find((agent) => toBotHandle(agent.name, agent.id) === lowerHandle) ??
+      (bot.glyph
+        ? localAgents.find((agent) => agent.glyph && agent.glyph === bot.glyph)
+        : undefined) ??
+      localAgents.find((agent) => agent.name.trim().toLowerCase() === lowerName)
+    if (match?.avatarUrl?.trim()) {
+      return match.avatarUrl.trim()
+    }
+  }
+
+  return null
+}
+
+function BotCircleAvatar({
+  name,
+  seed,
+  avatarUrl,
+  className,
+}: {
+  name: string
+  seed: string
+  avatarUrl?: string | null
+  className?: string
+}) {
+  return (
+    <BotProfileAvatar
+      name={name}
+      avatarUrl={avatarUrl}
+      fallback={<Glyph seed={seed} className="size-full rounded-full ring-0" />}
+      className={cn("rounded-full", className)}
+    />
+  )
+}
+
 /* ──────────────────────── Rich Text & Code Blocks ──────────────────────── */
 
 type TextBlock =
@@ -352,7 +441,7 @@ function CodeBlockCard({ lang, content }: { lang: string; content: string }) {
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-[var(--track)] bg-[#141416] text-left">
+    <div className="my-2 overflow-hidden rounded-xl border border-[var(--track)] bg-[var(--sidebar)] text-left">
       <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-1.5">
         <span className="font-mono text-[11px] text-[var(--ink-muted)]">
           {lang || "code"}
@@ -375,7 +464,7 @@ function CodeBlockCard({ lang, content }: { lang: string; content: string }) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[13px] leading-relaxed text-[#E6E6E8]">
+      <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[13px] leading-relaxed text-[var(--paper)]">
         <code>{content}</code>
       </pre>
     </div>
@@ -404,7 +493,7 @@ function renderInlineMentionsAndBold(
     const token = match[0]
     if (allowBold && token.startsWith("**") && token.endsWith("**")) {
       parts.push(
-        <strong key={`${keyPrefix}-b-${idx}`} className="font-medium text-[#F2F2F3]">
+        <strong key={`${keyPrefix}-b-${idx}`} className="font-medium text-[var(--ink)]">
           {token.slice(2, -2)}
         </strong>
       )
@@ -417,8 +506,8 @@ function renderInlineMentionsAndBold(
           className={cn(
             "inline-block rounded-[6px] px-1 py-px font-medium",
             known
-              ? "bg-white/12 text-[#F2F2F3] ring-1 ring-white/10"
-              : "bg-white/[0.07] text-[#E6E6E8]"
+              ? "bg-[var(--ink)]/12 text-[var(--ink)] ring-1 ring-[var(--ink)]/10"
+              : "bg-[var(--ink)]/[0.07] text-[var(--ink-2)]"
           )}
         >
           {token}
@@ -452,8 +541,8 @@ function renderInlineFormatted(
         <code
           key={`code-${i}`}
           className={cn(
-            "rounded-[6px] px-[0.38em] py-[0.1em] font-mono text-[0.88em] text-[#F2F2F3]",
-            options.isOwn ? "bg-black/30" : "bg-[#1A1A1D]"
+            "rounded-[6px] px-[0.38em] py-[0.1em] font-mono text-[0.88em] text-[var(--ink)]",
+            options.isOwn ? "bg-[var(--ground)]/35" : "bg-[var(--surface)]"
           )}
         >
           {chunk.slice(1, -1)}
@@ -546,6 +635,7 @@ function RoomMessageRow({
   message,
   me,
   bot,
+  botAvatarUrl,
   member,
   groupPosition,
   divider,
@@ -555,6 +645,7 @@ function RoomMessageRow({
   message: RelayMessage
   me: RelayUser | null
   bot: RelayBot | undefined
+  botAvatarUrl: string | null
   member: RelayRoomMember | undefined
   groupPosition: MessageGroupPosition
   divider: Date | null
@@ -563,15 +654,19 @@ function RoomMessageRow({
 }) {
   const isBot = message.senderType === "bot"
   const isOwn = !isBot && me !== null && message.senderId === me.id
-  const isGroupStart = groupPosition === "single" || groupPosition === "first"
+  const isGroupEnd = groupPosition === "single" || groupPosition === "last"
   const isGroupedContinuation = groupPosition === "middle" || groupPosition === "last"
   const timeLabel = formatClockTime(message.createdAt)
   const hasCodeBlock = message.text.includes("```")
+  const senderLabel = isBot
+    ? bot?.displayName || message.senderName
+    : member?.displayName || message.senderName
+  const humanAvatarUrl = !isBot ? resolveRelayAvatarUrl(member?.avatarUrl) : null
 
   return (
     <>
       {divider && (
-        <div className="py-2 text-center text-[12px] text-[#9A9AA0] select-none">
+        <div className="py-2 text-center text-[12px] text-[var(--ink-muted)] select-none">
           {formatTimeDivider(divider)}
         </div>
       )}
@@ -587,7 +682,7 @@ function RoomMessageRow({
         >
           <div
             className={cn(
-              "max-w-[75%] min-w-0 rounded-[22px] bg-[#303034] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3] sm:max-w-[70%]",
+              "max-w-[82%] min-w-0 rounded-[22px] bg-[var(--fill-active)] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] sm:max-w-[70%]",
               bubbleCornerClass("right", groupPosition)
             )}
           >
@@ -597,8 +692,8 @@ function RoomMessageRow({
               isOwn
             />
           </div>
-          {(groupPosition === "single" || groupPosition === "last") && (
-            <span className="mt-1 pr-2 text-[11px] text-[var(--ink-faint)] tabular-nums opacity-70 transition-opacity group-hover:opacity-100">
+          {isGroupEnd && (
+            <span className="mt-1 pr-1.5 text-[10px] leading-none text-[var(--ink-faint)] tabular-nums select-none">
               {timeLabel}
             </span>
           )}
@@ -608,76 +703,60 @@ function RoomMessageRow({
           data-testid={isBot ? "room-message-bot" : "room-message-human"}
           data-message-id={message.id}
           className={cn(
-            "group flex w-full items-start gap-2.5",
+            "group flex w-full justify-start",
             isGroupedContinuation ? "mt-1" : "mt-4 first:mt-0"
           )}
         >
-          <div className="w-7 shrink-0 pt-0.5">
-            {isGroupStart ? (
-              isBot ? (
-                <Glyph
-                  seed={bot?.glyph || message.senderId}
-                  title={bot?.displayName || message.senderName}
-                  className="size-7 rounded-[22%]"
-                />
-              ) : (
-                <BotProfileAvatar
-                  name={member?.displayName || message.senderName}
-                  className="size-7 text-[11px]"
-                />
-              )
-            ) : null}
-          </div>
-
-          <div className="flex min-w-0 flex-1 flex-col items-start">
-            {isGroupStart && (
-              <div className="mb-1 flex flex-wrap items-center gap-1.5 pl-1">
-                <span className="text-[12.5px] font-medium text-[var(--ink)]">
-                  {isBot
-                    ? bot?.displayName || message.senderName
-                    : member?.displayName || message.senderName}
-                </span>
-                {isBot && (
-                  <Badge
-                    variant="secondary"
-                    className="h-4 border border-[var(--track)] bg-[var(--fill)] px-1.5 text-[10px] font-medium text-[var(--ink-muted)]"
-                  >
-                    <BotIcon className="size-2.5" />
-                    Bot
-                  </Badge>
-                )}
-                {isBot && bot?.handle && (
+          <div
+            className={cn(
+              "grid min-w-0 grid-cols-[1.75rem_minmax(0,auto)] items-end gap-x-2",
+              hasCodeBlock ? "max-w-full sm:max-w-[88%]" : "max-w-[88%] sm:max-w-[78%]"
+            )}
+          >
+            <div className="col-start-1 row-start-1 flex items-end">
+              {isGroupEnd ? (
+                isBot && bot?.handle ? (
                   <button
                     type="button"
                     onClick={() => onMentionClick(bot.handle)}
-                    title={`Mention @${bot.handle}`}
-                    className="font-mono text-[11px] text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                    title={senderLabel}
+                    aria-label={`Mention @${bot.handle}`}
+                    className="rounded-full transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
                   >
-                    @{bot.handle}
+                    <BotCircleAvatar
+                      name={senderLabel}
+                      seed={bot.glyph || message.senderId}
+                      avatarUrl={botAvatarUrl}
+                      className="size-7 text-[11px]"
+                    />
                   </button>
-                )}
-                {!isBot && member?.handle && (
-                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                    @{member.handle}
-                  </span>
-                )}
-                <span className="text-[11px] text-[var(--ink-faint)] tabular-nums">
-                  {timeLabel}
-                </span>
-              </div>
-            )}
+                ) : isBot ? (
+                  <div title={senderLabel} className="flex">
+                    <BotCircleAvatar
+                      name={senderLabel}
+                      seed={bot?.glyph || message.senderId}
+                      avatarUrl={botAvatarUrl}
+                      className="size-7 text-[11px]"
+                    />
+                  </div>
+                ) : (
+                  <div title={senderLabel} className="flex">
+                    <BotProfileAvatar
+                      name={senderLabel}
+                      avatarUrl={humanAvatarUrl}
+                      className="size-7 rounded-full text-[11px]"
+                    />
+                  </div>
+                )
+              ) : null}
+            </div>
 
             <div
               className={cn(
-                "w-fit min-w-0 rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3]",
+                "col-start-2 row-start-1 w-fit max-w-full min-w-0 rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)]",
                 isBot
-                  ? cn(
-                      "bg-[var(--fill-strong)]",
-                      hasCodeBlock
-                        ? "max-w-full sm:max-w-[85%]"
-                        : "max-w-[82%] sm:max-w-[75%]"
-                    )
-                  : "max-w-[75%] border border-[var(--line)] bg-[#1F1F23] sm:max-w-[70%]",
+                  ? "bg-[var(--fill-strong)]"
+                  : "border border-[var(--line)] bg-[var(--raised)]",
                 bubbleCornerClass("left", groupPosition)
               )}
             >
@@ -687,6 +766,12 @@ function RoomMessageRow({
                 isBot={isBot}
               />
             </div>
+
+            {isGroupEnd && (
+              <span className="col-start-2 row-start-2 mt-1 justify-self-end pr-1.5 text-[10px] leading-none text-[var(--ink-faint)] tabular-nums select-none">
+                {timeLabel}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -701,6 +786,7 @@ export function RoomView({ roomId }: { roomId: string }) {
 }
 
 function RoomViewInner({ roomId }: { roomId: string }) {
+  const { nav } = useWorkspace()
   const [room, setRoom] = React.useState<RelayRoom | null>(null)
   const [me, setMe] = React.useState<RelayUser | null>(null)
   const [messages, setMessages] = React.useState<RelayMessage[]>([])
@@ -1215,6 +1301,14 @@ function RoomViewInner({ roomId }: { roomId: string }) {
 
   const roomBots = React.useMemo(() => room?.bots ?? [], [room?.bots])
 
+  const botAvatarById = React.useMemo(() => {
+    const map = new Map<string, string | null>()
+    for (const bot of roomBots) {
+      map.set(bot.id, resolveBotAvatarUrl(bot, me, nav.agents))
+    }
+    return map
+  }, [roomBots, me, nav.agents])
+
   /* ── Mention candidates & active `@` popup ── */
   const activeMention = React.useMemo(
     () => findActiveMention(text, cursor),
@@ -1236,6 +1330,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
         handle: bot.handle,
         displayName: bot.displayName,
         glyph: bot.glyph,
+        avatarUrl: botAvatarById.get(bot.id) ?? null,
         subtitle,
       }
     })
@@ -1246,10 +1341,11 @@ function RoomViewInner({ roomId }: { roomId: string }) {
         id: member.userId,
         handle: member.handle,
         displayName: member.displayName,
+        avatarUrl: resolveRelayAvatarUrl(member.avatarUrl),
         subtitle: onlineUsers.has(member.userId) ? "online" : "member",
       }))
     return [...bots, ...humans]
-  }, [roomBots, room?.members, membersById, me, onlineUsers])
+  }, [roomBots, botAvatarById, room?.members, membersById, me, onlineUsers])
 
   const filteredMentions = React.useMemo(() => {
     if (!activeMention) return []
@@ -1605,7 +1701,8 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                           <div className="relative shrink-0">
                             <BotProfileAvatar
                               name={member.displayName}
-                              className="size-7 text-[11px]"
+                              avatarUrl={resolveRelayAvatarUrl(member.avatarUrl)}
+                              className="size-7 rounded-full text-[11px]"
                             />
                             <span
                               aria-label={isOnline ? "Online" : "Offline"}
@@ -1672,9 +1769,11 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                             }}
                             className="flex w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface)]"
                           >
-                            <Glyph
+                            <BotCircleAvatar
+                              name={bot.displayName}
                               seed={bot.glyph || bot.id}
-                              className="size-7 shrink-0 rounded-[22%]"
+                              avatarUrl={botAvatarById.get(bot.id) ?? null}
+                              className="size-7 shrink-0 text-[11px]"
                             />
                             <div className="flex min-w-0 flex-1 flex-col">
                               <div className="flex items-center gap-1.5">
@@ -1904,9 +2003,11 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                             onClick={() => handleInsertMention(bot.handle)}
                             className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-2.5 py-1 font-mono text-[11.5px] text-[var(--ink-2)] ring-1 ring-[var(--track)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                           >
-                            <Glyph
+                            <BotCircleAvatar
+                              name={bot.displayName}
                               seed={bot.glyph || bot.id}
-                              className="size-3.5 rounded-[4px]"
+                              avatarUrl={botAvatarById.get(bot.id) ?? null}
+                              className="size-3.5 shrink-0 text-[9px]"
                             />
                             @{bot.handle}
                           </button>
@@ -1922,27 +2023,30 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                 </div>
               </div>
             ) : (
-              messages.map((message, index) => (
-                <RoomMessageRow
-                  key={message.id}
-                  message={message}
-                  me={me}
-                  bot={
-                    message.senderType === "bot"
-                      ? botsById.get(message.senderId)
-                      : undefined
-                  }
-                  member={
-                    message.senderType === "human"
-                      ? membersById.get(message.senderId)
-                      : undefined
-                  }
-                  groupPosition={messageMeta[index].groupPosition}
-                  divider={messageMeta[index].divider}
-                  highlightHandles={highlightHandles}
-                  onMentionClick={(handle) => handleInsertMention(handle)}
-                />
-              ))
+              messages.map((message, index) => {
+                const msgBot =
+                  message.senderType === "bot"
+                    ? botsById.get(message.senderId)
+                    : undefined
+                return (
+                  <RoomMessageRow
+                    key={message.id}
+                    message={message}
+                    me={me}
+                    bot={msgBot}
+                    botAvatarUrl={msgBot ? (botAvatarById.get(msgBot.id) ?? null) : null}
+                    member={
+                      message.senderType === "human"
+                        ? membersById.get(message.senderId)
+                        : undefined
+                    }
+                    groupPosition={messageMeta[index].groupPosition}
+                    divider={messageMeta[index].divider}
+                    highlightHandles={highlightHandles}
+                    onMentionClick={(handle) => handleInsertMention(handle)}
+                  />
+                )
+              })
             )}
           </div>
         </div>
@@ -2022,14 +2126,17 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                       )}
                     >
                       {candidate.kind === "bot" ? (
-                        <Glyph
+                        <BotCircleAvatar
+                          name={candidate.displayName}
                           seed={candidate.glyph || candidate.id}
-                          className="size-6 shrink-0 rounded-[22%]"
+                          avatarUrl={candidate.avatarUrl}
+                          className="size-6 shrink-0 text-[10px]"
                         />
                       ) : (
                         <BotProfileAvatar
                           name={candidate.displayName}
-                          className="size-6 shrink-0 text-[10px]"
+                          avatarUrl={candidate.avatarUrl}
+                          className="size-6 shrink-0 rounded-full text-[10px]"
                         />
                       )}
                       <div className="flex min-w-0 flex-1 flex-col">
@@ -2060,7 +2167,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               event.preventDefault()
               void handleSend()
             }}
-            className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
+            className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[var(--surface)] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
           >
             <textarea
               ref={textareaRef}
@@ -2151,11 +2258,13 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                       data-testid={`room-bot-chip-${bot.handle}`}
                       onClick={() => handleInsertMention(bot.handle)}
                       title={`Tag @${bot.handle} (${bot.displayName})`}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-[#222226] px-2.5 text-[12px] text-[var(--ink-2)] transition-colors hover:bg-[#272729] hover:text-[var(--ink)]"
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-[var(--fill)] px-2.5 text-[12px] text-[var(--ink-2)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                     >
-                      <Glyph
+                      <BotCircleAvatar
+                        name={bot.displayName}
                         seed={bot.glyph || bot.id}
-                        className="size-3.5 shrink-0 rounded-[4px]"
+                        avatarUrl={botAvatarById.get(bot.id) ?? null}
+                        className="size-3.5 shrink-0 text-[9px]"
                       />
                       <span className="font-mono text-[11.5px]">@{bot.handle}</span>
                     </button>

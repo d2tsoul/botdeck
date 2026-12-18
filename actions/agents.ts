@@ -18,6 +18,8 @@ import {
 } from "@/db/schema"
 import { greetingText } from "@/lib/agent/instructions"
 import { stopRunAndWait } from "@/lib/agent/runtime"
+import { syncLocalChatRelay } from "@/lib/chat-relay/local-sync"
+import { getSetting } from "@/lib/config"
 import { parseHarnessSpec } from "@/lib/harnesses/runner"
 import { engineSnapshot } from "@/lib/docker"
 import { ensureCanonicalAgentThread } from "@/lib/workers"
@@ -78,7 +80,12 @@ const harnessOf = (model: string | null) => parseHarnessSpec(model)?.harness ?? 
 export async function updateAgent(agentId: string, values: AgentInput) {
   const data = normalize(values)
   const before = db
-    .select({ model: agents.model })
+    .select({
+      model: agents.model,
+      name: agents.name,
+      glyph: agents.glyph,
+      avatarUrl: agents.avatarUrl,
+    })
     .from(agents)
     .where(eq(agents.id, agentId))
     .get()
@@ -99,6 +106,15 @@ export async function updateAgent(agentId: string, values: AgentInput) {
     }
     return row
   })
+  const relayProfileChanged =
+    before.name !== agent.name ||
+    before.glyph !== agent.glyph ||
+    (before.avatarUrl ?? null) !== (agent.avatarUrl ?? null)
+  if (relayProfileChanged && getSetting("chatRelay.enabled") === "1") {
+    void syncLocalChatRelay().catch((error) =>
+      console.error("[xiryn] chat-relay: agent profile sync failed:", error)
+    )
+  }
   revalidatePath("/", "layout")
   return agent
 }

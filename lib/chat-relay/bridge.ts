@@ -4,6 +4,7 @@ import { db } from "@/db"
 import { settings } from "@/db/schema"
 import {
   ChatRelayClient,
+  ChatRelayError,
   type RelayBot,
   type RelayMessage,
   type RelayServerEvent,
@@ -14,8 +15,22 @@ export type LocalRelayBot = {
   handle: string
   displayName: string
   glyph?: string
+  avatarUrl?: string | null
+  avatarMediaId?: string | null
   agentId?: string
 }
+
+export type BotAvatarUploader = (input: {
+  roomId: string
+  bot: LocalRelayBot
+  client: ChatRelayClient
+}) => Promise<string | null | undefined>
+
+export type BotAvatarInvalidator = (input: {
+  roomId: string
+  bot: LocalRelayBot
+  client: ChatRelayClient
+}) => void
 
 export type TriggerResolutionOptions = {
   roomBots?: Array<{ handle: string }>
@@ -53,6 +68,8 @@ export type ChatRelayBridgeOptions = {
   allowBotToBot?: boolean
   maxBotChainDepth?: number
   initialLastSeqByRoom?: Record<string, number>
+  uploadBotAvatar?: BotAvatarUploader
+  invalidateBotAvatar?: BotAvatarInvalidator
   onError?: (
     error: unknown,
     context: { roomId?: string; botHandle?: string; messageId?: string }
@@ -68,6 +85,8 @@ export type ChatRelayBridgeStatus = {
     id: string
     handle: string
     displayName: string
+    avatarMediaId?: string | null
+    avatarUrl?: string | null
   }>
   lastError: string | null
 }
@@ -166,6 +185,8 @@ export class ChatRelayBridge {
   private readonly allowBotToBot: boolean
   private readonly maxBotChainDepth: number
   private readonly initialLastSeqByRoom?: Record<string, number>
+  private readonly uploadBotAvatar?: BotAvatarUploader
+  private readonly invalidateBotAvatar?: BotAvatarInvalidator
   private readonly onError?: ChatRelayBridgeOptions["onError"]
 
   private running = false
@@ -187,7 +208,82 @@ export class ChatRelayBridge {
     this.allowBotToBot = options.allowBotToBot ?? false
     this.maxBotChainDepth = options.maxBotChainDepth ?? (this.allowBotToBot ? 1 : 0)
     this.initialLastSeqByRoom = options.initialLastSeqByRoom
+    this.uploadBotAvatar = options.uploadBotAvatar
+    this.invalidateBotAvatar = options.invalidateBotAvatar
     this.onError = options.onError
+  }
+
+  private async registerBotWithAvatar(
+    roomId: string,
+    bot: LocalRelayBot
+  ): Promise<RelayBot> {
+    let avatarMediaId: string | null | undefined = bot.avatarMediaId
+    let uploadedFromLocal = false
+
+    if (avatarMediaId === undefined) {
+      if (bot.avatarUrl === null) {
+        avatarMediaId = null
+      } else if (bot.avatarUrl && this.uploadBotAvatar) {
+        try {
+          avatarMediaId = await this.uploadBotAvatar({
+            roomId,
+            bot,
+            client: this.client,
+          })
+          uploadedFromLocal =
+            typeof avatarMediaId === "string" && avatarMediaId.length > 0
+        } catch (err) {
+          console.warn(
+            `[xiryn] chat-relay: failed to upload avatar for @${bot.handle}:`,
+            err instanceof Error ? err.message : err
+          )
+          avatarMediaId = undefined
+        }
+      }
+    }
+
+    try {
+      return await this.client.registerBot(roomId, {
+        handle: bot.handle,
+        displayName: bot.displayName,
+        glyph: bot.glyph ?? "",
+        avatarMediaId,
+      })
+    } catch (err) {
+      const isAvatarErr =
+        err instanceof ChatRelayError &&
+        err.status === 400 &&
+        /avatarMediaId/i.test(err.message)
+      if (!isAvatarErr || !uploadedFromLocal || !this.uploadBotAvatar) {
+        throw err
+      }
+
+      // Cached media ID may belong to a reset relay DB or another user: retry once fresh
+      this.invalidateBotAvatar?.({ roomId, bot, client: this.client })
+      try {
+        const freshMediaId = await this.uploadBotAvatar({
+          roomId,
+          bot,
+          client: this.client,
+        })
+        return await this.client.registerBot(roomId, {
+          handle: bot.handle,
+          displayName: bot.displayName,
+          glyph: bot.glyph ?? "",
+          avatarMediaId: freshMediaId ?? undefined,
+        })
+      } catch (retryErr) {
+        console.warn(
+          `[xiryn] chat-relay: registering @${bot.handle} without avatar:`,
+          retryErr instanceof Error ? retryErr.message : retryErr
+        )
+        return this.client.registerBot(roomId, {
+          handle: bot.handle,
+          displayName: bot.displayName,
+          glyph: bot.glyph ?? "",
+        })
+      }
+    }
   }
 
   async start(): Promise<void> {
@@ -196,21 +292,19 @@ export class ChatRelayBridge {
     this.lastError = null
 
     try {
-      // Register only public bot metadata (handle, displayName, glyph) — never keys or files.
+      // Register public bot metadata (handle, displayName, glyph, avatarMediaId) — never keys.
       for (const roomId of this.roomIds) {
         const registered: Array<LocalRelayBot & { id: string }> = []
         for (const bot of this.localBots) {
-          const remote: RelayBot = await this.client.registerBot(roomId, {
-            handle: bot.handle,
-            displayName: bot.displayName,
-            glyph: bot.glyph ?? "",
-          })
+          const remote: RelayBot = await this.registerBotWithAvatar(roomId, bot)
           registered.push({
             ...bot,
             id: remote.id,
             handle: remote.handle,
             displayName: remote.displayName,
             glyph: remote.glyph,
+            avatarMediaId: remote.avatarMediaId ?? null,
+            avatarUrl: remote.avatarUrl ?? bot.avatarUrl ?? null,
           })
         }
         this.registeredBotsByRoom.set(roomId, registered)
@@ -298,6 +392,8 @@ export class ChatRelayBridge {
           id: b.id,
           handle: b.handle,
           displayName: b.displayName,
+          avatarMediaId: b.avatarMediaId ?? null,
+          avatarUrl: b.avatarUrl ?? null,
         })
       }
     }
@@ -426,6 +522,8 @@ export type SyncChatRelayConfig = {
   allowBotToBot?: boolean
   maxBotChainDepth?: number
   isDirectBotRoom?: boolean
+  uploadBotAvatar?: BotAvatarUploader
+  invalidateBotAvatar?: BotAvatarInvalidator
   onError?: ChatRelayBridgeOptions["onError"]
 }
 
@@ -557,7 +655,12 @@ export async function syncChatRelay(
     tokenLen: token.length,
     tokenTail: token.slice(-6),
     roomIds: [...roomIds].sort(),
-    bots: localBots.map((b) => `${b.handle}:${b.displayName}:${b.glyph ?? ""}`).sort(),
+    bots: localBots
+      .map(
+        (b) =>
+          `${b.handle}:${b.displayName}:${b.glyph ?? ""}:${b.avatarUrl ?? ""}:${b.avatarMediaId ?? ""}`
+      )
+      .sort(),
     allowBotToBot: override?.allowBotToBot ?? false,
     maxBotChainDepth: override?.maxBotChainDepth ?? 0,
     isDirectBotRoom: override?.isDirectBotRoom ?? false,
@@ -578,6 +681,8 @@ export async function syncChatRelay(
     allowBotToBot: override?.allowBotToBot,
     maxBotChainDepth: override?.maxBotChainDepth,
     isDirectBotRoom: override?.isDirectBotRoom,
+    uploadBotAvatar: override?.uploadBotAvatar,
+    invalidateBotAvatar: override?.invalidateBotAvatar,
     onError: override?.onError,
   })
 

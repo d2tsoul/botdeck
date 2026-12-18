@@ -65,6 +65,7 @@ function mapUserRow(row) {
 }
 
 function mapBotRow(row) {
+  const avatarMediaId = row.avatar_media_id ?? null
   return {
     id: row.id,
     roomId: row.room_id,
@@ -72,6 +73,8 @@ function mapBotRow(row) {
     handle: row.handle,
     displayName: row.display_name,
     glyph: row.glyph,
+    avatarMediaId,
+    avatarUrl: avatarMediaId ? `/api/media/${avatarMediaId}` : null,
     createdAt: row.created_at,
   }
 }
@@ -181,6 +184,7 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
       handle TEXT NOT NULL,
       display_name TEXT NOT NULL,
       glyph TEXT NOT NULL DEFAULT '',
+      avatar_media_id TEXT,
       created_at INTEGER NOT NULL,
       UNIQUE (room_id, handle)
     );
@@ -213,6 +217,12 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
       created_at INTEGER NOT NULL
     );
   `)
+
+  // Migrate existing room_bots tables created before avatar_media_id existed
+  const botColumns = db.prepare("PRAGMA table_info(room_bots)").all()
+  if (!botColumns.some((col) => col.name === "avatar_media_id")) {
+    db.exec("ALTER TABLE room_bots ADD COLUMN avatar_media_id TEXT")
+  }
 
   function withTransaction(fn) {
     db.exec("BEGIN IMMEDIATE")
@@ -306,7 +316,7 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
 
     const botRows = db
       .prepare(
-        `SELECT id, room_id, owner_user_id, handle, display_name, glyph, created_at
+        `SELECT id, room_id, owner_user_id, handle, display_name, glyph, avatar_media_id, created_at
          FROM room_bots
          WHERE room_id = ?
          ORDER BY created_at ASC`
@@ -482,7 +492,41 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
     })
   }
 
-  function registerBot({ roomId, ownerUserId, handle, displayName, glyph = "" }) {
+  function resolveAvatarMediaId(roomId, avatarMediaId) {
+    if (avatarMediaId === undefined) return undefined
+    if (avatarMediaId === null || avatarMediaId === "") return null
+    if (typeof avatarMediaId !== "string") {
+      throw new StoreError(400, "avatarMediaId must be a string or null")
+    }
+    const cleanId = avatarMediaId.trim()
+    if (!cleanId) return null
+    if (!/^med_[a-f0-9]+$/.test(cleanId)) {
+      throw new StoreError(400, `Invalid avatarMediaId "${cleanId}"`)
+    }
+    const mediaRow = db
+      .prepare("SELECT room_id, media_type FROM media WHERE id = ?")
+      .get(cleanId)
+    if (!mediaRow || mediaRow.room_id !== roomId) {
+      throw new StoreError(400, `Invalid avatarMediaId "${cleanId}" for this room`)
+    }
+    if (
+      !String(mediaRow.media_type || "")
+        .toLowerCase()
+        .startsWith("image/")
+    ) {
+      throw new StoreError(400, "Bot avatar media must be an image")
+    }
+    return cleanId
+  }
+
+  function registerBot({
+    roomId,
+    ownerUserId,
+    handle,
+    displayName,
+    glyph = "",
+    avatarMediaId,
+  }) {
     if (!roomExists(roomId)) {
       throw new StoreError(404, "Room not found")
     }
@@ -494,6 +538,7 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
     const cleanGlyph = String(glyph ?? "")
       .trim()
       .slice(0, 64)
+    const resolvedAvatarMediaId = resolveAvatarMediaId(roomId, avatarMediaId)
 
     const existing = db
       .prepare("SELECT * FROM room_bots WHERE room_id = ? AND handle = ?")
@@ -506,11 +551,13 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
           `Bot handle "@${normalized}" is already registered by another member in this room`
         )
       }
-      db.prepare("UPDATE room_bots SET display_name = ?, glyph = ? WHERE id = ?").run(
-        cleanName,
-        cleanGlyph,
-        existing.id
-      )
+      const nextAvatarMediaId =
+        resolvedAvatarMediaId === undefined
+          ? (existing.avatar_media_id ?? null)
+          : resolvedAvatarMediaId
+      db.prepare(
+        "UPDATE room_bots SET display_name = ?, glyph = ?, avatar_media_id = ? WHERE id = ?"
+      ).run(cleanName, cleanGlyph, nextAvatarMediaId, existing.id)
       return mapBotRow(
         db.prepare("SELECT * FROM room_bots WHERE id = ?").get(existing.id)
       )
@@ -519,9 +566,18 @@ export function createStore(dataDir, { maxMediaBytes = 10 * 1024 * 1024 } = {}) 
     const id = generateId("bot")
     const now = Date.now()
     db.prepare(
-      `INSERT INTO room_bots (id, room_id, owner_user_id, handle, display_name, glyph, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, roomId, ownerUserId, normalized, cleanName, cleanGlyph, now)
+      `INSERT INTO room_bots (id, room_id, owner_user_id, handle, display_name, glyph, avatar_media_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      roomId,
+      ownerUserId,
+      normalized,
+      cleanName,
+      cleanGlyph,
+      resolvedAvatarMediaId ?? null,
+      now
+    )
 
     return mapBotRow(db.prepare("SELECT * FROM room_bots WHERE id = ?").get(id))
   }

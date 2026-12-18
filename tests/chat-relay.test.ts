@@ -575,4 +575,157 @@ describe("self-hosted chat server + Ghost relay client & bridge E2E", () => {
       status: 404,
     })
   })
+
+  it("persists, preserves, clears, and validates bot avatarMediaId and migrates legacy room_bots tables", async () => {
+    const srv = await startTempServer()
+    const owner = new ChatRelayClient({ serverUrl: srv.url, autoReconnect: false })
+    await owner.bootstrap({ handle: "alice", displayName: "Alice" })
+    const room = await owner.createRoom("Avatar Room")
+
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
+    ])
+    const uploadedAvatar = await owner.uploadMedia(room.id, {
+      filename: "sia.png",
+      mediaType: "image/png",
+      data: pngBytes,
+    })
+    const uploadedText = await owner.uploadMedia(room.id, {
+      filename: "note.txt",
+      mediaType: "text/plain",
+      data: new Uint8Array(Buffer.from("not an image")),
+    })
+
+    // Non-image rejected
+    await expect(
+      owner.registerBot(room.id, {
+        handle: "sia",
+        displayName: "Sia",
+        avatarMediaId: uploadedText.id,
+      })
+    ).rejects.toMatchObject({ status: 400 })
+
+    // Invalid ID rejected
+    await expect(
+      owner.registerBot(room.id, {
+        handle: "sia",
+        displayName: "Sia",
+        avatarMediaId: "bad-id",
+      })
+    ).rejects.toMatchObject({ status: 400 })
+
+    // Register with image avatar
+    const sia = await owner.registerBot(room.id, {
+      handle: "sia",
+      displayName: "Sia",
+      glyph: "sia-glyph",
+      avatarMediaId: uploadedAvatar.id,
+    })
+    expect(sia.avatarMediaId).toBe(uploadedAvatar.id)
+    expect(sia.avatarUrl).toBe(`/api/media/${uploadedAvatar.id}`)
+
+    // Omitting avatarMediaId preserves the stored avatar
+    const renamed = await owner.registerBot(room.id, {
+      handle: "sia",
+      displayName: "Sia Prime",
+      glyph: "sia-glyph",
+    })
+    expect(renamed.displayName).toBe("Sia Prime")
+    expect(renamed.avatarMediaId).toBe(uploadedAvatar.id)
+
+    // Passing null clears it
+    const cleared = await owner.registerBot(room.id, {
+      handle: "sia",
+      displayName: "Sia Prime",
+      glyph: "sia-glyph",
+      avatarMediaId: null,
+    })
+    expect(cleared.avatarMediaId).toBeNull()
+    expect(cleared.avatarUrl).toBeNull()
+
+    // Bridge uploads avatar and invalidates stale ID once on 400
+    let uploadCalls = 0
+    let invalidated = 0
+    const bridge = new ChatRelayBridge({
+      client: owner,
+      roomIds: [room.id],
+      localBots: [
+        {
+          handle: "sia",
+          displayName: "Sia",
+          glyph: "sia-glyph",
+          avatarUrl: "/api/media/uploads/sia.png",
+        },
+      ],
+      uploadBotAvatar: async () => {
+        uploadCalls += 1
+        return uploadCalls === 1 ? "med_0000000000000000" : uploadedAvatar.id
+      },
+      invalidateBotAvatar: () => {
+        invalidated += 1
+      },
+      runBot: async () => null,
+    })
+    cleanups.push(() => bridge.stop())
+    await bridge.start()
+    expect(uploadCalls).toBe(2)
+    expect(invalidated).toBe(1)
+    expect(bridge.getRegisteredBots(room.id)[0]?.avatarMediaId).toBe(uploadedAvatar.id)
+
+    // Legacy room_bots table without avatar_media_id migrates seamlessly
+    const { DatabaseSync } = await import("node:sqlite")
+    // @ts-expect-error -- plain ESM chat-server module, no type declarations
+    const { createStore } = await import("../chat-server/store.mjs")
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghost-relay-legacy-"))
+    cleanups.push(() => fs.rmSync(legacyDir, { recursive: true, force: true }))
+    const legacyDb = new DatabaseSync(path.join(legacyDir, "chat-relay.db"))
+    legacyDb.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE rooms (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE room_bots (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+        owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        glyph TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        UNIQUE (room_id, handle)
+      );
+    `)
+    legacyDb.close()
+
+    const migratedStore = createStore(legacyDir)
+    const ownerUser = migratedStore.createUser({
+      handle: "legacy",
+      displayName: "Legacy",
+      role: "owner",
+    }).user
+    const legacyRoom = migratedStore.createRoom({
+      name: "Old Room",
+      createdBy: ownerUser.id,
+    })
+    const legacyBot = migratedStore.registerBot({
+      roomId: legacyRoom.id,
+      ownerUserId: ownerUser.id,
+      handle: "sia",
+      displayName: "Sia",
+      glyph: "g",
+    })
+    expect(legacyBot.avatarMediaId).toBeNull()
+    expect(legacyBot.avatarUrl).toBeNull()
+    migratedStore.close()
+  })
 })

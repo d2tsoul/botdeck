@@ -221,6 +221,7 @@ function mapUserRow(row) {
 }
 
 function mapBotRow(row) {
+  const avatarMediaId = row.avatar_media_id ?? null
   return {
     id: row.id,
     roomId: row.room_id,
@@ -228,6 +229,8 @@ function mapBotRow(row) {
     handle: row.handle,
     displayName: row.display_name,
     glyph: row.glyph,
+    avatarMediaId,
+    avatarUrl: avatarMediaId ? `/api/media/${avatarMediaId}` : null,
     createdAt: Number(row.created_at),
   }
 }
@@ -458,10 +461,17 @@ export class ChatHub extends DurableObject {
         handle TEXT NOT NULL,
         display_name TEXT NOT NULL,
         glyph TEXT NOT NULL DEFAULT '',
+        avatar_media_id TEXT,
         created_at INTEGER NOT NULL,
         UNIQUE (room_id, handle)
       )
     `)
+
+    // Migrate existing bots tables created before avatar_media_id existed
+    const botColumns = this.sql.exec("PRAGMA table_info(bots)").toArray()
+    if (!botColumns.some((col) => col.name === "avatar_media_id")) {
+      this.sql.exec("ALTER TABLE bots ADD COLUMN avatar_media_id TEXT")
+    }
 
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS messages (
@@ -602,7 +612,7 @@ export class ChatHub extends DurableObject {
     )
 
     const botRows = this.sqlAll(
-      `SELECT id, room_id, owner_user_id, handle, display_name, glyph, created_at
+      `SELECT id, room_id, owner_user_id, handle, display_name, glyph, avatar_media_id, created_at
        FROM bots
        WHERE room_id = ?
        ORDER BY created_at ASC`,
@@ -798,7 +808,35 @@ export class ChatHub extends DurableObject {
     })
   }
 
-  registerBot({ roomId, ownerUserId, handle, displayName, glyph = "" }) {
+  resolveAvatarMediaId(roomId, avatarMediaId) {
+    if (avatarMediaId === undefined) return undefined
+    if (avatarMediaId === null || avatarMediaId === "") return null
+    if (typeof avatarMediaId !== "string") {
+      throw new RelayError(400, "avatarMediaId must be a string or null")
+    }
+    const cleanId = avatarMediaId.trim()
+    if (!cleanId) return null
+    if (!/^med_[a-f0-9]+$/.test(cleanId)) {
+      throw new RelayError(400, `Invalid avatarMediaId "${cleanId}"`)
+    }
+    const mediaRow = this.sqlGet(
+      "SELECT room_id, media_type FROM media WHERE id = ?",
+      cleanId
+    )
+    if (!mediaRow || mediaRow.room_id !== roomId) {
+      throw new RelayError(400, `Invalid avatarMediaId "${cleanId}" for this room`)
+    }
+    if (
+      !String(mediaRow.media_type || "")
+        .toLowerCase()
+        .startsWith("image/")
+    ) {
+      throw new RelayError(400, "Bot avatar media must be an image")
+    }
+    return cleanId
+  }
+
+  registerBot({ roomId, ownerUserId, handle, displayName, glyph = "", avatarMediaId }) {
     if (!this.roomExists(roomId)) {
       throw new RelayError(404, "Room not found")
     }
@@ -810,6 +848,7 @@ export class ChatHub extends DurableObject {
     const cleanGlyph = String(glyph ?? "")
       .trim()
       .slice(0, 64)
+    const resolvedAvatarMediaId = this.resolveAvatarMediaId(roomId, avatarMediaId)
 
     const existing = this.sqlGet(
       "SELECT * FROM bots WHERE room_id = ? AND handle = ?",
@@ -824,10 +863,15 @@ export class ChatHub extends DurableObject {
           `Bot handle "@${normalized}" is already registered by another member in this room`
         )
       }
+      const nextAvatarMediaId =
+        resolvedAvatarMediaId === undefined
+          ? (existing.avatar_media_id ?? null)
+          : resolvedAvatarMediaId
       this.sql.exec(
-        "UPDATE bots SET display_name = ?, glyph = ? WHERE id = ?",
+        "UPDATE bots SET display_name = ?, glyph = ?, avatar_media_id = ? WHERE id = ?",
         cleanName,
         cleanGlyph,
+        nextAvatarMediaId,
         existing.id
       )
       return mapBotRow(this.sqlGet("SELECT * FROM bots WHERE id = ?", existing.id))
@@ -836,14 +880,15 @@ export class ChatHub extends DurableObject {
     const id = generateId("bot")
     const now = Date.now()
     this.sql.exec(
-      `INSERT INTO bots (id, room_id, owner_user_id, handle, display_name, glyph, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO bots (id, room_id, owner_user_id, handle, display_name, glyph, avatar_media_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       roomId,
       ownerUserId,
       normalized,
       cleanName,
       cleanGlyph,
+      resolvedAvatarMediaId ?? null,
       now
     )
 
@@ -1516,6 +1561,7 @@ export class ChatHub extends DurableObject {
         handle: body.handle,
         displayName: body.displayName,
         glyph: body.glyph ?? "",
+        avatarMediaId: body.avatarMediaId,
       })
       this.broadcastToRoom(roomId, {
         type: "bot_registered",

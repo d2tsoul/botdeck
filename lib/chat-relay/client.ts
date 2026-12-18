@@ -5,6 +5,7 @@ export type RelayUser = {
   handle: string
   displayName: string
   role: RelayUserRole
+  avatarUrl?: string | null
   createdAt: number
 }
 
@@ -13,6 +14,7 @@ export type RelayRoomMember = {
   handle: string
   displayName: string
   role: RelayUserRole
+  avatarUrl?: string | null
   joinedAt: number
 }
 
@@ -23,6 +25,8 @@ export type RelayBot = {
   handle: string
   displayName: string
   glyph: string
+  avatarMediaId?: string | null
+  avatarUrl?: string | null
   createdAt: number
 }
 
@@ -394,18 +398,30 @@ export class ChatRelayClient {
 
   async registerBot(
     roomId: string,
-    bot: { handle: string; displayName: string; glyph?: string }
+    bot: {
+      handle: string
+      displayName: string
+      glyph?: string
+      avatarMediaId?: string | null
+    }
   ): Promise<RelayBot> {
+    const body: {
+      handle: string
+      displayName: string
+      glyph: string
+      avatarMediaId?: string | null
+    } = {
+      handle: bot.handle,
+      displayName: bot.displayName,
+      glyph: bot.glyph ?? "",
+    }
+    if (bot.avatarMediaId !== undefined) {
+      body.avatarMediaId = bot.avatarMediaId
+    }
     const res = await this.requestJson<{ bot: RelayBot }>(
       "POST",
       `/api/rooms/${encodeURIComponent(roomId)}/bots`,
-      {
-        body: {
-          handle: bot.handle,
-          displayName: bot.displayName,
-          glyph: bot.glyph ?? "",
-        },
-      }
+      { body }
     )
     return res.bot
   }

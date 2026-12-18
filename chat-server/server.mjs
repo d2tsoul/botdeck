@@ -545,6 +545,7 @@ export function createChatServer(options = {}) {
         handle: body.handle,
         displayName: body.displayName,
         glyph: body.glyph ?? "",
+        avatarMediaId: body.avatarMediaId,
       })
       broadcastToRoom(roomId, {
         type: "bot_registered",

@@ -56,6 +56,7 @@ const roomsRoute = await import("@/app/api/chat-relay/rooms/route")
 const roomMessagesRoute =
   await import("@/app/api/chat-relay/rooms/[roomId]/messages/route")
 const roomStreamRoute = await import("@/app/api/chat-relay/rooms/[roomId]/stream/route")
+const relayMediaRoute = await import("@/app/api/chat-relay/media/[mediaId]/route")
 
 const RELAY_ENV_KEYS = [
   "CHAT_RELAY_ENABLED",
@@ -597,5 +598,97 @@ describe("/api/chat-relay/rooms, messages & stream routes", () => {
     abortController.abort()
     const end = await reader.read()
     expect(end.done).toBe(true)
+  })
+
+  it("uploads local bot avatars during sync and proxies relay media safely without leaking token", async () => {
+    const srv = await startTempServer()
+    await chatRelayRoute.POST(
+      postJson("http://127.0.0.1:6796/api/chat-relay", {
+        action: "bootstrap",
+        serverUrl: srv.url,
+        handle: "alice",
+        displayName: "Alice",
+      })
+    )
+    const rawToken = getSetting("chatRelay.token")!
+
+    const uploadsDir = path.join(tempDir, "uploads")
+    fs.mkdirSync(uploadsDir, { recursive: true })
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5,
+    ])
+    fs.writeFileSync(path.join(uploadsDir, "sia-avatar.png"), pngBytes)
+
+    current
+      .conn!.db.insert(schema.agents)
+      .values({
+        name: "Sia",
+        role: "assistant",
+        glyph: "sia-glyph",
+        model: "openai:gpt-5-mini",
+        instructions: "Help.",
+        avatarUrl: "/api/media/uploads/sia-avatar.png",
+      })
+      .run()
+
+    const createRes = await chatRelayRoute.POST(
+      postJson("http://127.0.0.1:6796/api/chat-relay", {
+        action: "create-room",
+        name: "Avatar Sync Room",
+      })
+    )
+    expect(createRes.status).toBe(201)
+    const createJson = (await createRes.json()) as {
+      room: { id: string }
+      status: {
+        status: {
+          bots: Array<{
+            handle: string
+            avatarMediaId?: string | null
+            avatarUrl?: string | null
+          }>
+        }
+      }
+    }
+    const syncedBot = createJson.status.status.bots.find((b) => b.handle === "sia")
+    expect(syncedBot?.avatarMediaId).toMatch(/^med_[a-f0-9]+$/)
+    expect(syncedBot?.avatarUrl).toBe(`/api/media/${syncedBot!.avatarMediaId}`)
+
+    // Proxy serves image inline with nosniff and exact bytes
+    const proxyRes = await relayMediaRoute.GET(
+      new Request(
+        `http://127.0.0.1:6796/api/chat-relay/media/${syncedBot!.avatarMediaId}`
+      ),
+      { params: Promise.resolve({ mediaId: syncedBot!.avatarMediaId! }) }
+    )
+    expect(proxyRes.status).toBe(200)
+    expect(proxyRes.headers.get("content-type")).toBe("image/png")
+    expect(proxyRes.headers.get("content-disposition")).toContain("inline")
+    expect(proxyRes.headers.get("x-content-type-options")).toBe("nosniff")
+    const proxiedBytes = Buffer.from(await proxyRes.arrayBuffer())
+    expect(proxiedBytes.equals(pngBytes)).toBe(true)
+
+    // Invalid mediaId rejected with 400
+    const badRes = await relayMediaRoute.GET(
+      new Request("http://127.0.0.1:6796/api/chat-relay/media/not-valid"),
+      { params: Promise.resolve({ mediaId: "not-valid" }) }
+    )
+    expect(badRes.status).toBe(400)
+
+    // Non-image media forced to attachment + octet-stream, never leaking token
+    const client = new ChatRelayClient({ serverUrl: srv.url, token: rawToken })
+    const svg = await client.uploadMedia(createJson.room.id, {
+      filename: "x.svg",
+      mediaType: "image/svg+xml",
+      data: Buffer.from("<svg><script>alert(1)</script></svg>"),
+    })
+    const svgProxyRes = await relayMediaRoute.GET(
+      new Request(`http://127.0.0.1:6796/api/chat-relay/media/${svg.id}`),
+      { params: Promise.resolve({ mediaId: svg.id }) }
+    )
+    expect(svgProxyRes.status).toBe(200)
+    expect(svgProxyRes.headers.get("content-type")).toBe("application/octet-stream")
+    expect(svgProxyRes.headers.get("content-disposition")).toContain("attachment")
+    expect(await svgProxyRes.text()).not.toContain(rawToken)
   })
 })

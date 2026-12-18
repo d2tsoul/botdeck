@@ -17,6 +17,8 @@ export type ChatRelayBridgeStatusView = {
     id: string
     handle: string
     displayName: string
+    avatarMediaId?: string | null
+    avatarUrl?: string | null
   }>
   lastError: string | null
 }
@@ -163,6 +165,20 @@ export function parseInviteInput(
   }
 
   return { serverUrl: fallback, code: null }
+}
+
+export function toBotHandle(name: string, fallbackId: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  if (slug.length >= 2) return slug.slice(0, 32)
+  const fallback = fallbackId
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 32)
+  return fallback.length >= 2 ? fallback : `bot-${fallback || "1"}`
 }
 
 export function parseRoomIds(raw: string | undefined): string[] {
