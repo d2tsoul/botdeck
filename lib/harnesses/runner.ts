@@ -24,8 +24,14 @@ export type HarnessSpec = { harness: HarnessId; model?: string }
 export type HarnessStreamEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; delta: string }
+  // claude (`--include-partial-messages`): live token delta from stream_event
+  | { type: "text-delta"; delta: string }
   // claude: a tool_use block in an assistant line
   | { type: "tool"; name: string }
+  // claude (`--include-partial-messages`): a tool_use block starting live
+  | { type: "tool-start"; name: string }
+  // claude (`--include-partial-messages`): end of a streamed block or message
+  | { type: "step-end" }
   // claude: the turn's tokens, cost and context, when it reports them
   | { type: "result"; text: string; sessionId: string | null; usage?: HarnessUsage }
   | { type: "error"; message: string; usage?: HarnessUsage }
@@ -70,6 +76,9 @@ export type HarnessArgsInput = {
   permissionMode?: ClaudePermissionMode | null
   // Pictures on the person's message, as absolute paths
   images?: HarnessImage[]
+  // agy only: run in persistent stream-json stdin mode (one NDJSON message per
+  // turn) so the process stays warm across turns without cold-spawning
+  streamInput?: boolean
 }
 
 export type HarnessImage = { path: string; mediaType: string }
@@ -103,10 +112,25 @@ export function buildHarnessArgs({
   effort,
   permissionMode,
   images,
+  streamInput,
 }: HarnessArgsInput): string[] {
   const resolvedModel = model?.trim() || DEFAULT_HARNESS_MODELS[harness]
   const system = systemPrompt?.trim()
   if (harness === "agy") {
+    if (streamInput) {
+      const args = [
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--mode",
+        "auto",
+        "--dangerously-skip-permissions",
+      ]
+      if (externalSessionId) args.push("--resume", externalSessionId)
+      args.push("--model", resolveAgyModelForEffort(resolvedModel, effort))
+      return args
+    }
     const args = [
       "--output-format",
       "stream-json",
@@ -125,12 +149,15 @@ export function buildHarnessArgs({
   // The prompt goes in on stdin as stream-json (never as an argument, so a
   // prompt starting with `-` can't be read as a flag), and steering can
   // follow it in the same session. Each stdin message is echoed back once
-  // claude takes it in, which is when a steer counts as read
+  // claude takes it in, which is when a steer counts as read.
+  // `--include-partial-messages` streams live token & tool_use deltas instead
+  // of buffering an entire step.
   const args = [
     "-p",
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-partial-messages",
     "--input-format",
     "stream-json",
     "--replay-user-messages",
@@ -149,6 +176,23 @@ export function buildHarnessArgs({
   )
   if (system) args.push("--append-system-prompt", system)
   return args
+}
+
+// One user message for agy's persistent stream-json stdin mode
+export function agyStreamInputLine(
+  content: string,
+  images?: HarnessImage[],
+  systemPrompt?: string | null
+) {
+  const system = systemPrompt?.trim()
+  const fullPrompt = system ? `<system>\n${system}\n</system>\n\n${content}` : content
+  const attached = (images ?? [])
+    .map((image) => `\nAttached image: ${image.path}`)
+    .join("")
+  return `${JSON.stringify({
+    event: "user",
+    message: { content: fullPrompt + attached },
+  })}\n`
 }
 
 // One user message for claude's stream-json input; pictures go in as base64
@@ -418,6 +462,33 @@ export function parseHarnessStreamLine(
       return [{ type: "user-echo", text: textOfContent(content) }]
     }
 
+    // claude (`--include-partial-messages`): live Anthropic stream events
+    case "stream_event": {
+      if (harness !== "claude") return []
+      const inner = event.event as Json | undefined
+      if (!inner || typeof inner !== "object") return []
+      if (inner.type === "content_block_delta") {
+        const deltaObj = inner.delta as Json | undefined
+        if (deltaObj?.type === "text_delta") {
+          const delta = str(deltaObj.text)
+          return delta ? [{ type: "text-delta", delta }] : []
+        }
+        return []
+      }
+      if (inner.type === "content_block_start") {
+        const block = inner.content_block as Json | undefined
+        if (block?.type === "tool_use") {
+          const name = str(block.name)?.trim()
+          return name ? [{ type: "tool-start", name }] : []
+        }
+        return []
+      }
+      if (inner.type === "content_block_stop" || inner.type === "message_stop") {
+        return [{ type: "step-end" }]
+      }
+      return []
+    }
+
     // claude: {"type":"assistant","message":{"content":[{"type":"text",…},{"type":"tool_use","name":…}]}}
     case "assistant": {
       const message = event.message as Json | undefined
@@ -495,9 +566,16 @@ function candidateDirs(): string[] {
   ]
 }
 
-// Forgets found binaries, e.g. right after a CLI was installed
+// Forgets found binaries and cached capabilities/auth, e.g. right after a CLI was installed
 export function clearHarnessBinaryCache(): void {
   binaryCache.clear()
+  agyStreamInputCache.clear()
+  const g = globalThis as unknown as {
+    __xirynHarnessAuthCache?: Map<unknown, unknown>
+    __xirynHarnessAuthInFlight?: Map<unknown, unknown>
+  }
+  g.__xirynHarnessAuthCache?.clear()
+  g.__xirynHarnessAuthInFlight?.clear()
 }
 
 function isHarnessInEnvList(envValue: string | undefined, harness: HarnessId): boolean {
@@ -596,6 +674,47 @@ export async function claudeSupportsPermissionMode(
   return (await claudePermissionModes(binary)).includes(mode)
 }
 
+const agyStreamInputCache = new Map<string, Promise<boolean>>()
+
+// Whether an `agy` binary accepts `--input-format stream-json` for persistent
+// warm multi-turn sessions, probed once per binary path from `agy --help`.
+export function agySupportsStreamInput(binary: string): Promise<boolean> {
+  if (process.env.XIRYN_AGY_STREAM_INPUT === "1") return Promise.resolve(true)
+  if (process.env.XIRYN_AGY_STREAM_INPUT === "0") return Promise.resolve(false)
+  let supported = agyStreamInputCache.get(binary)
+  if (!supported) {
+    // For shebang scripts (such as test stubs), inspect the script text directly
+    // instead of executing `--help`, which would otherwise trigger side effects.
+    try {
+      const fd = fs.openSync(binary, "r")
+      const header = Buffer.alloc(2)
+      const read = fs.readSync(fd, header, 0, 2, 0)
+      fs.closeSync(fd)
+      if (read === 2 && header[0] === 0x23 && header[1] === 0x21) {
+        const script = fs.readFileSync(binary, "utf8")
+        supported = Promise.resolve(script.includes("--input-format"))
+        agyStreamInputCache.set(binary, supported)
+        return supported
+      }
+    } catch {
+      // Fall through to `--help` probe
+    }
+    supported = new Promise((resolve) => {
+      execFile(
+        binary,
+        ["--help"],
+        { timeout: PERMISSION_PROBE_TIMEOUT_MS, encoding: "utf8" },
+        (error, stdout) =>
+          resolve(
+            !error && typeof stdout === "string" && stdout.includes("--input-format")
+          )
+      )
+    })
+    agyStreamInputCache.set(binary, supported)
+  }
+  return supported
+}
+
 /* ───────────────────────────── running ──────────────────────────── */
 
 export type HarnessTurnInput = HarnessArgsInput & {
@@ -618,21 +737,27 @@ export type HarnessTurnInput = HarnessArgsInput & {
   onSteerRead?: (id: string) => void
   // Every result event (claude sends one each time it finishes answering)
   onResult?: (text: string, usage?: HarnessUsage) => void
-  // claude only: fires once per idle window, at the moment startIdle() runs
-  // after a result with no unread steers or queued nextMessage
+  // claude & stream-json agy: fires once per idle window, at the moment
+  // startIdle() runs after a result with no unread steers or queued nextMessage
   onSettled?: () => void
   // Hands over process controls once the child is spawned so the caller can
-  // close stdin or terminate a lingering process
-  onProcessReady?: (controls: { endInput: () => void; kill: () => void }) => void
+  // send follow-up turns on the warm process, close stdin, or terminate it
+  onProcessReady?: (controls: {
+    endInput: () => void
+    kill: () => void
+    sendMessage: (content: string, images?: HarnessImage[]) => boolean
+    streamInput: boolean
+  }) => void
   // Fires when claude lacks the requested permission mode and falls back to Ask
   onPermissionFallback?: () => void
-  // claude only: how long stdin stays open after a result with no stdout
-  // before it closes (default CLAUDE_INPUT_IDLE_MS). Background tasks keep
-  // claude working after a result, so a result alone doesn't close it
+  // How long stdin stays open after a result with no stdout before it closes
+  // (default CLAUDE_INPUT_IDLE_MS). Background tasks keep claude working after
+  // a result, so a result alone doesn't close it; warm sessions stay alive here.
   inputIdleMs?: number
 }
 
 export const CLAUDE_INPUT_IDLE_MS = 10_000
+export const WARM_HARNESS_IDLE_MS = 5 * 60 * 1000
 
 export type HarnessSteer = {
   id: string
@@ -710,6 +835,14 @@ export async function runHarnessTurn(
     const result = await spawnHarnessTurn(binary, { ...input, permissionMode: null })
     return { ...result, permissionFallback: true }
   }
+  // When an agy binary supports `--input-format stream-json` (and the caller
+  // opted into persistent/warm sessions or didn't disable it), run persistently
+  // over stdin so follow-up turns reuse the warm process without cold-spawning.
+  if (input.harness === "agy" && input.streamInput === undefined && input.onSettled) {
+    const canStream = await agySupportsStreamInput(binary)
+    if (input.signal?.aborted) return aborted
+    return spawnHarnessTurn(binary, { ...input, streamInput: canStream })
+  }
   return spawnHarnessTurn(binary, input)
 }
 
@@ -720,25 +853,28 @@ function spawnHarnessTurn(
   const { harness, cwd, signal, onText, onTool, onSessionId, onImage, onImageStart } =
     input
   return new Promise((resolve, reject) => {
-    // claude reads its messages from stdin; agy takes its prompt as an
-    // argument and gets no stdin
-    const streamInput = harness === "claude"
+    // claude always reads from stdin; agy does too when streamInput is enabled
+    const streamInput = harness === "claude" || Boolean(input.streamInput)
     // Steering only reaches claude, and it's told what a steer looks like
-    const steerable = streamInput && Boolean(input.onSteerReady)
+    const steerable = harness === "claude" && Boolean(input.onSteerReady)
     const systemPrompt = steerable
       ? [input.systemPrompt?.trim(), STEER_SYSTEM_NOTE].filter(Boolean).join("\n\n")
       : input.systemPrompt
-    const child = spawn(binary, buildHarnessArgs({ ...input, systemPrompt }), {
-      cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
-      env: process.env,
-      stdio: [streamInput ? "pipe" : "ignore", "pipe", "pipe"],
-    }) as ChildProcessByStdio<Writable | null, Readable, Readable>
+    const child = spawn(
+      binary,
+      buildHarnessArgs({ ...input, systemPrompt, streamInput }),
+      {
+        cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+        env: process.env,
+        stdio: [streamInput ? "pipe" : "ignore", "pipe", "pipe"],
+      }
+    ) as ChildProcessByStdio<Writable | null, Readable, Readable>
 
     // A closed pipe surfaces as the process's own exit, not here
     child.stdin?.on("error", () => {})
-    // Open while claude may get another message; closing it ends the turn
+    // Open while the process may take another turn; closing it ends the process
     let inputOpen = streamInput
-    // Started by a result; any stdout or pushed steer clears it
+    // Started by a result; any stdout or pushed steer/message clears it
     const inputIdleMs = input.inputIdleMs ?? CLAUDE_INPUT_IDLE_MS
     let idleTimer: ReturnType<typeof setTimeout> | null = null
     const clearIdle = () => {
@@ -755,20 +891,72 @@ function spawnHarnessTurn(
       clearIdle()
       child.kill("SIGTERM")
     }
-    input.onProcessReady?.({ endInput, kill })
+
+    let text = ""
+    let turnText = ""
+    let turnHasText = false
+    let stepStreamed = ""
+    let needsStepBreak = false
+    const streamedTools: string[] = []
+    let resultText = ""
+    let sessionId: string | null = null
+    let usage: HarnessUsage | null = null
+    const model = input.model?.trim() || DEFAULT_HARNESS_MODELS[harness]
+    let error: string | null = null
+    let stderr = ""
+    let buffer = ""
+    const images: string[] = []
+    let sawImageGen = false
+    let imagePending = false
+
+    const resetTurnStreamState = () => {
+      turnText = ""
+      turnHasText = false
+      stepStreamed = ""
+      needsStepBreak = false
+      streamedTools.length = 0
+      resultText = ""
+      sawImageGen = false
+      imagePending = false
+    }
+
     // Messages written that aren't steers: their echoes are expected
     const messages = new Set<string>()
-    const writeMessage = (content: string, images?: HarnessImage[]) => {
-      messages.add(content)
-      child.stdin?.write(streamInputLine(content, images))
+    const writeMessage = (
+      content: string,
+      msgImages?: HarnessImage[],
+      includeSystemPrompt = false
+    ) => {
+      if (harness === "claude") {
+        messages.add(content)
+        child.stdin?.write(streamInputLine(content, msgImages))
+      } else {
+        child.stdin?.write(
+          agyStreamInputLine(
+            content,
+            msgImages,
+            includeSystemPrompt ? systemPrompt : null
+          )
+        )
+      }
     }
-    if (streamInput) writeMessage(input.prompt, input.images)
+    const sendMessage = (content: string, msgImages?: HarnessImage[]): boolean => {
+      if (!inputOpen) return false
+      clearIdle()
+      resetTurnStreamState()
+      writeMessage(content, msgImages, false)
+      return true
+    }
+    input.onProcessReady?.({ endInput, kill, sendMessage, streamInput })
+    if (streamInput) {
+      writeMessage(input.prompt, input.images, harness === "agy")
+    }
     // Pushed steers claude hasn't echoed back yet; stdin stays open for them
     const unread: HarnessSteer[] = []
     // Answered-in-side-reply notes written to stdin; their echoes stay hidden
     const unreadNotes = new Set<string>()
     input.onSteerReady?.((steer) => {
-      if (!inputOpen) return false
+      if (!inputOpen || harness !== "claude") return false
       if (steer.answered) {
         const content = `${steerAnsweredMarker(steer.id)}\n${steer.text}`
         child.stdin?.write(streamInputLine(content))
@@ -800,19 +988,6 @@ function spawnHarnessTurn(
       }, inputIdleMs)
     }
 
-    let text = ""
-    let turnHasText = false
-    let resultText = ""
-    let sessionId: string | null = null
-    let usage: HarnessUsage | null = null
-    const model = input.model?.trim() || DEFAULT_HARNESS_MODELS[harness]
-    let error: string | null = null
-    let stderr = ""
-    let buffer = ""
-    const images: string[] = []
-    let sawImageGen = false
-    let imagePending = false
-
     const setSession = (id: string | null) => {
       if (!id || id === sessionId) return
       sessionId = id
@@ -826,9 +1001,19 @@ function spawnHarnessTurn(
     }
     // agy reports the saved picture only in its reply, e.g. `![a](/…/x.jpg)`
     const imagesFromReply = () => {
-      for (const file of localImageRefs(`${text}\n${resultText}`, sawImageGen)) {
+      for (const file of localImageRefs(
+        `${turnText || text}\n${resultText}`,
+        sawImageGen
+      )) {
         if (isFile(file)) addImage(file)
       }
+    }
+    const emitTextDelta = (raw: string, breakBefore: boolean) => {
+      const delta = breakBefore ? `\n\n${raw}` : raw
+      text += delta
+      turnText += delta
+      turnHasText = true
+      onText?.(delta)
     }
     const handle = (line: string) => {
       if (IMAGE_TOOL.test(line) && harness === "agy") sawImageGen = true
@@ -836,14 +1021,44 @@ function spawnHarnessTurn(
         if ((event.type === "result" || event.type === "error") && event.usage)
           usage = sumHarnessUsage(usage, event.usage)
         if (event.type === "session") setSession(event.sessionId)
-        else if (event.type === "text") {
-          // claude sends whole messages, one per step: keep them apart
-          const delta = harness === "claude" && text ? `\n\n${event.delta}` : event.delta
-          text += delta
-          turnHasText = true
-          onText?.(delta)
-        } else if (event.type === "tool") onTool?.(event.name)
-        else if (event.type === "image") addImage(event.path)
+        else if (event.type === "text-delta") {
+          const breakBefore = harness === "claude" && needsStepBreak && Boolean(turnText)
+          if (breakBefore) needsStepBreak = false
+          stepStreamed += event.delta
+          emitTextDelta(event.delta, breakBefore)
+        } else if (event.type === "step-end") {
+          if (stepStreamed) {
+            stepStreamed = ""
+            needsStepBreak = true
+          }
+        } else if (event.type === "text") {
+          if (harness === "claude" && stepStreamed) {
+            // Already streamed live via stream_event; emit any unstreamed tail only
+            if (
+              event.delta.length > stepStreamed.length &&
+              event.delta.startsWith(stepStreamed)
+            ) {
+              emitTextDelta(event.delta.slice(stepStreamed.length), false)
+            }
+            stepStreamed = ""
+            needsStepBreak = true
+          } else {
+            // claude without partial events sends whole messages, one per step: keep them apart
+            const breakBefore = harness === "claude" && Boolean(turnText)
+            needsStepBreak = harness === "claude"
+            emitTextDelta(event.delta, breakBefore)
+          }
+        } else if (event.type === "tool-start") {
+          streamedTools.push(event.name)
+          onTool?.(event.name)
+        } else if (event.type === "tool") {
+          const idx = streamedTools.indexOf(event.name)
+          if (idx !== -1) {
+            streamedTools.splice(idx, 1)
+          } else {
+            onTool?.(event.name)
+          }
+        } else if (event.type === "image") addImage(event.path)
         else if (event.type === "image-start") {
           sawImageGen = true
           if (imagePending) continue
@@ -873,16 +1088,18 @@ function spawnHarnessTurn(
         } else if (event.type === "result") {
           resultText = event.text
           if (!turnHasText && resultText) {
-            const delta = harness === "claude" && text ? `\n\n${resultText}` : resultText
-            text += delta
-            onText?.(delta)
+            const breakBefore = harness === "claude" && Boolean(turnText)
+            emitTextDelta(resultText, breakBefore)
           }
           turnHasText = false
+          stepStreamed = ""
+          needsStepBreak = Boolean(turnText)
+          streamedTools.length = 0
           input.onResult?.(event.text, event.usage)
           setSession(event.sessionId)
           imagesFromReply()
-          // Background tasks may still be running: stdin closes only once
-          // claude has been quiet for inputIdleMs
+          // Background tasks or follow-up warm turns: stdin closes only once
+          // the process has been quiet for inputIdleMs
           if (inputOpen && unread.length === 0 && !sendNext()) {
             const alreadyIdle = idleTimer !== null
             startIdle()

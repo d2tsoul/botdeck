@@ -169,6 +169,33 @@ export function threadMessagesKey(threadId: string): string {
   return `thread-messages:${threadId}`
 }
 
+// Reconciles server-fetched messages with the current array while keeping
+// object identity stable for unchanged messages so memoized rows skip re-render.
+export function mergeStableMessages(
+  current: readonly XirynMessage[],
+  saved: readonly XirynMessage[]
+): XirynMessage[] {
+  if (current.length === 0) return [...saved]
+  const byId = new Map<string, XirynMessage>()
+  for (const msg of current) byId.set(msg.id, msg)
+  let changed = current.length !== saved.length
+  const next = saved.map((item, idx) => {
+    const prev = byId.get(item.id)
+    if (
+      prev &&
+      prev.role === item.role &&
+      JSON.stringify(prev.parts) === JSON.stringify(item.parts) &&
+      JSON.stringify(prev.metadata ?? null) === JSON.stringify(item.metadata ?? null)
+    ) {
+      if (current[idx] !== prev) changed = true
+      return prev
+    }
+    changed = true
+    return item
+  })
+  return changed ? next : (current as XirynMessage[])
+}
+
 export const MORE_MENU_ITEMS = [
   "Edit bot",
   "Settings",
@@ -597,21 +624,29 @@ function ChatSession({
       // Steering the bot never read starts the next turn on the server
       const unreadSteering = pendingSteersRef.current.length > 0
       // The server settles the run (ledger, preview) just after the last chunk
-      setTimeout(() => {
-        onTurnFinished()
-        // A transition, so re-rendering the server data never blocks typing
-        React.startTransition(() => router.refresh())
-        // Saved replies have ```ghost-task blocks swapped for real task cards
-        if (busyRef.current) return
-        void threadMessages(threadId)
-          .then((saved) => {
-            if (busyRef.current) return
-            setMessages(saved as XirynMessage[])
-            // Pick up the turn the leftover steering started
-            if (unreadSteering) return resumeStream()
-          })
-          .catch(() => {})
-      }, 700)
+      setTimeout(
+        () => {
+          onTurnFinished()
+          // Only refresh the App Router RSC tree when the thread still lacks a
+          // server-generated title; otherwise skip the full-page re-render.
+          if (!props.title) {
+            React.startTransition(() => router.refresh())
+          }
+          // Saved replies have ```ghost-task blocks swapped for real task cards
+          if (busyRef.current) return
+          void threadMessages(threadId)
+            .then((saved) => {
+              if (busyRef.current) return
+              setMessages((current) =>
+                mergeStableMessages(current, saved as XirynMessage[])
+              )
+              // Pick up the turn the leftover steering started
+              if (unreadSteering) return resumeStream()
+            })
+            .catch(() => {})
+        },
+        unreadSteering ? 250 : 500
+      )
     },
   })
 
@@ -861,7 +896,7 @@ function ChatSession({
     void threadMessages(threadId)
       .then((saved) => {
         if (busyRef.current) return
-        setMessages(saved as XirynMessage[])
+        setMessages((current) => mergeStableMessages(current, saved as XirynMessage[]))
       })
       .catch(() => {})
   }

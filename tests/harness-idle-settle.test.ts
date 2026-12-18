@@ -256,7 +256,7 @@ rl.on("close", () => process.exit(0))
     })
   })
 
-  it("handles POST during the idle window by ending lingering stdin, resuming session, and answering once", async () => {
+  it("reuses the warm process on POST during the idle window without cold-spawning", async () => {
     const logFile = path.join(dir, "invocations.log")
     writeFakeClaude(
       dir,
@@ -267,19 +267,20 @@ const out = (e) => process.stdout.write(JSON.stringify(e) + "\\n")
 const resumed = process.argv.includes("--resume")
   ? process.argv[process.argv.indexOf("--resume") + 1]
   : null
-let started = false
+let turn = 0
 rl.on("line", (line) => {
-  if (started) return
-  started = true
+  turn += 1
   const prompt = JSON.parse(line).message?.content ?? ""
-  fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ event: "start", resumed, prompt }) + "\\n")
-  out({ type: "system", subtype: "init", session_id: ${JSON.stringify(SESSION_ID)} })
+  fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ event: "turn", pid: process.pid, turn, resumed, prompt }) + "\\n")
+  if (turn === 1) {
+    out({ type: "system", subtype: "init", session_id: ${JSON.stringify(SESSION_ID)} })
+  }
   const reply = "Answer to: " + prompt
   out({ type: "assistant", message: { content: [{ type: "text", text: reply }] } })
   out({ type: "result", subtype: "success", result: reply, session_id: ${JSON.stringify(SESSION_ID)} })
 })
 rl.on("close", () => {
-  fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ event: "exit", resumed }) + "\\n")
+  fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ event: "exit", pid: process.pid }) + "\\n")
   process.exit(0)
 })
 `
@@ -289,7 +290,7 @@ rl.on("close", () => {
     await run1.ended
     expect(getActiveRun(threadId)).toBeUndefined()
 
-    // POST during the 10 s idle window must not return 409
+    // POST during the idle window reuses the warm process directly on stdin
     const postRes = await sendRoute(
       new Request(`http://127.0.0.1:6796/api/threads/${threadId}/turn`, {
         method: "POST",
@@ -310,13 +311,24 @@ rl.on("close", () => {
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l))
-    // Process 1 exited before process 2 started with --resume SESSION_ID
-    expect(log[0]).toEqual({ event: "start", resumed: null, prompt: "first" })
-    expect(log[1]).toEqual({ event: "exit", resumed: null })
-    expect(log[2]).toEqual({ event: "start", resumed: SESSION_ID, prompt: "second" })
+    // Both turns ran on the exact same warm PID with zero process exit/respawn
+    expect(log).toHaveLength(2)
+    expect(log[0]).toMatchObject({
+      event: "turn",
+      turn: 1,
+      resumed: null,
+      prompt: "first",
+    })
+    expect(log[1]).toMatchObject({
+      event: "turn",
+      pid: log[0].pid,
+      turn: 2,
+      resumed: null,
+      prompt: "second",
+    })
   })
 
-  it("sends SIGTERM to a lingering process that ignores stdin close after the shutdown timeout", async () => {
+  it("sends SIGTERM to a lingering process that ignores stdin close when config changes", async () => {
     process.env.XIRYN_CLAUDE_LINGERING_SHUTDOWN_MS = "120"
     const sigFile = path.join(dir, "sig.log")
     writeFakeClaude(
@@ -351,7 +363,12 @@ if (!resumed) {
     const run1 = await startTurn({ threadId, message: userMessage("u1", "first") })
     await run1.ended
 
-    const run2 = await startTurn({ threadId, message: userMessage("u2", "second") })
+    // Switching effort invalidates the warm process, forcing drain + SIGTERM fallback
+    const run2 = await startTurn({
+      threadId,
+      message: userMessage("u2", "second"),
+      effort: "high",
+    })
     await run2.ended
 
     expect(fs.readFileSync(sigFile, "utf8").trim()).toBe("SIGTERM")

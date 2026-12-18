@@ -229,10 +229,54 @@ export type HarnessInstallResult = {
 }
 
 const AUTH_TIMEOUT_MS = 5_000
+export const AUTH_CACHE_TTL_MS = 5 * 60 * 1000
 
 export type HarnessAuthStatus = {
   signedIn: boolean
   plan: string | null
+}
+
+type AuthCacheEntry = {
+  harness: HarnessId
+  status: HarnessAuthStatus
+  at: number
+}
+
+const globalForAuth = globalThis as unknown as {
+  __xirynHarnessAuthCache?: Map<string, AuthCacheEntry>
+  __xirynHarnessAuthInFlight?: Map<string, Promise<HarnessAuthStatus>>
+}
+
+const authCache = () =>
+  (globalForAuth.__xirynHarnessAuthCache ??= new Map<string, AuthCacheEntry>())
+const authInFlight = () =>
+  (globalForAuth.__xirynHarnessAuthInFlight ??= new Map<
+    string,
+    Promise<HarnessAuthStatus>
+  >())
+
+export function clearHarnessAuthCache(harness?: HarnessId): void {
+  const cache = authCache()
+  const inflight = authInFlight()
+  if (!harness) {
+    cache.clear()
+    inflight.clear()
+    return
+  }
+  for (const [key, entry] of cache) {
+    if (entry.harness === harness) cache.delete(key)
+  }
+  const prefix = `${harness}|`
+  for (const key of inflight.keys()) {
+    if (key.startsWith(prefix)) inflight.delete(key)
+  }
+}
+
+const AUTH_ERROR_PATTERN =
+  /\b(?:not\s+(?:logged|signed)\s+in|unauthenticated|authentication\s+(?:failed|required|expired)|invalid\s+(?:api\s+key|token|credentials)|please\s+(?:log|sign)\s+in|login\s+required)\b/i
+
+export function isHarnessAuthError(message: string | null | undefined): boolean {
+  return Boolean(message && AUTH_ERROR_PATTERN.test(message))
 }
 
 export function installEnv(home: string = os.homedir()): NodeJS.ProcessEnv {
@@ -254,13 +298,15 @@ export function installEnv(home: string = os.homedir()): NodeJS.ProcessEnv {
 }
 
 // Checks whether a native CLI harness is signed in. Only non-sensitive fields
-// are read: never email, tokens, or raw CLI output.
+// are read: never email, tokens, or raw CLI output. Positive results are cached
+// in memory so turns don't spawn an auth subprocess on every message.
 export async function harnessAuthStatus(
   harness: HarnessId,
   options?: {
     home?: string
     timeoutMs?: number
     binaryPath?: string | null
+    fresh?: boolean
   }
 ): Promise<HarnessAuthStatus> {
   const signedOut: HarnessAuthStatus = { signedIn: false, plan: null }
@@ -274,10 +320,22 @@ export async function harnessAuthStatus(
       : findBinary(harness, searchDirs(home))
   if (!binary) return signedOut
 
+  const cacheKey = `${harness}|${home}|${binary}`
+  const cache = authCache()
+  const now = Date.now()
+  if (!options?.fresh) {
+    const cached = cache.get(cacheKey)
+    if (cached && now - cached.at < AUTH_CACHE_TTL_MS) {
+      return cached.status
+    }
+    const existing = authInFlight().get(cacheKey)
+    if (existing) return existing
+  }
+
   const timeout = Math.min(options?.timeoutMs ?? AUTH_TIMEOUT_MS, 10_000)
   const args = harness === "claude" ? ["auth", "status", "--json"] : ["login", "--status"]
 
-  return new Promise((resolve) => {
+  const probe = new Promise<HarnessAuthStatus>((resolve) => {
     try {
       execFile(
         binary,
@@ -321,7 +379,20 @@ export async function harnessAuthStatus(
     } catch {
       resolve(signedOut)
     }
+  }).then((status) => {
+    if (authInFlight().get(cacheKey) === probe) {
+      authInFlight().delete(cacheKey)
+    }
+    if (status.signedIn) {
+      cache.set(cacheKey, { harness, status, at: Date.now() })
+    } else {
+      cache.delete(cacheKey)
+    }
+    return status
   })
+
+  authInFlight().set(cacheKey, probe)
+  return probe
 }
 
 // Runs the official installer of an allowlisted CLI (never user-supplied

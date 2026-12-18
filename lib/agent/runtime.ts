@@ -61,7 +61,12 @@ import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
 import { HARNESS_INSTALL_INFO, type EffortLevel } from "@/lib/harnesses/models"
-import { harnessAuthStatus } from "@/lib/harnesses/detect"
+import {
+  clearHarnessAuthCache,
+  harnessAuthStatus,
+  isHarnessAuthError,
+} from "@/lib/harnesses/detect"
+import { DeltaBuffer } from "@/lib/harnesses/delta-buffer"
 import { createIssuesFromReplyText } from "@/lib/issues"
 import { emit, previewText } from "@/lib/events"
 import { isImageRefusal, learnedBlind, modelSight } from "@/lib/providers/capabilities"
@@ -73,6 +78,7 @@ import {
 } from "@/lib/harnesses/usage"
 import { toMicros } from "@/lib/providers/pricing"
 import {
+  DEFAULT_HARNESS_MODELS,
   findHarnessBinary,
   harnessSpecString,
   isHarnessSimulatedMissing,
@@ -82,6 +88,7 @@ import {
   runHarnessTurn,
   cleanHarnessImageReply,
   SIDE_REPLY_SYSTEM_NOTE,
+  WARM_HARNESS_IDLE_MS,
   type HarnessImage,
   type HarnessSpec,
   type HarnessSteer,
@@ -142,6 +149,8 @@ type Run = {
   sentBatches: Map<string, Steer[]>
   // The CLI answering this run, or null for an API model
   harness: string | null
+  // Coalesces high-frequency text-delta chunks before pushing to SSE/React
+  deltaBuffer: DeltaBuffer
   // Who answers and on what, for a turn started from leftover steering
   next: { agentId: string; model: string | null; effort: EffortLevel | null }
 }
@@ -367,23 +376,83 @@ type PendingBatch = {
   listeners: Set<ReadableStreamDefaultController<UIMessageChunk>>
 }
 
+type WarmTurnInput = {
+  prompt: string
+  images: HarnessImage[]
+  channel: "web" | "telegram"
+  next: Run["next"]
+  batch: XirynMessage[]
+  routine?: { id: string; name: string }
+  pendingBatch?: PendingBatch
+}
+
 type LingeringHarness = {
+  threadId: string
+  harness: "claude" | "agy"
+  agentId: string
+  agentSignature: string
+  model: string
+  effort: EffortLevel | null
+  permissionMode: string | null
+  cwd: string | null
+  sessionId: string | null
+  lastUsedAt: number
+  // Sends a follow-up turn directly into the warm process without respawning.
+  // Returns null if the process is no longer reusable.
+  sendTurn?: (input: WarmTurnInput) => Run | null
   endInput: () => void
   kill: () => void
   ended: Promise<void>
   draining?: Promise<void>
 }
 
+const MAX_WARM_HARNESSES = 6
+
 const globalForRuns = globalThis as unknown as {
   __xirynRuns?: Map<string, Run>
   __xirynPendingBatches?: Map<string, PendingBatch>
   __xirynLingeringHarnesses?: Map<string, LingeringHarness>
+  __xirynWarmCleanupRegistered?: boolean
 }
 const runs = () => (globalForRuns.__xirynRuns ??= new Map<string, Run>())
 const pendingBatches = () =>
   (globalForRuns.__xirynPendingBatches ??= new Map<string, PendingBatch>())
-const lingeringHarnesses = () =>
-  (globalForRuns.__xirynLingeringHarnesses ??= new Map<string, LingeringHarness>())
+const lingeringHarnesses = () => {
+  if (!globalForRuns.__xirynWarmCleanupRegistered) {
+    globalForRuns.__xirynWarmCleanupRegistered = true
+    process.once("exit", () => {
+      for (const entry of globalForRuns.__xirynLingeringHarnesses?.values() ?? []) {
+        try {
+          entry.kill()
+        } catch {}
+      }
+    })
+  }
+  return (globalForRuns.__xirynLingeringHarnesses ??= new Map<string, LingeringHarness>())
+}
+
+export function getWarmHarnessCount(): number {
+  return lingeringHarnesses().size
+}
+
+function agentWarmSignature(
+  agent: Pick<Agent, "name" | "role" | "instructions">
+): string {
+  return `${agent.name}\0${agent.role}\0${agent.instructions ?? ""}`
+}
+
+function evictOverflowWarmHarnesses(keepThreadId: string) {
+  const pool = lingeringHarnesses()
+  if (pool.size <= MAX_WARM_HARNESSES) return
+  const candidates = [...pool.entries()]
+    .filter(([id, entry]) => id !== keepThreadId && !entry.draining)
+    .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)
+  while (pool.size > MAX_WARM_HARNESSES && candidates.length > 0) {
+    const [evictId, entry] = candidates.shift()!
+    pool.delete(evictId)
+    entry.endInput()
+  }
+}
 
 const LINGERING_SHUTDOWN_MS = 5_000
 
@@ -514,6 +583,7 @@ function attachListener(
 ) {
   let target: Run | undefined = run
   while (target) {
+    target.deltaBuffer.flush()
     if (!target.batchReplaced) {
       for (const chunk of target.chunks) {
         if (!enqueueChunk(controller, chunk)) return
@@ -576,12 +646,15 @@ function logSteer(run: Run, event: string, ids: string, detail = "") {
   )
 }
 
-// How long Claude Code's stdin stays open after an answer with nothing
-// streaming; XIRYN_CLAUDE_INPUT_IDLE_MS overrides it (tests set it low)
+// How long a warm harness process stays open after a turn finishes with no
+// activity; env vars override it (tests set it low)
 function claudeInputIdleMs() {
-  const raw = process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
+  const raw =
+    process.env.XIRYN_WARM_HARNESS_IDLE_MS ?? process.env.XIRYN_CLAUDE_INPUT_IDLE_MS
   const ms = Number(raw)
-  return raw && Number.isFinite(ms) && ms >= 0 ? ms : undefined
+  return raw !== undefined && raw !== "" && Number.isFinite(ms) && ms >= 0
+    ? ms
+    : WARM_HARNESS_IDLE_MS
 }
 
 // Why a steer can't be written to the bot right now, or null when it can
@@ -1093,7 +1166,7 @@ export async function stopRunAndWait(threadId: string, timeoutMs = 20_000) {
   }
 }
 
-function publish(run: Run, chunk: UIMessageChunk) {
+function publishNow(run: Run, chunk: UIMessageChunk) {
   if (run.batchReplaced && (chunk.type === "finish" || chunk.type === "abort")) {
     return
   }
@@ -1108,7 +1181,18 @@ function publish(run: Run, chunk: UIMessageChunk) {
   }
 }
 
+function publish(run: Run, chunk: UIMessageChunk) {
+  if (chunk.type === "text-delta" && chunk.delta.length > 0) {
+    run.hasText = true
+    run.deltaBuffer.push(chunk.id, chunk.delta)
+    return
+  }
+  run.deltaBuffer.flush()
+  publishNow(run, chunk)
+}
+
 function finish(run: Run) {
+  run.deltaBuffer.dispose()
   run.done = true
   const pending = run.batchReplaced ? pendingBatches().get(run.threadId) : undefined
   if (pending && !pending.cancelled) {
@@ -1874,6 +1958,9 @@ function createRun(
     steerTimer: null,
     sentBatches: new Map(),
     harness: null,
+    deltaBuffer: new DeltaBuffer((item) => {
+      publishNow(run, { type: "text-delta", id: item.id, delta: item.delta })
+    }),
     next,
     id: nanoid(),
     threadId,
@@ -2124,6 +2211,68 @@ export async function startTurn({
     const own = !pendingBatch ? registerOwnPending() : undefined
     const activePending = pendingBatch ?? own?.pending
     try {
+      // Claude Code and Antigravity can't resume each other's sessions
+      const savedHarness = resolveHarness(first)?.harness
+      const sameHarness = !requestedModel || savedHarness === harness.harness
+      const resolvedHarnessModel =
+        harness.model?.trim() || DEFAULT_HARNESS_MODELS[harness.harness]
+      const workerCwd = getWorkerByThreadId(threadId)?.cwd ?? null
+      const sessionId =
+        overrideExternalSessionId !== undefined
+          ? overrideExternalSessionId
+          : sameHarness
+            ? thread.externalSessionId
+            : null
+
+      // Reuse an already-warm persistent CLI process for this thread when its
+      // config matches, skipping process boot, CLI init, and session reload.
+      const existingWarm = lingeringHarnesses().get(threadId)
+      const sessionMatches =
+        overrideExternalSessionId === undefined
+          ? !sessionId || existingWarm?.sessionId === sessionId
+          : existingWarm?.sessionId === overrideExternalSessionId
+      const canReuseWarm = Boolean(
+        existingWarm &&
+        !existingWarm.draining &&
+        existingWarm.sendTurn &&
+        existingWarm.harness === harness.harness &&
+        existingWarm.agentId === first.id &&
+        existingWarm.agentSignature === agentWarmSignature(first) &&
+        existingWarm.model === resolvedHarnessModel &&
+        existingWarm.effort === (effort ?? null) &&
+        existingWarm.permissionMode === (first.permissionMode ?? null) &&
+        existingWarm.cwd === workerCwd &&
+        sessionMatches
+      )
+      if (canReuseWarm && existingWarm?.sendTurn) {
+        if (activePending?.cancelled) {
+          throw new TurnError("Turn was stopped.", 409)
+        }
+        if (getActiveRun(threadId)) {
+          throw new TurnError("An agent is already working in this thread.", 409)
+        }
+        const batch = activePending
+          ? [...activePending.messages]
+          : batchMessages
+            ? [...batchMessages]
+            : [userMessage]
+        const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
+        const harnessImages = batch.flatMap(attachedPictures)
+        const reused = existingWarm.sendTurn({
+          prompt: harnessPrompt,
+          images: harnessImages,
+          channel,
+          next,
+          batch,
+          routine,
+          pendingBatch: activePending,
+        })
+        if (reused) {
+          own?.complete(reused)
+          return reused
+        }
+      }
+
       await drainLingeringHarness(threadId)
       if (activePending?.cancelled) {
         throw new TurnError("Turn was stopped.", 409)
@@ -2131,9 +2280,6 @@ export async function startTurn({
       if (getActiveRun(threadId)) {
         throw new TurnError("An agent is already working in this thread.", 409)
       }
-      // Claude Code and Antigravity can't resume each other's sessions
-      const savedHarness = resolveHarness(first)?.harness
-      const sameHarness = !requestedModel || savedHarness === harness.harness
       const batch = activePending
         ? [...activePending.messages]
         : batchMessages
@@ -2141,12 +2287,6 @@ export async function startTurn({
           : [userMessage]
       const harnessPrompt = batchPrompt(batch.map(promptTextOf).filter(Boolean))
       const harnessImages = batch.flatMap(attachedPictures)
-      const sessionId =
-        overrideExternalSessionId !== undefined
-          ? overrideExternalSessionId
-          : sameHarness
-            ? thread.externalSessionId
-            : null
       const run = startHarnessRun({
         threadId,
         agent: first,
@@ -2811,12 +2951,20 @@ function startHarnessRun({
   })
   publish(run, { type: "text-start", id: textId })
 
-  // Current Claude Code session id; side replies wait for this before forking
+  // Current session id; side replies and warm reuse track this
+  let currentRun = run
+  let currentChannel = channel
+  let currentRoutine = routine
+  let currentNext = next
   let activeSessionId: string | null = externalSessionId
   let onSessionReady: (() => void) | null = null
+  const resolvedHarnessModel =
+    harness.model?.trim() || DEFAULT_HARNESS_MODELS[harness.harness]
+  let lingeringEntry: LingeringHarness | null = null
   const keepSession = (sessionId: string) => {
-    if (run.batchReplaced) return
+    if (currentRun.batchReplaced) return
     activeSessionId = sessionId
+    if (lingeringEntry) lingeringEntry.sessionId = sessionId
     db.update(threads)
       .set({ externalSessionId: sessionId })
       .where(eq(threads.id, threadId))
@@ -2857,14 +3005,19 @@ function startHarnessRun({
       onAbort: () => void
     }
     const processController = new AbortController()
-    let processControls: { endInput: () => void; kill: () => void } | null = null
+    let processControls: {
+      endInput: () => void
+      kill: () => void
+      sendMessage: (content: string, images?: HarnessImage[]) => boolean
+      streamInput: boolean
+    } | null = null
     let endProcess!: () => void
     const processEnded = new Promise<void>((resolve) => (endProcess = resolve))
     let suppressLateWake = false
-    let lingeringEntry: LingeringHarness | null = null
     let permissionFallback = false
     let permissionNoteAdded = false
     let activeTurn: TurnState | null = null
+    let rawPushSteer: ((steer: HarnessSteer) => boolean) | null = null
     const attachAbort = (targetRun: Run) => {
       const onAbort = () => {
         if (activeTurn?.run === targetRun && !activeTurn.settled) {
@@ -2875,24 +3028,33 @@ function startHarnessRun({
       else targetRun.controller.signal.addEventListener("abort", onAbort, { once: true })
       return onAbort
     }
-    const initialTurn: TurnState = {
-      run,
-      messageId,
-      textId,
-      preImageText: "",
-      postImageText: null,
-      imageParts: [],
-      capturedSources: new Set<string>(),
-      forming: null,
-      pieces: [],
-      pieceText: "",
-      usage: null,
-      settled: false,
-      isLate: false,
-      onAbort: () => {},
+    const createTurnState = (
+      targetRun: Run,
+      targetMessageId: string,
+      targetTextId: string,
+      isLate = false
+    ): TurnState => {
+      const state: TurnState = {
+        run: targetRun,
+        messageId: targetMessageId,
+        textId: targetTextId,
+        preImageText: "",
+        postImageText: null,
+        imageParts: [],
+        capturedSources: new Set<string>(),
+        forming: null,
+        pieces: [],
+        pieceText: "",
+        usage: null,
+        settled: false,
+        isLate,
+        onAbort: () => {},
+      }
+      state.onAbort = attachAbort(targetRun)
+      return state
     }
-    activeTurn = initialTurn
-    initialTurn.onAbort = attachAbort(run)
+    let currentTurn: TurnState = createTurnState(run, messageId, textId, false)
+    activeTurn = currentTurn
     // Steers whose `data-steer` bubble was already emitted (normal read or side reply)
     const shownSteerIds = new Set<string>()
     // Steers whose side reply succeeded (main echo should not duplicate or re-answer)
@@ -2900,15 +3062,16 @@ function startHarnessRun({
     // Ends the text so far and shows the steering the agent just read
     const markRead = (steers: Steer[]) => {
       markSteersRead(steers)
-      if (initialTurn.textId) publish(run, { type: "text-end", id: initialTurn.textId })
-      initialTurn.textId = null
-      initialTurn.pieces.push({ kind: "text", text: initialTurn.pieceText })
-      initialTurn.pieceText = ""
+      if (currentTurn.textId)
+        publish(currentRun, { type: "text-end", id: currentTurn.textId })
+      currentTurn.textId = null
+      currentTurn.pieces.push({ kind: "text", text: currentTurn.pieceText })
+      currentTurn.pieceText = ""
       for (const steer of steers) {
         shownSteerIds.add(steer.id)
-        logSteer(run, "read", steer.id)
-        publish(run, steerPart(steer))
-        initialTurn.pieces.push({ kind: "steer", steer })
+        logSteer(currentRun, "read", steer.id)
+        publish(currentRun, steerPart(steer))
+        currentTurn.pieces.push({ kind: "steer", steer })
       }
     }
     // Claude Code gets steering written to its stdin right away and reads it
@@ -2957,26 +3120,31 @@ function startHarnessRun({
     }
 
     const batchMembers = (primaryId: string, fallback?: Steer): Steer[] => {
-      const grouped = run.sentBatches.get(primaryId)
+      const grouped = currentRun.sentBatches.get(primaryId)
       if (grouped && grouped.length > 0) return grouped
-      const found = run.sent.find((s) => s.id === primaryId)
+      const found = currentRun.sent.find((s) => s.id === primaryId)
       if (found) return [found]
       return fallback ? [fallback] : []
     }
 
     const removeSentMembers = (primaryId: string, members: readonly Steer[]) => {
       const ids = new Set(members.map((m) => m.id))
-      for (let i = run.sent.length - 1; i >= 0; i--) {
-        if (ids.has(run.sent[i].id)) run.sent.splice(i, 1)
+      for (let i = currentRun.sent.length - 1; i >= 0; i--) {
+        if (ids.has(currentRun.sent[i].id)) currentRun.sent.splice(i, 1)
       }
-      run.sentBatches.delete(primaryId)
+      currentRun.sentBatches.delete(primaryId)
     }
 
     const drainSideReplies = async () => {
+      const targetRun = currentRun
+      const targetTurn = currentTurn
       while (sideReplyQueue.length > 0) {
-        if (run.controller.signal.aborted || !activeSessionId) break
+        if (targetRun.controller.signal.aborted || !activeSessionId) break
         const steer = sideReplyQueue.shift()!
-        if (shownSteerIds.has(steer.id) || !run.sent.some((s) => s.id === steer.id)) {
+        if (
+          shownSteerIds.has(steer.id) ||
+          !targetRun.sent.some((s) => s.id === steer.id)
+        ) {
           continue
         }
         const members = batchMembers(steer.id, steer)
@@ -2984,17 +3152,23 @@ function startHarnessRun({
         const sessionId = activeSessionId
         for (const member of members) shownSteerIds.add(member.id)
         updatePendingSideReply(memberIds, { sideReplyStatus: "running" })
-        logSteer(run, "side-reply-start", memberIds.join(","), ` session=${sessionId}`)
+        logSteer(
+          targetRun,
+          "side-reply-start",
+          memberIds.join(","),
+          ` session=${sessionId}`
+        )
 
-        if (initialTurn.textId) publish(run, { type: "text-end", id: initialTurn.textId })
-        initialTurn.textId = null
-        if (initialTurn.pieceText) {
-          initialTurn.pieces.push({ kind: "text", text: initialTurn.pieceText })
-          initialTurn.pieceText = ""
+        if (targetTurn.textId)
+          publish(targetRun, { type: "text-end", id: targetTurn.textId })
+        targetTurn.textId = null
+        if (targetTurn.pieceText) {
+          targetTurn.pieces.push({ kind: "text", text: targetTurn.pieceText })
+          targetTurn.pieceText = ""
         }
         for (const member of members) {
-          publish(run, steerPart(member))
-          initialTurn.pieces.push({ kind: "steer", steer: member })
+          publish(targetRun, steerPart(member))
+          targetTurn.pieces.push({ kind: "steer", steer: member })
         }
 
         const sideData: SideReplyData = {
@@ -3003,13 +3177,16 @@ function startHarnessRun({
           text: "",
         }
         const sidePiece: Piece = { kind: "side-reply", data: sideData }
-        initialTurn.pieces.push(sidePiece)
-        publish(run, sideReplyPart({ ...sideData }))
+        targetTurn.pieces.push(sidePiece)
+        publish(targetRun, sideReplyPart({ ...sideData }))
 
         const sideController = new AbortController()
         const onRunAbort = () => sideController.abort()
-        if (run.controller.signal.aborted) sideController.abort()
-        else run.controller.signal.addEventListener("abort", onRunAbort, { once: true })
+        if (targetRun.controller.signal.aborted) sideController.abort()
+        else
+          targetRun.controller.signal.addEventListener("abort", onRunAbort, {
+            once: true,
+          })
         const currentSide = {
           id: steer.id,
           controller: sideController,
@@ -3043,28 +3220,28 @@ function startHarnessRun({
             onText: (delta) => {
               if (currentSide.cancelled) return
               sideData.text += delta
-              publish(run, sideReplyPart({ ...sideData }))
+              publish(targetRun, sideReplyPart({ ...sideData }))
             },
           })
         } catch (error) {
-          if (!currentSide.cancelled && !run.controller.signal.aborted) {
+          if (!currentSide.cancelled && !targetRun.controller.signal.aborted) {
             sideError = error instanceof Error ? error.message : String(error)
           }
         } finally {
-          run.controller.signal.removeEventListener("abort", onRunAbort)
+          targetRun.controller.signal.removeEventListener("abort", onRunAbort)
           if (runningSideReply === currentSide) runningSideReply = null
         }
 
         if (currentSide.cancelled) {
-          const pieceIdx = initialTurn.pieces.indexOf(sidePiece)
-          if (pieceIdx !== -1) initialTurn.pieces.splice(pieceIdx, 1)
+          const pieceIdx = targetTurn.pieces.indexOf(sidePiece)
+          if (pieceIdx !== -1) targetTurn.pieces.splice(pieceIdx, 1)
           sideData.status = "done"
           sideData.text = ""
-          publish(run, sideReplyPart({ id: steer.id, status: "done", text: "" }))
+          publish(targetRun, sideReplyPart({ id: steer.id, status: "done", text: "" }))
           continue
         }
 
-        if (run.controller.signal.aborted) break
+        if (targetRun.controller.signal.aborted) break
 
         if (sideResult && (sideResult.error || sideResult.exitCode !== 0)) {
           sideError = sideResult.error ?? `claude exited with code ${sideResult.exitCode}`
@@ -3076,7 +3253,7 @@ function startHarnessRun({
           )
           sideData.text = finalText
           sideData.status = "done"
-          publish(run, sideReplyPart({ ...sideData }))
+          publish(targetRun, sideReplyPart({ ...sideData }))
 
           const summary = sideReplySummary(finalText)
           for (const member of members) sideRepliedIds.add(member.id)
@@ -3097,21 +3274,21 @@ function startHarnessRun({
               sideReplySummary: summary,
             })
           }
-          logSteer(run, "side-reply-done", memberIds.join(","))
-          const noteSent = run.pushAnsweredNote?.(
+          logSteer(targetRun, "side-reply-done", memberIds.join(","))
+          const noteSent = targetRun.pushAnsweredNote?.(
             steer.id,
             sideReplyAnsweredNote(summary)
           )
-          logSteer(run, "answered-note", steer.id, ` sent=${Boolean(noteSent)}`)
+          logSteer(targetRun, "answered-note", steer.id, ` sent=${Boolean(noteSent)}`)
         }
 
-        if (sideError && !run.controller.signal.aborted) {
+        if (sideError && !targetRun.controller.signal.aborted) {
           sideData.status = "error"
           sideData.error = `Couldn't reply right now (${sideError.slice(0, 120)}). Your message is still queued for the main reply.`
-          publish(run, sideReplyPart({ ...sideData }))
+          publish(targetRun, sideReplyPart({ ...sideData }))
           updatePendingSideReply(memberIds, { sideReplyStatus: "failed" })
           logSteer(
-            run,
+            targetRun,
             "side-reply-failed",
             memberIds.join(","),
             ` error=${JSON.stringify(sideError.slice(0, 120))}`
@@ -3125,7 +3302,7 @@ function startHarnessRun({
       if (
         sideReplyQueue.length === 0 ||
         !activeSessionId ||
-        run.controller.signal.aborted
+        currentRun.controller.signal.aborted
       )
         return
       sideReplyActive = drainSideReplies().finally(() => {
@@ -3133,7 +3310,7 @@ function startHarnessRun({
         if (
           sideReplyQueue.length > 0 &&
           activeSessionId &&
-          !run.controller.signal.aborted &&
+          !currentRun.controller.signal.aborted &&
           !mainEnded
         ) {
           kickSideReplies()
@@ -3142,29 +3319,38 @@ function startHarnessRun({
     }
 
     const scheduleSideReply = (steer: Steer) => {
-      if (!claude || mainEnded || run.closing || run.controller.signal.aborted) return
+      if (
+        !claude ||
+        mainEnded ||
+        currentRun.closing ||
+        currentRun.controller.signal.aborted
+      )
+        return
       if (sideReplyTimers.has(steer.id) || shownSteerIds.has(steer.id)) return
+      const targetRun = currentRun
       const timer = setTimeout(() => {
         sideReplyTimers.delete(steer.id)
         if (
           mainEnded ||
-          run.closing ||
-          run.controller.signal.aborted ||
+          currentRun !== targetRun ||
+          targetRun.closing ||
+          targetRun.controller.signal.aborted ||
           shownSteerIds.has(steer.id)
         ) {
           return
         }
-        if (!run.sent.some((s) => s.id === steer.id)) return
+        if (!targetRun.sent.some((s) => s.id === steer.id)) return
         sideReplyQueue.push(steer)
         kickSideReplies()
       }, sideReplyAfterMs())
       sideReplyTimers.set(steer.id, timer)
     }
 
-    if (claude) {
-      run.onSteerPushed = scheduleSideReply
+    const attachClaudeRunHooks = (targetRun: Run) => {
+      if (!claude) return
+      targetRun.onSteerPushed = scheduleSideReply
       onSessionReady = kickSideReplies
-      run.controller.signal.addEventListener(
+      targetRun.controller.signal.addEventListener(
         "abort",
         () => {
           clearAllSideReplyTimers()
@@ -3173,54 +3359,59 @@ function startHarnessRun({
         { once: true }
       )
     }
+    attachClaudeRunHooks(currentRun)
 
     const nextMessage = claude
       ? () => {
-          if (run.controller.signal.aborted) return null
-          const steers = run.steers.splice(0)
+          if (currentRun.controller.signal.aborted) return null
+          const steers = currentRun.steers.splice(0)
           if (steers.length === 0) return null
           const ids = steers.map((steer) => steer.id).join(",")
-          logSteer(run, "settled", ids, " into=follow-up")
+          logSteer(currentRun, "settled", ids, " into=follow-up")
           markRead(steers)
           const { text, images } = joinSteers(steers)
           return { text: steerPrompt(text), images: steerHarnessImages(images) }
         }
       : undefined
+    const attachSteerPush = (targetRun: Run, push: (steer: HarnessSteer) => boolean) => {
+      targetRun.pushSteer = (steer) =>
+        push({
+          id: steer.id,
+          text: steerPrompt(steer.text),
+          images: steerHarnessImages(steer.images ?? []),
+        })
+      targetRun.pushAnsweredNote = (id, noteText) =>
+        push({ id, text: noteText, answered: true })
+      const queued = targetRun.steers.splice(0)
+      if (queued.length > 0) {
+        const primaryId = queued[0].id
+        const combinedText = batchPrompt(queued.map((s) => s.text).filter(Boolean))
+        const combinedImages = queued.flatMap((s) => s.images ?? [])
+        const combined: Steer =
+          combinedImages.length > 0
+            ? { id: primaryId, text: combinedText, images: combinedImages }
+            : { id: primaryId, text: combinedText }
+        const reason = pushSteer(targetRun, combined)
+        if (reason === null) {
+          targetRun.sent.push(...queued)
+          targetRun.sentBatches.set(primaryId, queued)
+          scheduleSideReply(combined)
+        } else {
+          targetRun.steers.push(...queued)
+        }
+        logSteer(
+          targetRun,
+          reason ? "held" : "pushed",
+          queued.map((s) => s.id).join(","),
+          reason ? ` reason=${reason}` : ""
+        )
+      }
+    }
     // Steering that came before the push was ready is written now, once
     const onSteerReady = claude
       ? (push: (steer: HarnessSteer) => boolean) => {
-          run.pushSteer = (steer) =>
-            push({
-              id: steer.id,
-              text: steerPrompt(steer.text),
-              images: steerHarnessImages(steer.images ?? []),
-            })
-          run.pushAnsweredNote = (id, noteText) =>
-            push({ id, text: noteText, answered: true })
-          const queued = run.steers.splice(0)
-          if (queued.length > 0) {
-            const primaryId = queued[0].id
-            const combinedText = batchPrompt(queued.map((s) => s.text).filter(Boolean))
-            const combinedImages = queued.flatMap((s) => s.images ?? [])
-            const combined: Steer =
-              combinedImages.length > 0
-                ? { id: primaryId, text: combinedText, images: combinedImages }
-                : { id: primaryId, text: combinedText }
-            const reason = pushSteer(run, combined)
-            if (reason === null) {
-              run.sent.push(...queued)
-              run.sentBatches.set(primaryId, queued)
-              scheduleSideReply(combined)
-            } else {
-              run.steers.push(...queued)
-            }
-            logSteer(
-              run,
-              reason ? "held" : "pushed",
-              queued.map((s) => s.id).join(","),
-              reason ? ` reason=${reason}` : ""
-            )
-          }
+          rawPushSteer = push
+          attachSteerPush(currentRun, push)
         }
       : undefined
     // Shown only once claude echoes it back, never when it's written
@@ -3229,7 +3420,7 @@ function startHarnessRun({
       const queuedIdx = sideReplyQueue.findIndex((steer) => steer.id === id)
       if (queuedIdx !== -1) {
         sideReplyQueue.splice(queuedIdx, 1)
-        logSteer(run, "side-reply-skipped", id, " reason=main-read")
+        logSteer(currentRun, "side-reply-skipped", id, " reason=main-read")
       }
       const members = batchMembers(id)
       const memberIds = members.map((m) => m.id)
@@ -3240,13 +3431,18 @@ function startHarnessRun({
       if (runningSideReply && runningSideReply.id === id) {
         runningSideReply.cancelled = true
         runningSideReply.controller.abort()
-        logSteer(run, "side-reply-cancelled", memberIds.join(","), " reason=main-read")
+        logSteer(
+          currentRun,
+          "side-reply-cancelled",
+          memberIds.join(","),
+          " reason=main-read"
+        )
         removeSentMembers(id, members)
         updatePendingSideReply(memberIds, {
           readAt: new Date(),
           sideReplyStatus: null,
         })
-        logSteer(run, "read", memberIds.join(","))
+        logSteer(currentRun, "read", memberIds.join(","))
         return
       }
       if (members.length === 0) return
@@ -3254,7 +3450,7 @@ function startHarnessRun({
       if (shownSteerIds.has(id)) {
         // Side reply failed, so the user bubble is already shown; mark read only
         markSteersRead(members)
-        logSteer(run, "read", memberIds.join(","))
+        logSteer(currentRun, "read", memberIds.join(","))
         return
       }
       markRead(members)
@@ -3273,10 +3469,10 @@ function startHarnessRun({
       if (worker && worker.status !== "working") {
         updateWorker(worker.id, { status: "working" })
       }
-      const lateRun = createRun(threadId, next, {
+      const lateRun = createRun(threadId, currentNext, {
         batch: [],
-        channel,
-        routine,
+        channel: currentChannel,
+        routine: currentRoutine,
         initialExternalSessionId: activeSessionId,
       })
       lateRun.harness = harness.harness
@@ -3286,7 +3482,7 @@ function startHarnessRun({
         href,
         name: agent.name,
         glyph: agent.glyph,
-        via: channel,
+        via: currentChannel,
       })
       const lateMessageId = nanoid()
       const lateTextId = nanoid()
@@ -3296,23 +3492,7 @@ function startHarnessRun({
         messageMetadata: { agentId: agent.id, model },
       })
       publish(lateRun, { type: "text-start", id: lateTextId })
-      const state: TurnState = {
-        run: lateRun,
-        messageId: lateMessageId,
-        textId: lateTextId,
-        preImageText: "",
-        postImageText: null,
-        imageParts: [],
-        capturedSources: new Set<string>(),
-        forming: null,
-        pieces: [],
-        pieceText: "",
-        usage: null,
-        settled: false,
-        isLate: true,
-        onAbort: () => {},
-      }
-      state.onAbort = attachAbort(lateRun)
+      const state = createTurnState(lateRun, lateMessageId, lateTextId, true)
       activeTurn = state
       return state
     }
@@ -3324,7 +3504,7 @@ function startHarnessRun({
           ? delta.replace(/^\n+/, "")
           : delta
       if (!cleanDelta) return
-      if (claude && state.run === run) mainText += cleanDelta
+      if (claude && state.run === currentRun) mainText += cleanDelta
       state.pieceText += cleanDelta
       if (state.postImageText === null) state.preImageText += cleanDelta
       else state.postImageText += cleanDelta
@@ -3444,6 +3624,9 @@ function startHarnessRun({
             summary: (turnFailure ?? previewText(text, 10_000)).slice(0, 10_000) || null,
           })
         }
+        if (turnFailure && isHarnessAuthError(turnFailure)) {
+          clearHarnessAuthCache(harness.harness)
+        }
         if (!aborted) {
           emit({
             type: "turn-finished",
@@ -3451,7 +3634,7 @@ function startHarnessRun({
             href,
             name: agent.name,
             glyph: agent.glyph,
-            via: channel,
+            via: currentChannel,
             preview: previewText(text),
             ok: !turnFailure,
             ...(turnFailure && { error: turnFailure }),
@@ -3467,10 +3650,99 @@ function startHarnessRun({
       }
     }
     let pendingSettle: Promise<void> | null = null
+    const startWarmTurn = (warmInput: WarmTurnInput): Run | null => {
+      if (
+        !processControls?.streamInput ||
+        suppressLateWake ||
+        processController.signal.aborted ||
+        (activeTurn && !activeTurn.settled)
+      ) {
+        return null
+      }
+      if (lingeringEntry && lingeringHarnesses().get(threadId) === lingeringEntry) {
+        lingeringHarnesses().delete(threadId)
+      }
+      if (worker && worker.status !== "working") {
+        updateWorker(worker.id, { status: "working" })
+      }
+      const warmRun = createRun(threadId, warmInput.next, {
+        batch: warmInput.batch,
+        channel: warmInput.channel,
+        routine: warmInput.routine,
+        initialExternalSessionId: activeSessionId,
+      })
+      warmRun.harness = harness.harness
+      const warmMessageId = nanoid()
+      const warmTextId = nanoid()
+
+      const prevRun = currentRun
+      const prevTurn = currentTurn
+      const prevChannel = currentChannel
+      const prevRoutine = currentRoutine
+      const prevNext = currentNext
+
+      currentRun = warmRun
+      currentChannel = warmInput.channel
+      currentRoutine = warmInput.routine
+      currentNext = warmInput.next
+      const warmTurn = createTurnState(warmRun, warmMessageId, warmTextId, false)
+      currentTurn = warmTurn
+      activeTurn = warmTurn
+      mainText = ""
+      mainTools.length = 0
+      mainEnded = false
+      shownSteerIds.clear()
+      sideRepliedIds.clear()
+      clearAllSideReplyTimers()
+      sideReplyQueue.length = 0
+      attachClaudeRunHooks(warmRun)
+      if (claude && rawPushSteer) attachSteerPush(warmRun, rawPushSteer)
+
+      if (!processControls.sendMessage(warmInput.prompt, warmInput.images)) {
+        // Stdin closed before we could write: roll back so caller drains & respawns
+        warmTurn.settled = true
+        warmRun.controller.signal.removeEventListener("abort", warmTurn.onAbort)
+        if (runs().get(threadId) === warmRun) runs().delete(threadId)
+        currentRun = prevRun
+        currentTurn = prevTurn
+        currentChannel = prevChannel
+        currentRoutine = prevRoutine
+        currentNext = prevNext
+        activeTurn = null
+        return null
+      }
+      handoffPendingBatch(threadId, warmRun, warmInput.pendingBatch)
+      emit({
+        type: "turn-started",
+        threadId,
+        href,
+        name: agent.name,
+        glyph: agent.glyph,
+        via: warmInput.channel,
+      })
+      publish(warmRun, {
+        type: "start",
+        messageId: warmMessageId,
+        messageMetadata: { agentId: agent.id, model },
+      })
+      publish(warmRun, { type: "text-start", id: warmTextId })
+      return warmRun
+    }
     const registerLingering = () => {
       if (suppressLateWake || processController.signal.aborted) return
       if (!lingeringEntry) {
         lingeringEntry = {
+          threadId,
+          harness: harness.harness,
+          agentId: agent.id,
+          agentSignature: agentWarmSignature(agent),
+          model: resolvedHarnessModel,
+          effort,
+          permissionMode: agent.permissionMode ?? null,
+          cwd: worker?.cwd ?? null,
+          sessionId: activeSessionId,
+          lastUsedAt: Date.now(),
+          sendTurn: processControls?.streamInput ? startWarmTurn : undefined,
           endInput: () => {
             suppressLateWake = true
             processControls?.endInput()
@@ -3482,39 +3754,42 @@ function startHarnessRun({
           },
           ended: processEnded,
         }
+      } else {
+        lingeringEntry.lastUsedAt = Date.now()
+        lingeringEntry.sessionId = activeSessionId
+        lingeringEntry.sendTurn = processControls?.streamInput ? startWarmTurn : undefined
       }
       lingeringHarnesses().set(threadId, lingeringEntry)
+      evictOverflowWarmHarnesses(threadId)
     }
-    const onSettled = claude
-      ? () => {
-          const state = activeTurn
-          if (!state || state.settled) return
-          if (state.run === run) {
-            mainEnded = true
-            clearAllSideReplyTimers()
-          }
-          const finalize = () => {
-            if (state.settled) return
-            if (permissionFallback && !permissionNoteAdded) {
-              permissionNoteAdded = true
-              const note = permissionFallbackNote(agent)
-              if (note) onText(`${state.pieceText ? "\n\n" : ""}${note}`)
-            }
-            registerLingering()
-            settleTurn(state, {
-              exitCode: 0,
-              failure: null,
-              aborted: state.run.controller.signal.aborted,
-              usage: state.usage,
-            })
-          }
-          if (state.run === run && sideReplyActive) {
-            pendingSettle = sideReplyActive.then(finalize)
-          } else {
-            finalize()
-          }
+    const onSettled = () => {
+      const state = activeTurn
+      if (!state || state.settled) return
+      if (state.run === currentRun) {
+        mainEnded = true
+        clearAllSideReplyTimers()
+      }
+      const finalize = () => {
+        if (state.settled) return
+        if (permissionFallback && !permissionNoteAdded) {
+          permissionNoteAdded = true
+          const note = permissionFallbackNote(agent)
+          if (note) onText(`${state.pieceText ? "\n\n" : ""}${note}`)
         }
-      : undefined
+        registerLingering()
+        settleTurn(state, {
+          exitCode: 0,
+          failure: null,
+          aborted: state.run.controller.signal.aborted,
+          usage: state.usage,
+        })
+      }
+      if (state.run === currentRun && sideReplyActive) {
+        pendingSettle = sideReplyActive.then(finalize)
+      } else {
+        finalize()
+      }
+    }
     try {
       const result = await runHarnessTurn({
         harness: harness.harness,

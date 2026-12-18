@@ -88,6 +88,7 @@ describe("buildHarnessArgs", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--include-partial-messages",
       "--input-format",
       "stream-json",
       "--replay-user-messages",
@@ -113,6 +114,7 @@ describe("buildHarnessArgs", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--include-partial-messages",
       "--input-format",
       "stream-json",
       "--replay-user-messages",
@@ -253,7 +255,13 @@ describe("buildHarnessArgs", () => {
 })
 
 describe("buildHarnessArgs permission mode", () => {
-  const base = ["-p", "--output-format", "stream-json", "--verbose"]
+  const base = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+  ]
   const input = ["--input-format", "stream-json", "--replay-user-messages"]
   const tail = [
     "--resume",

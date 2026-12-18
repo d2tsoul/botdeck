@@ -1184,7 +1184,7 @@ function Parts({
   )
 }
 
-export function UserMessage({
+export const UserMessage = React.memo(function UserMessage({
   message,
   addressee,
   groupPosition = "single",
@@ -1323,7 +1323,7 @@ export function UserMessage({
       {viewer}
     </Message>
   )
-}
+})
 
 // Whether a reply shows anything; a reply stopped before any output shows nothing
 export function hasVisibleContent(message: XirynMessage, streaming = false): boolean {
@@ -1416,7 +1416,7 @@ export function workingStep(
   return null
 }
 
-export function AgentMessage({
+export const AgentMessage = React.memo(function AgentMessage({
   message,
   members,
   streaming,
@@ -1499,7 +1499,7 @@ export function AgentMessage({
       )}
     </Message>
   )
-}
+})
 
 // The reply's plain text, without tool calls or cards around it
 export function replyText(message: XirynMessage): string {
@@ -1829,6 +1829,95 @@ function MessageJump({
   return null
 }
 
+export const LATEST_ROWS_FIRST = 16
+export const EARLIER_ROWS_PER_FRAME = 12
+
+const HISTORICAL_ROW_STYLE: React.CSSProperties = {
+  contentVisibility: "auto",
+  containIntrinsicSize: "auto 96px",
+}
+
+const TranscriptRow = React.memo(function TranscriptRow({
+  message,
+  isPending,
+  isSquad,
+  members,
+  streaming,
+  awaiting,
+  groupPosition,
+  divider,
+  anchor,
+  highlighted,
+  offscreenVirtualizable,
+}: {
+  message: XirynMessage
+  isPending: boolean
+  isSquad: boolean
+  members: AgentLite[]
+  streaming: boolean
+  awaiting: boolean
+  groupPosition: MessageGroupPosition
+  divider: Date | null
+  anchor: "latest-question" | "latest-reply" | undefined
+  highlighted: boolean
+  offscreenVirtualizable: boolean
+}) {
+  const threadDivider = isPending ? null : threadDividerOf(message)
+  if (threadDivider) return <ThreadDivider {...threadDivider} />
+  const voiceMs = isPending ? null : voiceCallDuration(message)
+  const body =
+    message.role === "user" ? (
+      <UserMessage
+        message={message}
+        groupPosition={groupPosition}
+        addressee={
+          !isPending && isSquad
+            ? members.find((member) => member.id === message.metadata?.agentId)
+            : undefined
+        }
+      />
+    ) : !isPending &&
+      message.role === "assistant" &&
+      hasVisibleContent(message, streaming) ? (
+      <AgentMessage
+        message={message}
+        members={members}
+        streaming={streaming}
+        awaiting={awaiting}
+        showAuthor={isSquad}
+        groupPosition={groupPosition}
+      />
+    ) : null
+  const wrapped = body ? (
+    <div
+      data-message-id={message.id}
+      data-group={groupPosition}
+      data-anchor={anchor}
+      data-highlighted={highlighted ? "true" : undefined}
+      style={
+        offscreenVirtualizable && !streaming && !highlighted
+          ? HISTORICAL_ROW_STYLE
+          : undefined
+      }
+      className={cn(
+        "scroll-mt-6 rounded-2xl transition-colors duration-700",
+        (groupPosition === "middle" || groupPosition === "last") && "-mt-4",
+        highlighted && "bg-rigel/15 ring-1 ring-rigel/40"
+      )}
+    >
+      {body}
+    </div>
+  ) : null
+  if (voiceMs === null && !divider) return wrapped
+  return (
+    <>
+      {divider && <TimeDivider date={divider} />}
+      {wrapped}
+      {voiceMs !== null && <VoiceChatMarker durationMs={voiceMs} />}
+    </>
+  )
+})
+
 export function Transcript({
   messages,
   members,
@@ -1868,11 +1957,30 @@ export function Transcript({
     return [...shown.slice(0, end), ...pending]
   }, [shown, pending, busy])
   const visibleShownCount = all.length - pending.length
-  const dividers = timeDividers(all)
-  const groupPositions = messageGroupPositions(all, dividers, busy)
+  const dividers = React.useMemo(() => timeDividers(all), [all])
+  const groupPositions = React.useMemo(
+    () => messageGroupPositions(all, dividers, busy),
+    [all, dividers, busy]
+  )
   const indicator = busy ? workingIndicatorProps(messages, members, shown) : null
   const batchSize = indicator ? workingBatchSize(shown, pendingCount) : 1
   const step = indicator ? workingStep(messages, shown, pendingCount) : null
+
+  // Progressive latest-first mount for long chats: paint the newest rows on
+  // frame 1, then fill earlier rows at EARLIER_ROWS_PER_FRAME per animation
+  // frame. SSR renders all rows immediately.
+  const [renderedTail, setRenderedTail] = React.useState(() =>
+    typeof window === "undefined" ? Number.MAX_SAFE_INTEGER : LATEST_ROWS_FIRST
+  )
+  const needsProgressiveFill = renderedTail < all.length
+  React.useEffect(() => {
+    if (!needsProgressiveFill) return
+    const rafId = requestAnimationFrame(() => {
+      setRenderedTail((count) => Math.min(all.length, count + EARLIER_ROWS_PER_FRAME))
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [needsProgressiveFill, renderedTail, all.length])
+  const startIndex = Math.max(0, all.length - renderedTail)
 
   let latestQuestionIndex = -1
   for (let i = shown.length - 1; i >= 0; i--) {
@@ -1929,37 +2037,12 @@ export function Transcript({
       <AddToChat />
       <ConversationContent className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-8">
         {messages.length === 0 && empty}
-        {onLoadOlder && messages.length > 0 && <LoadOlder onLoad={onLoadOlder} />}
-        {all.map((message, index) => {
+        {onLoadOlder && startIndex === 0 && messages.length > 0 && (
+          <LoadOlder onLoad={onLoadOlder} />
+        )}
+        {all.slice(startIndex).map((message, offset) => {
+          const index = startIndex + offset
           const isPending = index >= visibleShownCount
-          const threadDivider = isPending ? null : threadDividerOf(message)
-          if (threadDivider) return <ThreadDivider key={message.id} {...threadDivider} />
-          const voiceMs = isPending ? null : voiceCallDuration(message)
-          const divider = dividers[index]
-          const groupPosition = groupPositions[index]
-          const body =
-            message.role === "user" ? (
-              <UserMessage
-                message={message}
-                groupPosition={groupPosition}
-                addressee={
-                  !isPending && isSquad
-                    ? members.find((member) => member.id === message.metadata?.agentId)
-                    : undefined
-                }
-              />
-            ) : !isPending &&
-              message.role === "assistant" &&
-              hasVisibleContent(message, busy && message === last) ? (
-              <AgentMessage
-                message={message}
-                members={members}
-                streaming={busy && message === last}
-                awaiting={!busy && message === last}
-                showAuthor={isSquad}
-                groupPosition={groupPosition}
-              />
-            ) : null
           const anchor = isPending
             ? undefined
             : index === latestQuestionIndex
@@ -1967,29 +2050,21 @@ export function Transcript({
               : index === latestReplyIndex
                 ? "latest-reply"
                 : undefined
-          const wrapped = body ? (
-            <div
-              key={message.id}
-              data-message-id={message.id}
-              data-group={groupPosition}
-              data-anchor={anchor}
-              data-highlighted={highlightedId === message.id ? "true" : undefined}
-              className={cn(
-                "scroll-mt-6 rounded-2xl transition-colors duration-700",
-                (groupPosition === "middle" || groupPosition === "last") && "-mt-4",
-                highlightedId === message.id && "bg-rigel/15 ring-1 ring-rigel/40"
-              )}
-            >
-              {body}
-            </div>
-          ) : null
-          if (voiceMs === null && !divider) return wrapped
           return (
-            <React.Fragment key={message.id}>
-              {divider && <TimeDivider date={divider} />}
-              {wrapped}
-              {voiceMs !== null && <VoiceChatMarker durationMs={voiceMs} />}
-            </React.Fragment>
+            <TranscriptRow
+              key={message.id}
+              message={message}
+              isPending={isPending}
+              isSquad={isSquad}
+              members={members}
+              streaming={!isPending && busy && message === last}
+              awaiting={!isPending && !busy && message === last}
+              groupPosition={groupPositions[index]}
+              divider={dividers[index]}
+              anchor={anchor}
+              highlighted={highlightedId === message.id}
+              offscreenVirtualizable={!isPending && index < all.length - 4}
+            />
           )
         })}
         {footer}

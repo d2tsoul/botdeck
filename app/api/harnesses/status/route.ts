@@ -49,7 +49,10 @@ export async function GET(request: Request) {
           plan: null,
         }
       }
-      const auth = await harnessAuthStatus(entry.id, { binaryPath: entry.binaryPath })
+      const auth = await harnessAuthStatus(entry.id, {
+        binaryPath: entry.binaryPath,
+        fresh: true,
+      })
       return {
         id: entry.id,
         installed: true,

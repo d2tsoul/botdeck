@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 
 import { z } from "zod"
 
-import { HARNESS_LABELS, installEnv } from "@/lib/harnesses/detect"
+import { clearHarnessAuthCache, HARNESS_LABELS, installEnv } from "@/lib/harnesses/detect"
 import { CLAUDE_LOGIN_METHODS, type ClaudeLoginMethod } from "@/lib/harnesses/models"
 import { findHarnessBinary } from "@/lib/harnesses/runner"
 
@@ -84,5 +84,6 @@ export async function POST(request: Request) {
     )
   }
 
+  clearHarnessAuthCache(harness)
   return Response.json({ ok: true, harness })
 }
