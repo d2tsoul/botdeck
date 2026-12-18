@@ -19,6 +19,7 @@ import {
   ChatRelayError,
   type RelayMessage,
 } from "@/lib/chat-relay/client"
+import { parseInviteInput } from "@/lib/chat-relay/invite-url"
 
 type RunningServer = {
   url: string
@@ -85,6 +86,76 @@ afterEach(async () => {
     const fn = cleanups.pop()
     if (fn) await fn()
   }
+})
+
+describe("parseInviteInput", () => {
+  it("parses full https and localhost invite links", () => {
+    expect(parseInviteInput("https://chat.example.com/join/ABCD1234")).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: "ABCD1234",
+    })
+    expect(parseInviteInput("http://127.0.0.1:8080/join/ABCD1234/")).toEqual({
+      serverUrl: "http://127.0.0.1:8080",
+      code: "ABCD1234",
+    })
+    expect(
+      parseInviteInput("https://chat.example.com/relay/join/XYZ987?utm=test")
+    ).toEqual({
+      serverUrl: "https://chat.example.com/relay",
+      code: "XYZ987",
+    })
+  })
+
+  it("parses scheme-less links and pasted sentences containing invite links", () => {
+    expect(parseInviteInput("chat.example.com/join/ABCD1234")).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: "ABCD1234",
+    })
+    expect(parseInviteInput("127.0.0.1:8080/join/ABCD1234")).toEqual({
+      serverUrl: "http://127.0.0.1:8080",
+      code: "ABCD1234",
+    })
+    expect(
+      parseInviteInput("Join our room: https://chat.example.com/join/ABCD1234!")
+    ).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: "ABCD1234",
+    })
+  })
+
+  it("parses bare invite codes with optional fallbackServerUrl", () => {
+    expect(parseInviteInput("ABCD1234", "http://127.0.0.1:8080/")).toEqual({
+      serverUrl: "http://127.0.0.1:8080",
+      code: "ABCD1234",
+    })
+    expect(parseInviteInput("  ABCD1234  ")).toEqual({
+      serverUrl: null,
+      code: "ABCD1234",
+    })
+    expect(parseInviteInput("ABCD1234", "not-a-valid-url")).toEqual({
+      serverUrl: null,
+      code: "ABCD1234",
+    })
+  })
+
+  it("handles empty, server-only, and invalid inputs gracefully without throwing", () => {
+    expect(parseInviteInput("   ", "https://chat.example.com")).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: null,
+    })
+    expect(parseInviteInput("https://chat.example.com")).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: null,
+    })
+    expect(parseInviteInput("https://chat.example.com/join/")).toEqual({
+      serverUrl: "https://chat.example.com",
+      code: null,
+    })
+    expect(parseInviteInput("ftp://chat.example.com/join/ABCD1234")).toEqual({
+      serverUrl: null,
+      code: null,
+    })
+  })
 })
 
 describe("resolveTriggeredBots", () => {

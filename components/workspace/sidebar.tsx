@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { ArrowUpCircleIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { ArrowUpCircleIcon, HashIcon, PlusIcon, SettingsIcon } from "lucide-react"
 
 import { searchMessagesAction } from "@/actions/search"
 import { Wordmark } from "@/components/brand"
@@ -14,6 +14,7 @@ import { BotProfileAvatar } from "@/components/glyph"
 import { useWorkspace } from "@/components/workspace/context"
 import { MessageSearchResults } from "@/components/workspace/message-search-results"
 import { toast } from "@/components/ui/toast"
+import type { RelayRoom } from "@/lib/chat-relay/client"
 import { UPDATE_GUIDE_URL } from "@/lib/project"
 import { cn } from "@/lib/utils"
 import type { MessageSearchResult } from "@/queries/search"
@@ -119,6 +120,33 @@ export function filterSidebar<A extends Pick<NavAgent, "name" | "role">>(
   const query = rawQuery.trim().toLowerCase()
   if (!query) return { agents }
   return { agents: agents.filter((agent) => matches(query, agent.name, agent.role)) }
+}
+
+// The grey line under a shared room's name in the sidebar
+export function roomSubtitle(room: Pick<RelayRoom, "members" | "bots">): string {
+  const people = room.members.length
+  const bots = room.bots.length
+  const peopleLabel = people === 1 ? "1 person" : `${people} people`
+  const botsLabel = bots === 1 ? "1 bot" : `${bots} bots`
+  return `${peopleLabel} · ${botsLabel}`
+}
+
+// Filters shared rooms by name without altering filterSidebar's contract
+export function filterRelayRooms<R extends Pick<RelayRoom, "name">>(
+  rooms: R[],
+  rawQuery: string
+): R[] {
+  const query = rawQuery.trim().toLowerCase()
+  if (!query) return rooms
+  return rooms.filter((room) => matches(query, room.name))
+}
+
+function roomHref(roomId: string): string {
+  return `/r/${encodeURIComponent(roomId)}`
+}
+
+function isRoomActive(pathname: string, roomId: string): boolean {
+  return pathname === `/r/${roomId}` || pathname === roomHref(roomId)
 }
 
 // Resolve the active thread from the current route so ContextMeter's
@@ -255,6 +283,100 @@ const RailBot = React.memo(function RailBot({
         <span
           aria-hidden
           className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-[var(--ink-icon)] text-[var(--ink-icon)]"
+        />
+      )}
+    </Link>
+  )
+})
+
+const RoomRow = React.memo(function RoomRow({
+  room,
+  active,
+  live,
+  onSelect,
+}: {
+  room: RelayRoom
+  active: boolean
+  live: boolean
+  onSelect?: () => void
+}) {
+  const router = useRouter()
+  const href = roomHref(room.id)
+  const prefetch = () => router.prefetch(href)
+  return (
+    <Link
+      href={href}
+      prefetch={true}
+      onClick={onSelect}
+      onMouseEnter={prefetch}
+      onFocus={prefetch}
+      aria-current={active ? "page" : undefined}
+      data-testid="room-item"
+      className="gh-row transition-colors duration-150 motion-reduce:transition-none"
+    >
+      <span className="gh-avatar" aria-hidden>
+        <HashIcon className="size-4 text-[var(--ink-icon)]" />
+      </span>
+      <span className="gh-row-text flex-1">
+        <span className="gh-row-title truncate">{room.name}</span>
+        <span className="gh-row-sub truncate">{roomSubtitle(room)}</span>
+      </span>
+      {live && (
+        <span
+          title="Relay connected"
+          aria-label="Relay connected"
+          className="size-1.5 shrink-0 rounded-full bg-[var(--up)]"
+        />
+      )}
+    </Link>
+  )
+})
+
+const RailRoom = React.memo(function RailRoom({
+  room,
+  active,
+  live,
+  onSelect,
+}: {
+  room: RelayRoom
+  active: boolean
+  live: boolean
+  onSelect?: () => void
+}) {
+  const router = useRouter()
+  const href = roomHref(room.id)
+  const prefetch = () => router.prefetch(href)
+  const initial = room.name.trim().charAt(0).toUpperCase()
+  return (
+    <Link
+      href={href}
+      prefetch={true}
+      onClick={onSelect}
+      onMouseEnter={prefetch}
+      onFocus={prefetch}
+      aria-label={room.name}
+      title={`${room.name} · ${roomSubtitle(room)}`}
+      aria-current={active ? "page" : undefined}
+      data-testid="rail-room-item"
+      className={cn(
+        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-150 hover:bg-[#222226] motion-reduce:transition-none",
+        active && "bg-[#222226]"
+      )}
+    >
+      <span className="gh-avatar text-[12px]" aria-hidden>
+        {initial ? (
+          <span className="flex items-center gap-0.5">
+            <HashIcon className="size-3 text-[var(--ink-muted)]" />
+            <span>{initial}</span>
+          </span>
+        ) : (
+          <HashIcon className="size-4 text-[var(--ink-icon)]" />
+        )}
+      </span>
+      {live && (
+        <span
+          aria-hidden
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--up)]"
         />
       )}
     </Link>
@@ -447,7 +569,15 @@ export const Sidebar = React.memo(function Sidebar({
 }: {
   onNavigate?: () => void
 }) {
-  const { nav, status, openAgentDialog, openPlansDialog } = useWorkspace()
+  const {
+    nav,
+    status,
+    relayRooms,
+    relayConnected,
+    openAgentDialog,
+    openRoomDialog,
+    openPlansDialog,
+  } = useWorkspace()
   const update = useUpdateCheck()
   const updateInstaller = useUpdateInstaller(update)
   const pathname = usePathname()
@@ -545,6 +675,12 @@ export const Sidebar = React.memo(function Sidebar({
     writeStoredLayout({ width: layout.width, collapsed: !layout.collapsed })
 
   const results = filterSidebar(nav.agents, query)
+  const filteredRooms = filterRelayRooms(relayRooms, query)
+
+  const handleOpenRoomDialog = React.useCallback(() => {
+    onNavigate?.()
+    openRoomDialog("create")
+  }, [onNavigate, openRoomDialog])
 
   // 1 Agent = 1 Session: return the middle view from any open worker dialogue
   const handleSelectAgent = React.useCallback(
@@ -603,6 +739,30 @@ export const Sidebar = React.memo(function Sidebar({
               onSelect={handleSelectAgent}
             />
           ))}
+          <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
+          {relayRooms.length > 0 ? (
+            relayRooms.map((room) => (
+              <RailRoom
+                key={room.id}
+                room={room}
+                active={isRoomActive(pathname, room.id)}
+                live={relayConnected}
+                onSelect={onNavigate}
+              />
+            ))
+          ) : (
+            <button
+              type="button"
+              aria-label="Create or join room"
+              title="Create or join room"
+              onClick={handleOpenRoomDialog}
+              className="mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[#222226] hover:text-[var(--ink)] motion-reduce:transition-none"
+            >
+              <span className="gh-avatar text-[var(--ink-muted)]" aria-hidden>
+                <HashIcon className="size-4" />
+              </span>
+            </button>
+          )}
         </nav>
         <UpdateButton update={update} installer={updateInstaller} rail />
         <Link
@@ -690,6 +850,44 @@ export const Sidebar = React.memo(function Sidebar({
                 active={pathname.startsWith(`/a/${agent.id}`)}
                 onSelect={handleSelectAgent}
                 onEdit={handleEditAgent}
+              />
+            ))
+          )}
+        </div>
+        <div className="gh-rows" data-testid="sidebar-rooms">
+          <div className="mb-0.5 flex items-center justify-between gap-1 pr-1">
+            <h2 className="gh-section-title pb-0">Rooms</h2>
+            <button
+              type="button"
+              aria-label="Create or join room"
+              title="Create or join room"
+              onClick={handleOpenRoomDialog}
+              className="gh-icon-btn size-6"
+            >
+              <PlusIcon aria-hidden className="size-3.5" />
+            </button>
+          </div>
+          {relayRooms.length === 0 ? (
+            <button
+              type="button"
+              onClick={handleOpenRoomDialog}
+              className="gh-row text-[var(--ink-muted)] transition-colors duration-150 motion-reduce:transition-none"
+            >
+              <span className="gh-avatar" aria-hidden>
+                <PlusIcon className="size-4" />
+              </span>
+              <span className="truncate">Create or join room</span>
+            </button>
+          ) : filteredRooms.length === 0 ? (
+            <p className="gh-row-sub px-2">No rooms match.</p>
+          ) : (
+            filteredRooms.map((room) => (
+              <RoomRow
+                key={room.id}
+                room={room}
+                active={isRoomActive(pathname, room.id)}
+                live={relayConnected}
+                onSelect={onNavigate}
               />
             ))
           )}

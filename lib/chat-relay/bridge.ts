@@ -465,8 +465,9 @@ function readRelaySettingsFromDb(): {
       .where(inArray(settings.key, [...RELAY_SETTING_KEYS]))
       .all()
     const map = new Map(rows.map((r) => [r.key, r.value]))
+    const enabledValue = map.get("chatRelay.enabled")
     const enabled =
-      map.get("chatRelay.enabled") === "on" || map.get("chatRelay.enabled") === "true"
+      enabledValue === "1" || enabledValue === "on" || enabledValue === "true"
     const serverUrl = (map.get("chatRelay.serverUrl") ?? "").trim()
     const token = (map.get("chatRelay.token") ?? "").trim()
     let roomIds: string[] = []

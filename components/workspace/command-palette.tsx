@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation"
 import {
   ActivityIcon,
   BugIcon,
+  HashIcon,
   HomeIcon,
+  Link2Icon,
   PlusIcon,
   SettingsIcon,
   SparklesIcon,
@@ -29,11 +31,14 @@ export function CommandPalette() {
   const router = useRouter()
   const {
     nav,
+    relayRooms,
+    relayConnected,
     dialog,
     openPalette,
     closeDialog,
     openAgentDialog,
     openSquadDialog,
+    openRoomDialog,
     openPlansDialog,
   } = useWorkspace()
   const open = dialog?.kind === "palette"
@@ -60,11 +65,11 @@ export function CommandPalette() {
       open={open}
       onOpenChange={(next) => (next ? openPalette() : closeDialog())}
       title="Jump to"
-      description="Agents, squads, threads and actions"
+      description="Agents, squads, rooms and actions"
       className="sm:max-w-lg"
     >
       <Command>
-        <CommandInput placeholder="Type an agent, squad, thread or action…" />
+        <CommandInput placeholder="Type an agent, squad, room or action…" />
         <CommandList className="max-h-96">
           <CommandEmpty>Nothing matches.</CommandEmpty>
           {nav.agents.length > 0 && (
@@ -98,6 +103,32 @@ export function CommandPalette() {
               ))}
             </CommandGroup>
           )}
+          {relayRooms.length > 0 && (
+            <CommandGroup heading="Rooms">
+              {relayRooms.map((room) => (
+                <CommandItem
+                  key={room.id}
+                  value={`room shared ${room.name} ${room.id}`}
+                  onSelect={() => go(`/r/${encodeURIComponent(room.id)}`)}
+                >
+                  <HashIcon className="size-4 text-muted-foreground" />
+                  <span className="truncate">{room.name}</span>
+                  <span className="truncate font-mono text-[11px] text-muted-foreground">
+                    {room.members.length === 1
+                      ? "1 person"
+                      : `${room.members.length} people`}{" "}
+                    · {room.bots.length === 1 ? "1 bot" : `${room.bots.length} bots`}
+                  </span>
+                  {relayConnected && (
+                    <span
+                      aria-hidden
+                      className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--up)]"
+                    />
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
           <CommandGroup heading="Actions">
             <CommandItem value="new bot agent create" onSelect={() => openAgentDialog()}>
               <PlusIcon />
@@ -109,6 +140,20 @@ export function CommandPalette() {
             >
               <UsersIcon />
               New squad
+            </CommandItem>
+            <CommandItem
+              value="create shared room chat relay new room"
+              onSelect={() => openRoomDialog("create")}
+            >
+              <HashIcon />
+              Create shared room
+            </CommandItem>
+            <CommandItem
+              value="join shared room with invite code link chat relay"
+              onSelect={() => openRoomDialog("join")}
+            >
+              <Link2Icon />
+              Join shared room with invite
             </CommandItem>
             <CommandItem value="home overview" onSelect={() => go("/")}>
               <HomeIcon />

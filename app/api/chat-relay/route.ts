@@ -17,7 +17,13 @@ import {
   ChatRelayClient,
   ChatRelayError,
   normalizeServerUrl,
+  type RelayUser,
 } from "@/lib/chat-relay/client"
+import {
+  parseInviteInput,
+  parseRoomIds,
+  type ChatRelayStatusPayload,
+} from "@/lib/chat-relay/invite-url"
 import { describeSetting, getSetting, setSetting } from "@/lib/config"
 
 export const runtime = "nodejs"
@@ -29,9 +35,28 @@ const postBodySchema = z.discriminatedUnion("action", [
     checkHealth: z.boolean().optional(),
   }),
   z.object({
+    action: z.literal("configure"),
+    serverUrl: z.string().trim().min(1, "Relay server URL is required."),
+    token: z.string().trim().optional(),
+    enabled: z.boolean().optional(),
+    verify: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("bootstrap"),
+    serverUrl: z.string().trim().min(1, "Relay server URL is required."),
+    handle: z.string().trim().min(1, "Handle is required.").max(40),
+    displayName: z.string().trim().min(1).max(64).optional(),
+    bootstrapSecret: z.string().trim().optional(),
+  }),
+  z.object({
+    action: z.literal("disconnect"),
+    clearCredentials: z.boolean().optional(),
+  }),
+  z.object({
     action: z.literal("create-room"),
     name: z.string().trim().min(1, "Room name is required.").max(120),
     addToBridged: z.boolean().optional(),
+    autoSync: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("create-invite"),
@@ -48,8 +73,9 @@ const postBodySchema = z.discriminatedUnion("action", [
     action: z.literal("join-invite"),
     code: z.string().trim().min(1, "Invite code is required."),
     handle: z.string().trim().min(1).max(40).optional(),
-    displayName: z.string().trim().min(1).max(80).optional(),
+    displayName: z.string().trim().min(1).max(64).optional(),
     serverUrl: z.string().trim().min(1).optional(),
+    autoSync: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("sync"),
@@ -73,21 +99,12 @@ function formatZodError(error: z.ZodError): string {
   )
 }
 
-function parseRoomIds(raw: string | undefined): string[] {
-  const trimmed = raw?.trim()
-  if (!trimmed) return []
-  let items: string[]
-  if (trimmed.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(trimmed)
-      items = Array.isArray(parsed) ? parsed.map((v) => String(v).trim()) : []
-    } catch {
-      items = trimmed.split(",").map((v) => v.trim())
-    }
-  } else {
-    items = trimmed.split(",").map((v) => v.trim())
+function tryNormalizeServerUrl(raw: string): string | null {
+  try {
+    return normalizeServerUrl(raw)
+  } catch {
+    return null
   }
-  return [...new Set(items.filter(Boolean))]
 }
 
 function appendRoomId(roomId: string): string[] {
@@ -98,13 +115,15 @@ function appendRoomId(roomId: string): string[] {
   return next
 }
 
-function buildSafeStatus() {
+function buildSafeStatus(): ChatRelayStatusPayload {
   const serverUrl = getSetting("chatRelay.serverUrl") ?? null
   const token = describeSetting("chatRelay.token")
   const roomIds = parseRoomIds(getSetting("chatRelay.roomIds"))
   const status = getChatRelayStatus()
+  const enabled = getSetting("chatRelay.enabled") === "1"
   return {
     configured: Boolean(serverUrl && token.set),
+    enabled,
     serverUrl,
     roomIds,
     token,
@@ -224,6 +243,37 @@ function createLocalBotRunner(): BotRunner {
   }
 }
 
+async function syncLocalBridge(
+  options: {
+    roomIds?: string[]
+    allowBotToBot?: boolean
+    maxBotChainDepth?: number
+    isDirectBotRoom?: boolean
+  } = {}
+): Promise<void> {
+  const serverUrl = getSetting("chatRelay.serverUrl")
+  const token = getSetting("chatRelay.token")
+  const roomIds = options.roomIds ?? parseRoomIds(getSetting("chatRelay.roomIds"))
+
+  if (!serverUrl || !token || roomIds.length === 0) {
+    await stopChatRelay()
+    return
+  }
+
+  const localBots = loadLocalRelayBots()
+  await syncChatRelay({
+    enabled: true,
+    serverUrl,
+    token,
+    roomIds,
+    localBots,
+    runBot: createLocalBotRunner(),
+    allowBotToBot: options.allowBotToBot,
+    maxBotChainDepth: options.maxBotChainDepth,
+    isDirectBotRoom: options.isDirectBotRoom,
+  })
+}
+
 export async function GET() {
   return Response.json(buildSafeStatus())
 }
@@ -265,6 +315,126 @@ export async function POST(request: Request) {
       return Response.json(safe)
     }
 
+    if (data.action === "configure") {
+      const normalizedUrl = tryNormalizeServerUrl(data.serverUrl)
+      if (!normalizedUrl) {
+        return Response.json(
+          { error: "Relay serverUrl must start with http:// or https://" },
+          { status: 400 }
+        )
+      }
+
+      setSetting("chatRelay.serverUrl", normalizedUrl)
+      if (data.token && data.token.length > 0) {
+        setSetting("chatRelay.token", data.token)
+      }
+      if (data.enabled !== undefined) {
+        setSetting("chatRelay.enabled", data.enabled ? "1" : "0")
+      }
+
+      const effectiveToken = getSetting("chatRelay.token") ?? null
+      let me: RelayUser | null = null
+      let healthy: boolean | undefined
+      let healthError: string | undefined
+
+      if (data.verify !== false) {
+        const client = new ChatRelayClient({
+          serverUrl: normalizedUrl,
+          token: effectiveToken,
+        })
+        if (effectiveToken) {
+          try {
+            const meRes = await client.me()
+            me = meRes.user
+            healthy = true
+            // Seed bridged roomIds from the server if none are configured locally yet
+            if (parseRoomIds(getSetting("chatRelay.roomIds")).length === 0) {
+              try {
+                const rooms = await client.listRooms()
+                if (rooms.length > 0) {
+                  setSetting("chatRelay.roomIds", rooms.map((r) => r.id).join(","))
+                }
+              } catch {
+                // Best-effort room discovery
+              }
+            }
+          } catch (err) {
+            healthy = false
+            healthError = err instanceof Error ? err.message : String(err)
+          }
+        } else {
+          try {
+            const health = await client.health()
+            healthy = Boolean(health.ok)
+          } catch (err) {
+            healthy = false
+            healthError = err instanceof Error ? err.message : String(err)
+          }
+        }
+      }
+
+      const shouldEnable = data.enabled ?? getSetting("chatRelay.enabled") === "1"
+      let syncError: string | undefined
+      if (shouldEnable && effectiveToken) {
+        try {
+          await syncLocalBridge()
+        } catch (err) {
+          syncError = err instanceof Error ? err.message : String(err)
+        }
+      } else if (data.enabled === false) {
+        await stopChatRelay()
+      }
+
+      return Response.json({
+        ...buildSafeStatus(),
+        me,
+        ...(healthy !== undefined ? { healthy } : {}),
+        ...(healthError ? { healthError } : {}),
+        ...(syncError ? { syncError } : {}),
+      })
+    }
+
+    if (data.action === "bootstrap") {
+      const normalizedUrl = tryNormalizeServerUrl(data.serverUrl)
+      if (!normalizedUrl) {
+        return Response.json(
+          { error: "Relay serverUrl must start with http:// or https://" },
+          { status: 400 }
+        )
+      }
+
+      const client = new ChatRelayClient({ serverUrl: normalizedUrl })
+      const created = await client.bootstrap({
+        handle: data.handle,
+        displayName: data.displayName || data.handle,
+        bootstrapSecret: data.bootstrapSecret || undefined,
+      })
+
+      // Keep the token strictly server-side; never return it raw to the browser.
+      setSetting("chatRelay.serverUrl", normalizedUrl)
+      setSetting("chatRelay.token", created.token)
+      setSetting("chatRelay.enabled", "1")
+
+      return Response.json(
+        {
+          user: created.user,
+          status: buildSafeStatus(),
+        },
+        { status: 201 }
+      )
+    }
+
+    if (data.action === "disconnect") {
+      await stopChatRelay()
+      setSetting("chatRelay.enabled", "0")
+      if (data.clearCredentials) {
+        setSetting("chatRelay.token", null)
+        setSetting("chatRelay.serverUrl", null)
+        setSetting("chatRelay.roomIds", null)
+      }
+      return Response.json(buildSafeStatus())
+    }
+
     if (data.action === "create-room") {
       const serverUrl = getSetting("chatRelay.serverUrl")
       const token = getSetting("chatRelay.token")
@@ -276,10 +446,29 @@ export async function POST(request: Request) {
       }
       const client = new ChatRelayClient({ serverUrl, token })
       const room = await client.createRoom(data.name)
-      if (data.addToBridged) {
+      if (data.addToBridged !== false) {
         appendRoomId(room.id)
       }
-      return Response.json({ room }, { status: 201 })
+
+      let syncError: string | undefined
+      const shouldSync = data.autoSync !== false
+      if (shouldSync) {
+        setSetting("chatRelay.enabled", "1")
+        try {
+          await syncLocalBridge()
+        } catch (err) {
+          syncError = err instanceof Error ? err.message : String(err)
+        }
+      }
+
+      return Response.json(
+        {
+          room,
+          status: buildSafeStatus(),
+          ...(syncError ? { syncError } : {}),
+        },
+        { status: 201 }
+      )
     }
 
     if (data.action === "create-invite") {
@@ -300,62 +489,99 @@ export async function POST(request: Request) {
     }
 
     if (data.action === "join-invite") {
-      const serverUrl = data.serverUrl || getSetting("chatRelay.serverUrl")
-      if (!serverUrl) {
+      const fallbackUrl = data.serverUrl || getSetting("chatRelay.serverUrl")
+      const parsedInvite = parseInviteInput(data.code, fallbackUrl)
+      const resolvedServerUrl = parsedInvite.serverUrl || fallbackUrl
+      const resolvedCode = parsedInvite.code
+
+      if (!resolvedServerUrl) {
         return Response.json(
           { error: "Chat relay server URL is required to join an invite." },
           { status: 400 }
         )
       }
-      const normalizedUrl = normalizeServerUrl(serverUrl)
-      const existingToken = getSetting("chatRelay.token") ?? null
+      if (!resolvedCode) {
+        return Response.json(
+          { error: "A valid invite code or invite link is required." },
+          { status: 400 }
+        )
+      }
+
+      const normalizedUrl = tryNormalizeServerUrl(resolvedServerUrl)
+      if (!normalizedUrl) {
+        return Response.json(
+          { error: "Relay serverUrl must start with http:// or https://" },
+          { status: 400 }
+        )
+      }
+
+      const savedServerUrl = getSetting("chatRelay.serverUrl")
+      const normalizedSavedUrl = savedServerUrl
+        ? tryNormalizeServerUrl(savedServerUrl)
+        : null
+      const existingToken =
+        !normalizedSavedUrl || normalizedSavedUrl === normalizedUrl
+          ? (getSetting("chatRelay.token") ?? null)
+          : null
+
       const client = new ChatRelayClient({
         serverUrl: normalizedUrl,
         token: existingToken,
       })
-      const joined = await client.redeemInvite(data.code, {
+      const fallbackDisplayName = data.handle?.replace(/^@+/, "") || data.handle
+      const joined = await client.redeemInvite(resolvedCode, {
         handle: data.handle,
-        displayName: data.displayName,
+        displayName: data.displayName || fallbackDisplayName,
       })
+
       // Keep the token strictly server-side; never return it raw to the browser.
       if (joined.token) {
         setSetting("chatRelay.token", joined.token)
-      }
-      if (!getSetting("chatRelay.serverUrl")) {
+        setSetting("chatRelay.serverUrl", normalizedUrl)
+      } else if (!getSetting("chatRelay.serverUrl")) {
         setSetting("chatRelay.serverUrl", normalizedUrl)
       }
       const roomIds = appendRoomId(joined.room.id)
+
+      let syncError: string | undefined
+      const shouldSync = data.autoSync !== false
+      if (shouldSync) {
+        setSetting("chatRelay.enabled", "1")
+        try {
+          await syncLocalBridge()
+        } catch (err) {
+          syncError = err instanceof Error ? err.message : String(err)
+        }
+      }
+
       return Response.json({
         user: joined.user,
         room: joined.room,
         roomIds,
         token: describeSetting("chatRelay.token"),
+        status: buildSafeStatus(),
+        ...(syncError ? { syncError } : {}),
       })
     }
 
     if (data.action === "sync") {
+      if (data.roomIds !== undefined) {
+        const uniqueRoomIds = [...new Set(data.roomIds)]
+        setSetting(
+          "chatRelay.roomIds",
+          uniqueRoomIds.length > 0 ? uniqueRoomIds.join(",") : null
+        )
+      }
+
       if (data.enabled === false) {
+        setSetting("chatRelay.enabled", "0")
         await stopChatRelay()
         return Response.json(buildSafeStatus())
       }
 
-      const serverUrl = getSetting("chatRelay.serverUrl")
-      const token = getSetting("chatRelay.token")
-      const roomIds = data.roomIds ?? parseRoomIds(getSetting("chatRelay.roomIds"))
-
-      if (!serverUrl || !token || roomIds.length === 0) {
-        await stopChatRelay()
-        return Response.json(buildSafeStatus())
-      }
-
-      const localBots = loadLocalRelayBots()
-      await syncChatRelay({
-        enabled: true,
-        serverUrl,
-        token,
-        roomIds,
-        localBots,
-        runBot: createLocalBotRunner(),
+      setSetting("chatRelay.enabled", "1")
+      await syncLocalBridge({
+        roomIds: data.roomIds,
         allowBotToBot: data.allowBotToBot,
         maxBotChainDepth: data.maxBotChainDepth,
         isDirectBotRoom: data.isDirectBotRoom,

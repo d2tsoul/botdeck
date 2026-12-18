@@ -8,6 +8,7 @@ import { CommandPalette } from "@/components/workspace/command-palette"
 import { WorkspaceProvider } from "@/components/workspace/context"
 import { MobileNav } from "@/components/workspace/mobile-nav"
 import { NotificationsProvider } from "@/components/workspace/notifier"
+import { WorkspaceRoomDialog } from "@/components/workspace/room-dialog-host"
 import { Sidebar } from "@/components/workspace/sidebar"
 import { getNavigation, getSystemStatus } from "@/queries/workspace"
 
@@ -44,6 +45,7 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
         <AgentDialog />
         <SquadDialog />
         <PlansDialog />
+        <WorkspaceRoomDialog />
       </NotificationsProvider>
     </WorkspaceProvider>
   )

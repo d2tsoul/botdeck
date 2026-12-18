@@ -28,6 +28,7 @@ import {
 import { clearAllThreads } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
 import { BotProfileAvatar } from "@/components/glyph"
+import { ChatRelayPanel } from "@/components/settings/chat-relay-panel"
 import { CodingAgentsSection } from "@/components/settings/coding-agents"
 import { Card } from "@/components/ui/card"
 import {
@@ -382,6 +383,8 @@ function GeneralSection({
         <SpotifyConnectionRow initialConnected={ghost.music.spotifyConnected} />
         <LocalApiTokenRow initial={apiToken} />
       </SettingsGroup>
+
+      <ChatRelayPanel />
 
       <SettingsGroup title="Data">
         <SettingsRow

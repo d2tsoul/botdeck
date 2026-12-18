@@ -1,0 +1,21 @@
+name = "ghost-chat-relay"
+main = "src/index.mjs"
+compatibility_date = "2025-04-01"
+
+[[durable_objects.bindings]]
+name = "CHAT_HUB"
+class_name = "ChatHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatHub"]
+
+# Optional configuration:
+# - PUBLIC_URL: Override the public base URL used in /join/:code invite links.
+#   Defaults to the incoming request origin (e.g. https://ghost-chat-relay.<subdomain>.workers.dev).
+# - BOOTSTRAP_SECRET: Require X-Bootstrap-Secret when calling POST /api/bootstrap.
+#   Recommended: set as an encrypted secret with `npx wrangler secret put BOOTSTRAP_SECRET`.
+#
+# [vars]
+# PUBLIC_URL = "https://chat.yourdomain.com"
+# BOOTSTRAP_SECRET = "replace-with-a-random-secret"

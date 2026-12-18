@@ -52,6 +52,7 @@ const integrationSettings = {
   // JSON: which agent/squad and thread Telegram messages go to
   "telegram.target": { env: null, internal: true },
   // Optional self-hosted Ghost Chat Relay (empty by default; local-first)
+  "chatRelay.enabled": { env: "CHAT_RELAY_ENABLED" },
   "chatRelay.serverUrl": { env: "CHAT_RELAY_URL" },
   "chatRelay.token": { env: "CHAT_RELAY_TOKEN", secret: true },
   "chatRelay.roomIds": { env: "CHAT_RELAY_ROOM_IDS" },

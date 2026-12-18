@@ -428,6 +428,13 @@ export class ChatRelayClient {
     )
   }
 
+  async listMessages(
+    roomId: string,
+    options: { afterSeq?: number; limit?: number } = {}
+  ): Promise<{ messages: RelayMessage[]; lastSeq: number; hasMore: boolean }> {
+    return this.getMessages(roomId, options)
+  }
+
   async catchUp(
     roomId: string,
     afterSeq: number,
@@ -576,6 +583,12 @@ export class ChatRelayClient {
     }
 
     return this.openSocket(true)
+  }
+
+  connectWs(
+    options: { roomId?: string; lastSeqByRoom?: Record<string, number> } = {}
+  ): Promise<void> {
+    return this.connect(options)
   }
 
   private openSocket(isInitial: boolean): Promise<void> {
