@@ -45,16 +45,19 @@ import {
   createMemoryTools,
   createMessageBotTool,
   createRoutineTools,
+  createRunAgyTool,
   createWebTools,
   createVaultTools,
   createWorkstationTools,
   isDesktopAction,
+  isRunAgyAvailable,
   SIGHT_TOOLS,
   type MemorySavedData,
   type SideReplyData,
   type XirynMessage,
   type ToolEnv,
 } from "@/lib/agent/tools"
+import { activeBackgroundAgyThreadIds } from "@/lib/agent/run-agy"
 import { learnFromTurn } from "@/lib/agent/learn"
 import { autoCompactThread, isModelInput } from "@/lib/agent/context"
 import { batchPrompt, steerBatchMs } from "@/lib/agent/batch"
@@ -522,7 +525,12 @@ export async function waitForPendingBatch(threadId: string): Promise<Run | null>
 }
 
 export function activeThreadIds() {
-  return [...runs().values()].filter((run) => !run.done).map((run) => run.threadId)
+  return [
+    ...new Set([
+      ...[...runs().values()].filter((run) => !run.done).map((run) => run.threadId),
+      ...activeBackgroundAgyThreadIds(),
+    ]),
+  ]
 }
 
 // Tracks which listener set currently owns a stream controller so cancel()
@@ -2233,6 +2241,7 @@ export async function startTurn({
     workstation: isWorkstationConfigured(),
     // Search works without Firecrawl too (Exa MCP), so web tools are always on
     web: true,
+    runAgy: isRunAgyAvailable(),
     channel,
     routine: routine?.name,
   }
@@ -2679,6 +2688,7 @@ export async function startTurn({
     // A routine's own runs don't schedule more routines
     ...(routine ? {} : createRoutineTools(env)),
     ...createIssueTools(env),
+    ...(capabilities.runAgy ? createRunAgyTool(env, { channel }) : {}),
     ...(thread.squad
       ? createDelegateTool((targetId, handoverBrief) => {
           const target = members.find((member) => member.id === targetId)

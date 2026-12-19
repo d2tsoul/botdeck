@@ -27,6 +27,18 @@ import {
 } from "@/lib/agent/history"
 import { searchMemories } from "@/lib/agent/memory-distill"
 import {
+  DEFAULT_RUN_AGY_MODEL,
+  DEFAULT_RUN_AGY_MODEL_LABEL,
+  isRemoteSshEnvironment,
+  isRunAgyAvailable,
+  launchAgyWorker,
+  resolveRunAgyCwd,
+  resolveRunAgyModel,
+  type RunAgyCompletion,
+  type RunAgyLaunchOptions,
+  type RunAgyStartedResult,
+} from "@/lib/agent/run-agy"
+import {
   createIssue,
   emitIssueChanged,
   getIssueById,
@@ -1147,6 +1159,72 @@ export function createIssueTools(env: ToolEnv, database: DB = db) {
   }
 }
 
+/* ──────────────────────────── run_agy ─────────────────────────── */
+
+export {
+  DEFAULT_RUN_AGY_MODEL,
+  DEFAULT_RUN_AGY_MODEL_LABEL,
+  isRemoteSshEnvironment,
+  isRunAgyAvailable,
+  resolveRunAgyCwd,
+  resolveRunAgyModel,
+  type RunAgyCompletion,
+  type RunAgyLaunchOptions,
+  type RunAgyStartedResult,
+}
+
+export const runAgyInputSchema = z.object({
+  task: z
+    .string()
+    .trim()
+    .min(1, "Provide a task for agy to run.")
+    .max(50_000)
+    .describe(
+      "Clear, self-contained coding, debugging, or repository orchestration task for the local Antigravity (agy) CLI to execute in the background."
+    ),
+  cwd: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe(
+      "Optional local working directory path. Defaults to the current bot or thread workspace directory."
+    ),
+  model: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe(
+      `Optional Antigravity model name or flag (e.g. "${DEFAULT_RUN_AGY_MODEL_LABEL}" or "${DEFAULT_RUN_AGY_MODEL}"). Defaults to "${DEFAULT_RUN_AGY_MODEL_LABEL}" (${DEFAULT_RUN_AGY_MODEL}).`
+    ),
+})
+
+// Starts the local `agy` CLI in the background on the owner's Ultra
+// subscription, tracks it in Ghost's Activity → Working panel, and posts its
+// summary back to the originating thread when finished.
+export function createRunAgyTool(env: ToolEnv, options?: RunAgyLaunchOptions) {
+  return {
+    run_agy: tool({
+      description: `Run a coding, debugging, or multi-file repository orchestration task in the background using the local Antigravity (\`agy\`) CLI on the owner's local Google AI Ultra subscription. Returns immediately with status "started" and the worker identifier; progress shows in Ghost's Activity → Working panel and the final result is posted back to this thread when finished. Defaults to model "${DEFAULT_RUN_AGY_MODEL_LABEL}" (${DEFAULT_RUN_AGY_MODEL}) and the bot/thread workspace directory.`,
+      inputSchema: runAgyInputSchema,
+      execute: async ({ task, cwd, model }) =>
+        launchAgyWorker(
+          {
+            agent: env.current(),
+            threadId: env.threadId,
+            task,
+            cwd,
+            model,
+          },
+          options
+        ),
+    }),
+  }
+}
+
 /* ────────────────────────── tool bundle ───────────────────────── */
 
 export function agentTools(
@@ -1155,6 +1233,7 @@ export function agentTools(
     workstation?: boolean
     web?: boolean
     routine?: boolean
+    runAgy?: boolean
     database?: DB
   }
 ) {
@@ -1167,6 +1246,7 @@ export function agentTools(
     ...(options?.web ? createWebTools() : {}),
     ...(options?.routine ? {} : createRoutineTools(env)),
     ...createIssueTools(env, database),
+    ...(options?.runAgy ? createRunAgyTool(env, { database }) : {}),
   }
 }
 
@@ -1179,6 +1259,7 @@ export type XirynTools = ReturnType<typeof createWorkstationTools> &
   ReturnType<typeof createWebTools> &
   ReturnType<typeof createRoutineTools> &
   ReturnType<typeof createIssueTools> &
+  ReturnType<typeof createRunAgyTool> &
   ReturnType<typeof createDelegateTool> &
   ReturnType<typeof createMessageBotTool>
 

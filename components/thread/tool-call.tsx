@@ -147,6 +147,11 @@ const META: Record<string, Meta> = {
     label: "update task",
     summary: (i) => str(i.identifier) || str(i.id),
   },
+  run_agy: {
+    icon: SquareTerminalIcon,
+    label: "agy",
+    summary: (i) => str(i.task).split(/\r?\n/)[0] || "Antigravity task",
+  },
   request_takeover: { icon: HandIcon, label: "hand over", summary: (i) => str(i.reason) },
   vault_list: { icon: LockIcon, label: "vault", summary: () => "list saved items" },
   vault_fill: {
@@ -453,6 +458,24 @@ function Details({ part }: { part: ToolPart }) {
             </li>
           ))}
         </ul>
+      )
+    }
+    case "run_agy": {
+      const meta = [
+        str(output?.status),
+        str(output?.issueIdentifier),
+        str(output?.model) || str(input.model),
+        str(output?.cwd) || str(input.cwd),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      return (
+        <div className="flex flex-col gap-1.5 text-[13px]">
+          <p>{str(input.task)}</p>
+          {meta && (
+            <span className="font-mono text-[11px] text-muted-foreground">{meta}</span>
+          )}
+        </div>
       )
     }
     case "message_bot": {

@@ -419,6 +419,46 @@ describe("useDictation streaming transcript transitions", () => {
     expect(streamingTranscriptText(state)).toBe("Hello world. Next part done!")
   })
 
+  it("deduplicates repeated final events and cumulative interim/final transcripts", () => {
+    let state = EMPTY_STREAMING_TRANSCRIPT
+    state = applyStreamingTranscript(state, {
+      text: "А теперь давай проверим русский язык.",
+      isFinal: true,
+    })
+    // Repeated final event for the same utterance (e.g., is_final + speech_final)
+    state = applyStreamingTranscript(state, {
+      text: "А теперь давай проверим русский язык.",
+      isFinal: true,
+    })
+    expect(state.committed).toBe("А теперь давай проверим русский язык.")
+
+    // Cumulative interim containing already-committed prefix
+    state = applyStreamingTranscript(state, {
+      text: "А теперь давай проверим русский язык. Идеально",
+      isFinal: false,
+    })
+    expect(streamingTranscriptText(state)).toBe(
+      "А теперь давай проверим русский язык. Идеально"
+    )
+
+    // Cumulative final containing already-committed prefix
+    state = applyStreamingTranscript(state, {
+      text: "А теперь давай проверим русский язык. Идеально просто.",
+      isFinal: true,
+    })
+    expect(state).toEqual({
+      committed: "А теперь давай проверим русский язык. Идеально просто.",
+      interim: "",
+    })
+
+    // Trailing duplicate of the second sentence
+    state = applyStreamingTranscript(state, {
+      text: "Идеально просто.",
+      isFinal: true,
+    })
+    expect(state.committed).toBe("А теперь давай проверим русский язык. Идеально просто.")
+  })
+
   it("streams 16 kHz Int16 PCM chunks live and transitions interim -> final on finish()", async () => {
     const encoder = new TextEncoder()
     let sseController!: ReadableStreamDefaultController<Uint8Array>

@@ -829,12 +829,17 @@ function ChatSession({
   React.useEffect(
     () =>
       listen((event) => {
-        if (event.type === "memory-saved" && event.threadId === threadId) {
+        if (
+          (event.type === "memory-saved" || event.type === "turn-finished") &&
+          event.threadId === threadId
+        ) {
           if (busyRef.current || batchedRestartRef.current) return
           void threadMessages(threadId)
             .then((saved) => {
               if (busyRef.current) return
-              setMessages(saved as XirynMessage[])
+              setMessages((current) =>
+                mergeStableMessages(current, saved as XirynMessage[])
+              )
             })
             .catch(() => {})
           return

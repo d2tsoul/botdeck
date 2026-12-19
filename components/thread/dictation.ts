@@ -69,22 +69,48 @@ export function appendTranscriptSegment(current: string, next: string): string {
   return /\s$/.test(current) ? `${current}${piece}` : `${current} ${piece}`
 }
 
+function stripCommittedPrefix(committed: string, incoming: string): string {
+  if (!committed || !incoming) return incoming
+  if (incoming === committed) return ""
+  if (incoming.startsWith(committed)) {
+    const rest = incoming.slice(committed.length).trimStart()
+    return rest
+  }
+  return incoming
+}
+
+function endsWithSegment(committed: string, segment: string): boolean {
+  if (!committed || !segment) return false
+  if (committed === segment) return true
+  return (
+    committed.endsWith(` ${segment}`) ||
+    (committed.endsWith(segment) &&
+      (committed.length === segment.length ||
+        /[\s.,!?;:)]/.test(committed[committed.length - segment.length - 1] ?? "")))
+  )
+}
+
 export function applyStreamingTranscript(
   state: StreamingTranscriptState,
   event: { text: string; isFinal: boolean }
 ): StreamingTranscriptState {
   const cleaned = event.text.replace(/\s+/g, " ").trim()
   if (event.isFinal) {
+    if (!cleaned) return { committed: state.committed, interim: "" }
+    if (endsWithSegment(state.committed, cleaned)) {
+      return { committed: state.committed, interim: "" }
+    }
+    if (state.committed && cleaned.startsWith(state.committed)) {
+      return { committed: cleaned, interim: "" }
+    }
     return {
-      committed: cleaned
-        ? appendTranscriptSegment(state.committed, cleaned)
-        : state.committed,
+      committed: appendTranscriptSegment(state.committed, cleaned),
       interim: "",
     }
   }
   return {
     committed: state.committed,
-    interim: cleaned,
+    interim: stripCommittedPrefix(state.committed, cleaned),
   }
 }
 

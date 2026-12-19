@@ -51,6 +51,7 @@ export const TOOL_STEP_LABELS: Readonly<Record<string, string>> = {
   issue_create: "Adding a task",
   issue_list: "Checking tasks",
   issue_update: "Updating a task",
+  run_agy: "Starting Antigravity",
   request_takeover: "Handing you the screen",
   vault_list: "Checking your vault",
   vault_fill: "Checking your vault",

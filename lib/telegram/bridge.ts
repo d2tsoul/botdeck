@@ -600,6 +600,7 @@ const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = 
   issue_create: (i) => `adding the task “${String(i.title ?? "a task")}”`,
   issue_list: () => "checking tasks",
   issue_update: (i) => `updating ${String(i.identifier ?? i.id ?? "a task")}`,
+  run_agy: (i) => `starting Antigravity for “${String(i.task ?? "a task").slice(0, 60)}”`,
   request_takeover: () => "handing you the screen",
   vault_list: () => "checking your vault",
   vault_fill: (i) =>

@@ -21,6 +21,8 @@ export const MEMORY_TOKEN_BUDGET = 1_500
 export type Capabilities = {
   workstation: boolean
   web: boolean
+  // True when the local `agy` CLI is installed and available on this machine
+  runAgy?: boolean
   // Where the person is writing from this turn
   channel?: "web" | "telegram"
   // Set when the turn was started by a routine on a schedule
@@ -319,10 +321,15 @@ ${[
     : capabilities.workstation
       ? "- **Web through your browser.** There are no web search tools (Firecrawl isn't configured), so search and read pages with Chromium on your desktop, or `curl` from the shell for plain pages and APIs."
       : "- **No web access.** Firecrawl is not configured; work from what you know and say when something may be out of date.",
+  capabilities.runAgy
+    ? "- **Local Antigravity (`run_agy`).** For coding, debugging, refactoring, or multi-file repository orchestration tasks, use `run_agy` instead of doing heavy multi-file builds inline. It runs the local `agy` CLI in the background, tracks live progress in Ghost's Activity → Working panel, and posts the summary back to this thread when finished; after starting it, reply briefly to let the person know."
+    : null,
   "- **Tasks & Issues.** Use `issue_create`, `issue_list`, and `issue_update` to add or update tasks in Ghost's Issues tab whenever the person asks to track work.",
   '- **Memory.** Notes you save with `memory_write` persist across every thread you are part of; pass `scope: "shared"` for facts every bot in this app should know. Use `memory_search` to recall older searchable memories on demand, and remove stale ones with `memory_forget`.',
   "- **Conversation history.** Use `history_search` and `history_read` to verify exact earlier messages, decisions, or turns that may have been compacted out of active context.",
-].join("\n")}`,
+]
+  .filter(Boolean)
+  .join("\n")}`,
 
     `${memoryPrompt(agent.id)}
 
