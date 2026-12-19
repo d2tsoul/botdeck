@@ -340,24 +340,46 @@ export function Composer({
     } catch {}
   }, [text, draftKey])
 
-  // Voice typing: what was in the box before speaking, then the words
-  // heard so far. Null once the text has been sent, so late results from
-  // the recogniser don't bring it back.
+  // Voice typing: what was in the box before speaking, plus live interim
+  // words shown in grey while streaming. Null once the text has been sent
+  // or committed, so late results from the recogniser don't bring it back.
+  const [liveDictation, setLiveDictation] = React.useState("")
+  const previewRef = React.useRef<HTMLDivElement>(null)
   const spokenAfter = React.useRef<string | null>(null)
   const dictation = useDictation({
     onText: (final, interim) => {
       if (spokenAfter.current === null) return
-      setText(spokenAfter.current + final + interim)
+      if (final) {
+        setLiveDictation("")
+        setText(spokenAfter.current + final)
+        spokenAfter.current = null
+        ref.current?.focus()
+      } else {
+        setLiveDictation(interim)
+      }
     },
-    onProblem: (message) => toast.add({ type: "error", title: message }),
+    onProblem: (message) => {
+      setLiveDictation("")
+      spokenAfter.current = null
+      toast.add({ type: "error", title: message })
+    },
   })
   const listening = dictation.state === "listening" || dictation.state === "starting"
   const preparing = dictation.state === "preparing"
   const transcribing = dictation.state === "transcribing"
   const readyLabel = preparing ? voiceReadyLabel(dictation.whisperStatus) : null
+  const hasLiveDictation = liveDictation.length > 0
+  const dictationPrefix = text && !/\s$/.test(text) ? `${text} ` : text
+
+  React.useEffect(() => {
+    if (previewRef.current) {
+      previewRef.current.scrollTop = previewRef.current.scrollHeight
+    }
+  }, [liveDictation])
 
   const startDictation = () => {
     spokenAfter.current = text && !/\s$/.test(text) ? `${text} ` : text
+    setLiveDictation("")
     void dictation.start()
     ref.current?.focus()
   }
@@ -404,10 +426,14 @@ export function Composer({
   // A message can be text, pictures or both, whether or not the bot is answering
   const canSend = !!text.trim() || pictures.length > 0
   const submit = () => {
-    const value = text.trim()
-    if (!canSend || disabled || uploading || (busy && !onSteer)) return
-    if (listening || preparing) {
+    const value = (
+      hasLiveDictation ? (spokenAfter.current ?? dictationPrefix) + liveDictation : text
+    ).trim()
+    if ((!canSend && !hasLiveDictation) || disabled || uploading || (busy && !onSteer))
+      return
+    if (listening || preparing || hasLiveDictation) {
       spokenAfter.current = null
+      setLiveDictation("")
       dictation.cancel()
     }
     if (busy) {
@@ -592,42 +618,68 @@ export function Composer({
         )}
         <div className="flex w-full items-end gap-2">
           {leadingControl}
-          <textarea
-            ref={ref}
-            data-testid="composer-input"
-            value={text}
-            aria-label={placeholder}
-            onChange={(event) => {
-              // Typing takes over from the microphone
-              if (listening || preparing) {
-                spokenAfter.current = null
-                dictation.cancel()
-              }
-              setText(event.target.value)
-            }}
-            onPaste={(event) => {
-              // Plain text pastes as usual; only image files are taken over
-              const files = clipboardImageFiles(event.clipboardData)
-              if (files.length === 0) return
-              event.preventDefault()
-              addPictures(files)
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
+          <div className="grid min-w-0 flex-1">
+            {hasLiveDictation && (
+              <div
+                ref={previewRef}
+                aria-hidden="true"
+                data-testid="composer-dictation-preview"
+                className="pointer-events-none col-start-1 row-start-1 max-h-64 min-h-10 overflow-y-auto py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] break-words whitespace-pre-wrap"
+              >
+                {dictationPrefix && (
+                  <span className="text-[var(--ink)]">{dictationPrefix}</span>
+                )}
+                <span
+                  data-testid="composer-dictation-interim"
+                  className="text-[var(--ink-muted)]"
+                >
+                  {liveDictation}
+                </span>
+              </div>
+            )}
+            <textarea
+              ref={ref}
+              data-testid="composer-input"
+              value={text}
+              aria-label={placeholder}
+              onChange={(event) => {
+                // Typing takes over from the microphone
+                if (listening || preparing || hasLiveDictation) {
+                  spokenAfter.current = null
+                  setLiveDictation("")
+                  dictation.cancel()
+                }
+                setText(event.target.value)
+              }}
+              onPaste={(event) => {
+                // Plain text pastes as usual; only image files are taken over
+                const files = clipboardImageFiles(event.clipboardData)
+                if (files.length === 0) return
                 event.preventDefault()
-                submit()
-              }
-            }}
-            rows={1}
-            autoFocus={autoFocus}
-            placeholder={placeholder}
-            disabled={disabled}
-            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
-          />
+                addPictures(files)
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault()
+                  submit()
+                }
+              }}
+              rows={1}
+              autoFocus={autoFocus}
+              placeholder={placeholder}
+              disabled={disabled}
+              className={cn(
+                "col-start-1 row-start-1 block [field-sizing:content] max-h-64 min-h-10 w-full min-w-0 resize-none bg-transparent py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] outline-none disabled:opacity-40",
+                hasLiveDictation
+                  ? "text-transparent caret-[var(--ink)] placeholder:text-transparent"
+                  : "text-[var(--ink)] placeholder:text-[var(--ink-faint)]"
+              )}
+            />
+          </div>
         </div>
         <div className="flex w-full items-center gap-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -657,13 +709,17 @@ export function Composer({
           {dictation.state !== "unsupported" && (
             <button
               type="button"
-              onClick={() =>
-                listening
-                  ? void dictation.stop()
-                  : preparing
-                    ? dictation.cancel()
-                    : startDictation()
-              }
+              onClick={() => {
+                if (listening) {
+                  void dictation.stop()
+                } else if (preparing) {
+                  spokenAfter.current = null
+                  setLiveDictation("")
+                  dictation.cancel()
+                } else {
+                  startDictation()
+                }
+              }}
               aria-label={
                 listening
                   ? "Stop dictation"

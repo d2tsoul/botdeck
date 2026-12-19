@@ -2,16 +2,22 @@
 
 import * as React from "react"
 
+import { encodeFloat32ToInt16Pcm } from "@/lib/voice/cloud-stt"
+import type { GrokSttServerEvent } from "@/lib/voice/grok-stt-stream"
 import type { WhisperLanguage, WhisperStatus } from "@/lib/voice/whisper"
 
-// Voice typing through Ghost's transcription backend (local Whisper medium
-// or configured Cloud STT): the microphone is recorded with WebAudio,
-// resampled to 16 kHz mono PCM and transcribed by /api/voice/whisper. No
+// Voice typing through Ghost's transcription backend (local Whisper medium,
+// batch Cloud STT, or xAI Grok Streaming WebSocket STT): the microphone is
+// recorded with WebAudio, resampled to 16 kHz mono PCM and sent either in
+// real time to /api/voice/stream or on stop to /api/voice/whisper. No
 // browser speech service is involved, so it works the same in Electron, and
 // in Ukrainian, Russian and English.
 
 const WHISPER_RATE = 16_000
 const STATUS_POLL_MS = 2_000
+// ~200 ms of 16 kHz mono PCM per chunk for low-latency streaming over localhost
+const STREAM_CHUNK_SAMPLES = 3_200
+const STREAM_FINISH_TIMEOUT_MS = 2_500
 
 // Linear-interpolation resampling of mono PCM to the 16 kHz Whisper expects
 export function resampleTo16k(
@@ -43,6 +49,53 @@ function concat(chunks: Float32Array[]): Float32Array {
     offset += chunk.length
   }
   return output
+}
+
+export type StreamingTranscriptState = {
+  committed: string
+  interim: string
+}
+
+export const EMPTY_STREAMING_TRANSCRIPT: StreamingTranscriptState = {
+  committed: "",
+  interim: "",
+}
+
+export function appendTranscriptSegment(current: string, next: string): string {
+  const piece = next.replace(/\s+/g, " ").trim()
+  if (!piece) return current
+  if (!current) return piece
+  if (/^[,.;:!?)]/.test(piece)) return `${current}${piece}`
+  return /\s$/.test(current) ? `${current}${piece}` : `${current} ${piece}`
+}
+
+export function applyStreamingTranscript(
+  state: StreamingTranscriptState,
+  event: { text: string; isFinal: boolean }
+): StreamingTranscriptState {
+  const cleaned = event.text.replace(/\s+/g, " ").trim()
+  if (event.isFinal) {
+    return {
+      committed: cleaned
+        ? appendTranscriptSegment(state.committed, cleaned)
+        : state.committed,
+      interim: "",
+    }
+  }
+  return {
+    committed: state.committed,
+    interim: cleaned,
+  }
+}
+
+export function streamingTranscriptText(state: StreamingTranscriptState): string {
+  return appendTranscriptSegment(state.committed, state.interim)
+}
+
+export function isStreamingWhisperStatus(
+  status?: Pick<WhisperStatus, "provider" | "streaming"> | null
+): boolean {
+  return Boolean(status && (status.streaming || status.provider === "xai"))
 }
 
 export function voiceReadyLabel(status?: Pick<WhisperStatus, "progress"> | null) {
@@ -129,6 +182,261 @@ export async function transcribeWithWhisper(
   }
   if (!response.ok) throw new Error(result.error ?? "Whisper couldn't transcribe that.")
   return result.text?.trim() ?? ""
+}
+
+export type StreamingDictationSession = {
+  ready: Promise<void>
+  pushAudio(samples: Float32Array, inputSampleRate: number): void
+  finish(): Promise<string>
+  cancel(): void
+  getState(): StreamingTranscriptState
+}
+
+// Opens a live dictation session against /api/voice/stream (SSE events back,
+// 16 kHz Int16 LE PCM chunks posted in order) and tracks interim + final text.
+export function createStreamingDictationSession({
+  language,
+  onInterim,
+  onError,
+  fetchImpl = fetch,
+  chunkSamples = STREAM_CHUNK_SAMPLES,
+  finishTimeoutMs = STREAM_FINISH_TIMEOUT_MS,
+}: {
+  language?: WhisperLanguage
+  onInterim: (liveText: string, state: StreamingTranscriptState) => void
+  onError: (message: string) => void
+  fetchImpl?: typeof fetch
+  chunkSamples?: number
+  finishTimeoutMs?: number
+}): StreamingDictationSession {
+  const abort = new AbortController()
+  let transcript: StreamingTranscriptState = EMPTY_STREAMING_TRANSCRIPT
+  let sessionId: string | null = null
+  let cancelled = false
+  let finishing = false
+  let streamEnded = false
+  let hadError = false
+  let buffered: Float32Array[] = []
+  let bufferedCount = 0
+  let sendQueue: Promise<void> = Promise.resolve()
+
+  let resolveReady!: () => void
+  let rejectReady!: (error: Error) => void
+  let readySettled = false
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = () => {
+      if (readySettled) return
+      readySettled = true
+      resolve()
+    }
+    rejectReady = (error) => {
+      if (readySettled) return
+      readySettled = true
+      reject(error)
+    }
+  })
+
+  let resolveDone!: () => void
+  const done = new Promise<void>((resolve) => {
+    resolveDone = () => {
+      streamEnded = true
+      resolve()
+    }
+  })
+
+  const reportError = (message: string) => {
+    if (cancelled || hadError) return
+    hadError = true
+    if (!readySettled) {
+      rejectReady(new Error(message))
+    } else {
+      onError(message)
+    }
+    resolveDone()
+  }
+
+  const handleServerEvent = (event: GrokSttServerEvent) => {
+    if (cancelled) return
+    if (event.type === "session") {
+      sessionId = event.sessionId
+      resolveReady()
+      return
+    }
+    if (event.type === "transcript") {
+      transcript = applyStreamingTranscript(transcript, {
+        text: event.text,
+        isFinal: event.isFinal,
+      })
+      onInterim(streamingTranscriptText(transcript), transcript)
+      return
+    }
+    if (event.type === "error") {
+      reportError(event.error)
+      return
+    }
+    if (event.type === "done") {
+      resolveDone()
+    }
+  }
+
+  const startStream = async () => {
+    const query = language ? `?language=${encodeURIComponent(language)}` : ""
+    let response: Response
+    try {
+      response = await fetchImpl(`/api/voice/stream${query}`, {
+        method: "GET",
+        headers: { Accept: "text/event-stream" },
+        signal: abort.signal,
+      })
+    } catch (error) {
+      if (cancelled) {
+        resolveReady()
+        resolveDone()
+        return
+      }
+      reportError(
+        error instanceof Error
+          ? error.message
+          : "Couldn't open Grok streaming transcription."
+      )
+      return
+    }
+
+    if (!response.ok || !response.body) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string }
+      reportError(body.error ?? "Couldn't start Grok streaming transcription.")
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ""
+
+    try {
+      for (;;) {
+        const { done: eof, value } = await reader.read()
+        if (eof) break
+        pending += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
+        for (;;) {
+          const splitAt = pending.indexOf("\n\n")
+          if (splitAt < 0) break
+          const frame = pending.slice(0, splitAt)
+          pending = pending.slice(splitAt + 2)
+          const dataLines = frame
+            .split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim())
+          if (dataLines.length === 0) continue
+          try {
+            const parsed = JSON.parse(dataLines.join("\n")) as GrokSttServerEvent
+            handleServerEvent(parsed)
+          } catch {
+            // Ignore malformed SSE payload
+          }
+        }
+      }
+    } catch (error) {
+      if (!cancelled && !finishing && !streamEnded) {
+        reportError(
+          error instanceof Error ? error.message : "Streaming dictation connection lost."
+        )
+      }
+    } finally {
+      reader.releaseLock()
+      if (!readySettled && !cancelled) {
+        rejectReady(new Error("Streaming dictation closed before starting."))
+      }
+      resolveDone()
+    }
+  }
+
+  void startStream()
+
+  const enqueueChunk = (pcm16k: Float32Array) => {
+    if (pcm16k.length === 0 || cancelled || hadError) return
+    const bytes = encodeFloat32ToInt16Pcm(pcm16k)
+    sendQueue = sendQueue.then(async () => {
+      if (cancelled || hadError || streamEnded) return
+      try {
+        await ready
+      } catch {
+        return
+      }
+      if (!sessionId || cancelled || hadError || streamEnded) return
+      try {
+        await fetchImpl(`/api/voice/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: new Blob([bytes]),
+        })
+      } catch {
+        // Stream errors surface via SSE
+      }
+    })
+  }
+
+  const flushBuffered = () => {
+    if (buffered.length === 0) return
+    const merged = concat(buffered)
+    buffered = []
+    bufferedCount = 0
+    enqueueChunk(merged)
+  }
+
+  return {
+    ready,
+    pushAudio(samples: Float32Array, inputSampleRate: number) {
+      if (cancelled || finishing || hadError || streamEnded) return
+      const resampled = resampleTo16k(samples, inputSampleRate)
+      if (resampled.length === 0) return
+      buffered.push(resampled)
+      bufferedCount += resampled.length
+      if (bufferedCount >= chunkSamples) {
+        flushBuffered()
+      }
+    },
+    async finish(): Promise<string> {
+      if (cancelled) return ""
+      finishing = true
+      flushBuffered()
+      await sendQueue
+      if (sessionId && !streamEnded && !hadError) {
+        try {
+          await fetchImpl(
+            `/api/voice/stream?sessionId=${encodeURIComponent(sessionId)}&action=finish`,
+            { method: "POST" }
+          )
+        } catch {
+          // Proceed with what we have
+        }
+        await Promise.race([
+          done,
+          new Promise<void>((resolve) => setTimeout(resolve, finishTimeoutMs)),
+        ])
+      }
+      abort.abort()
+      return streamingTranscriptText(transcript)
+    },
+    cancel() {
+      if (cancelled) return
+      cancelled = true
+      buffered = []
+      bufferedCount = 0
+      abort.abort()
+      resolveReady()
+      resolveDone()
+      if (sessionId) {
+        const id = sessionId
+        sessionId = null
+        void fetchImpl(`/api/voice/stream?sessionId=${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        }).catch(() => {})
+      }
+    },
+    getState() {
+      return transcript
+    },
+  }
 }
 
 export function audioContextClass(): typeof AudioContext | null {
@@ -240,6 +548,7 @@ type Recording = {
   stream: MediaStream
   chunks: Float32Array[]
   stopCapture: () => void
+  streaming: StreamingDictationSession | null
 }
 
 export function useDictation({
@@ -247,14 +556,14 @@ export function useDictation({
   onProblem,
   language,
 }: {
-  // The transcribed text, and the words still being heard (always empty:
-  // Whisper answers once recording stops)
+  // Final committed text on stop, and live interim text while streaming
   onText: (final: string, interim: string) => void
   onProblem: (message: string) => void
   language?: WhisperLanguage
 }) {
   const [state, setState] = React.useState<DictationState>("idle")
   const [whisperStatus, setWhisperStatus] = React.useState<WhisperStatus | null>(null)
+  const [interimText, setInterimText] = React.useState("")
   const recording = React.useRef<Recording | null>(null)
   const prepareAbort = React.useRef<AbortController | null>(null)
   const startId = React.useRef(0)
@@ -287,8 +596,9 @@ export function useDictation({
     const id = ++startId.current
     const abort = new AbortController()
     prepareAbort.current = abort
+    let ready: WhisperStatus | null = null
     try {
-      const ready = await prepareWhisper({
+      ready = await prepareWhisper({
         signal: abort.signal,
         onProgress: (status) => {
           if (id !== startId.current) return
@@ -309,6 +619,7 @@ export function useDictation({
       return
     }
     setState("starting")
+    setInterimText("")
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -334,28 +645,101 @@ export function useDictation({
       void context.close().catch(() => {})
       return
     }
+
+    if (isStreamingWhisperStatus(ready)) {
+      const streaming = createStreamingDictationSession({
+        language: handlers.current.language,
+        onInterim: (live) => {
+          if (id !== startId.current) return
+          setInterimText(live)
+          handlers.current.onText("", live)
+        },
+        onError: (message) => {
+          if (id !== startId.current) return
+          startId.current++
+          release()?.streaming?.cancel()
+          setInterimText("")
+          setState("idle")
+          handlers.current.onProblem(message)
+        },
+      })
+      try {
+        await streaming.ready
+      } catch (error) {
+        streaming.cancel()
+        stream.getTracks().forEach((t) => t.stop())
+        void context.close().catch(() => {})
+        if (id === startId.current) {
+          setInterimText("")
+          setState("idle")
+          handlers.current.onProblem(
+            error instanceof Error
+              ? error.message
+              : "Couldn't start Grok streaming dictation."
+          )
+        }
+        return
+      }
+      if (id !== startId.current) {
+        streaming.cancel()
+        stream.getTracks().forEach((t) => t.stop())
+        void context.close().catch(() => {})
+        return
+      }
+      const stopCapture = capturePcm(context, stream, (chunk) =>
+        streaming.pushAudio(chunk, context.sampleRate)
+      )
+      recording.current = {
+        context,
+        stream,
+        chunks: [],
+        stopCapture,
+        streaming,
+      }
+      setState("listening")
+      return
+    }
+
     const chunks: Float32Array[] = []
     const stopCapture = capturePcm(context, stream, (chunk) => chunks.push(chunk))
-    recording.current = { context, stream, chunks, stopCapture }
+    recording.current = { context, stream, chunks, stopCapture, streaming: null }
     setState("listening")
-  }, [])
+  }, [release])
 
   // Discards the recording or stops waiting for the voice model
   const cancel = React.useCallback(() => {
     startId.current++
     prepareAbort.current?.abort()
     prepareAbort.current = null
-    release()
-    setState((current) => (current === "unsupported" ? current : "idle"))
+    const current = release()
+    current?.streaming?.cancel()
+    setInterimText("")
+    setState((currentState) => (currentState === "unsupported" ? currentState : "idle"))
   }, [release])
 
   // Never keep the microphone open after unmounting
   React.useEffect(() => cancel, [cancel])
 
-  // Stops recording and transcribes what was said
+  // Stops recording and transcribes (or flushes the live stream)
   const stop = React.useCallback(async () => {
     const current = release()
     if (!current) return cancel()
+    if (current.streaming) {
+      setState("transcribing")
+      try {
+        const finalText = await current.streaming.finish()
+        setInterimText("")
+        handlers.current.onText(finalText, "")
+      } catch (error) {
+        setInterimText("")
+        handlers.current.onProblem(
+          error instanceof Error ? error.message : "Grok couldn't finish dictation."
+        )
+      } finally {
+        setState("idle")
+      }
+      return
+    }
     const pcm = resampleTo16k(concat(current.chunks), current.context.sampleRate)
     if (pcm.length === 0) return setState("idle")
     setState("transcribing")
@@ -371,5 +755,5 @@ export function useDictation({
     }
   }, [release, cancel])
 
-  return { state, whisperStatus, start, stop, cancel }
+  return { state, whisperStatus, interimText, start, stop, cancel }
 }

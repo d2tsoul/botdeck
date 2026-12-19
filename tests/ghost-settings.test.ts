@@ -64,6 +64,7 @@ const ISOLATED_ENV = [
   "ELEVENLABS_API_KEY",
   "GROQ_API_KEY",
   "OPENAI_API_KEY",
+  "XAI_API_KEY",
   "SPOTIFY_CLIENT_ID",
 ] as const
 let savedEnv: Partial<Record<(typeof ISOLATED_ENV)[number], string>> = {}
@@ -178,6 +179,7 @@ describe("Ghost Settings structure & design rules", () => {
       "Groq (whisper-large-v3)",
       "Groq Turbo (whisper-large-v3-turbo)",
       "OpenAI (gpt-4o-transcribe)",
+      "Grok Streaming (grok-voice-transcribe-2.0)",
     ])
     expect(GHOST_SHORTCUTS.length).toBeGreaterThanOrEqual(4)
   })
@@ -203,6 +205,7 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
         sttModel: "",
         groqApiKey: { set: false, masked: null },
         openaiApiKey: { set: false, masked: null },
+        xaiApiKey: { set: false, masked: null },
       },
       music: {
         spotifyClientId: "",
@@ -259,11 +262,13 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
   it("persists Cloud STT provider, model, masked API keys, and Ukrainian language", async () => {
     const groqRaw = "gsk_supersecret_groq_key_1234"
     const openaiRaw = "sk-proj-openai-secret-5678"
+    const xaiRaw = "xai-supersecret-grok-key-9012"
     await saveSettings({
       "ghost.stt_provider": "groq",
       "ghost.stt_model": "whisper-large-v3-turbo",
       groq_api_key: groqRaw,
       openai_api_key: openaiRaw,
+      xai_api_key: xaiRaw,
       "ghost.call_language": "Ukrainian",
     })
 
@@ -275,18 +280,31 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     expect(loaded.voice.groqApiKey.masked).not.toContain(groqRaw)
     expect(loaded.voice.openaiApiKey).toEqual({ set: true, masked: "sk-…5678" })
     expect(loaded.voice.openaiApiKey.masked).not.toContain(openaiRaw)
+    expect(loaded.voice.xaiApiKey).toEqual({ set: true, masked: "xai…9012" })
+    expect(loaded.voice.xaiApiKey.masked).not.toContain(xaiRaw)
+
+    await saveSettings({
+      "ghost.stt_provider": "xai",
+      "ghost.stt_model": "grok-voice-transcribe-2.0",
+    })
+    const xaiLoaded = await getGhostSettings()
+    expect(xaiLoaded.voice.sttProvider).toBe("xai")
+    expect(xaiLoaded.voice.sttModel).toBe("grok-voice-transcribe-2.0")
+    expect(xaiLoaded.voice.xaiApiKey).toEqual({ set: true, masked: "xai…9012" })
 
     await saveSettings({
       "ghost.stt_provider": "local",
       "ghost.stt_model": null,
       groq_api_key: null,
       openai_api_key: null,
+      xai_api_key: null,
     })
     const cleared = await getGhostSettings()
     expect(cleared.voice.sttProvider).toBe("local")
     expect(cleared.voice.sttModel).toBe("")
     expect(cleared.voice.groqApiKey).toEqual({ set: false, masked: null })
     expect(cleared.voice.openaiApiKey).toEqual({ set: false, masked: null })
+    expect(cleared.voice.xaiApiKey).toEqual({ set: false, masked: null })
   })
 
   it("persists Music Spotify Client ID and connection state", async () => {

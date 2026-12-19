@@ -37,8 +37,10 @@ function readActiveCloudStt() {
     model: readSetting("ghost.stt_model"),
     groqKey: readSetting("groq_api_key"),
     openaiKey: readSetting("openai_api_key"),
+    xaiKey: readSetting("xai_api_key"),
     groqProviderKey: readSetting("provider.groq.apiKey"),
     openaiProviderKey: readSetting("provider.openai.apiKey"),
+    xaiProviderKey: readSetting("provider.xai.apiKey"),
   })
 }
 
@@ -61,6 +63,7 @@ export async function GET(request: Request) {
       model: `${cloud.provider}/${cloud.model}`,
       error: null,
       provider: cloud.provider,
+      ...(cloud.provider === "xai" ? { streaming: true } : {}),
     })
   }
   const ensure = new URL(request.url).searchParams.get("ensure") === "1"

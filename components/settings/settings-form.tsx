@@ -766,6 +766,7 @@ function VoiceSection({
   const [voiceId, setVoiceId] = React.useState(ghost.voice.elevenLabsVoiceId)
   const [groqApiKey, setGroqApiKey] = React.useState("")
   const [openaiApiKey, setOpenaiApiKey] = React.useState("")
+  const [xaiApiKey, setXaiApiKey] = React.useState("")
 
   const selectedStt = sttOptionLabel(ghost.voice.sttProvider, ghost.voice.sttModel)
 
@@ -777,7 +778,9 @@ function VoiceSection({
           subtitle={
             ghost.voice.sttProvider === "local"
               ? "Runs Whisper Medium locally on this computer."
-              : "Sends recorded speech to your chosen cloud provider."
+              : ghost.voice.sttProvider === "xai"
+                ? "Streams live speech to xAI Grok for real-time dictation."
+                : "Sends recorded speech to your chosen cloud provider."
           }
         >
           <SettingsDropdown
@@ -920,6 +923,69 @@ function VoiceSection({
                   disabled={savingKey === "openai_api_key"}
                   onClick={() =>
                     void onUpdate({ openai_api_key: null }, "OpenAI API key cleared")
+                  }
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {ghost.voice.sttProvider === "xai" && (
+          <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-[13px] font-medium text-[#F2F2F3]">
+                  xAI API key
+                </span>
+                <span className="text-[12px] text-[#9A9AA0]">
+                  Used for Grok Streaming dictation and xAI cloud transcription. Falls
+                  back to local Whisper if unset.
+                </span>
+              </div>
+              <span className="text-[12px] text-[#9A9AA0]">
+                {ghost.voice.xaiApiKey.set
+                  ? `Saved (${ghost.voice.xaiApiKey.masked})`
+                  : "Not set"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="xAI API key"
+                value={xaiApiKey}
+                onChange={(e) => setXaiApiKey(e.target.value)}
+                placeholder={
+                  ghost.voice.xaiApiKey.masked
+                    ? `${ghost.voice.xaiApiKey.masked} (leave empty to keep)`
+                    : "xai-..."
+                }
+                className={INPUT_CLASS}
+              />
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={!xaiApiKey.trim() || savingKey === "xai_api_key"}
+                onClick={async () => {
+                  if (
+                    await onUpdate({ xai_api_key: xaiApiKey.trim() }, "xAI API key saved")
+                  ) {
+                    setXaiApiKey("")
+                  }
+                }}
+              >
+                Save
+              </button>
+              {ghost.voice.xaiApiKey.set && (
+                <button
+                  type="button"
+                  className={ACTION_BTN}
+                  disabled={savingKey === "xai_api_key"}
+                  onClick={() =>
+                    void onUpdate({ xai_api_key: null }, "xAI API key cleared")
                   }
                 >
                   Clear

@@ -32,12 +32,13 @@ const GHOST_ENUM_VALUES: Record<string, readonly string[]> = {
     "Male · Russian",
   ],
   "ghost.call_language": ["Auto", "English", "Russian", "Ukrainian"],
-  "ghost.stt_provider": ["local", "groq", "openai"],
+  "ghost.stt_provider": ["local", "groq", "openai", "xai"],
   "ghost.stt_model": [
     "whisper-large-v3",
     "whisper-large-v3-turbo",
     "gpt-4o-transcribe",
     "whisper-1",
+    "grok-voice-transcribe-2.0",
   ],
 }
 
@@ -46,6 +47,7 @@ const GHOST_STRING_KEYS = new Set([
   "elevenlabs_voice_id",
   "groq_api_key",
   "openai_api_key",
+  "xai_api_key",
   "spotify_client_id",
   "openrouter_api_key",
 ])
@@ -85,9 +87,14 @@ export type GhostLanguageOption = "English" | "Russian"
 export type GhostVoiceOption =
   "Female · English" | "Female · Russian" | "Male · English" | "Male · Russian"
 export type CallLanguageOption = "Auto" | "English" | "Russian" | "Ukrainian"
-export type SttProviderOption = "local" | "groq" | "openai"
+export type SttProviderOption = "local" | "groq" | "openai" | "xai"
 export type SttModelOption =
-  "" | "whisper-large-v3" | "whisper-large-v3-turbo" | "gpt-4o-transcribe" | "whisper-1"
+  | ""
+  | "whisper-large-v3"
+  | "whisper-large-v3-turbo"
+  | "gpt-4o-transcribe"
+  | "whisper-1"
+  | "grok-voice-transcribe-2.0"
 
 export type GhostSettings = {
   general: {
@@ -106,6 +113,7 @@ export type GhostSettings = {
     sttModel: SttModelOption
     groqApiKey: SecretFieldView
     openaiApiKey: SecretFieldView
+    xaiApiKey: SecretFieldView
   }
   music: {
     spotifyClientId: string
@@ -133,6 +141,7 @@ export async function getGhostSettings(): Promise<GhostSettings> {
   const elevenLabsRaw = readRawSetting("elevenlabs_api_key")
   const groqRaw = readRawSetting("groq_api_key")
   const openaiRaw = readRawSetting("openai_api_key")
+  const xaiRaw = readRawSetting("xai_api_key")
   const openRouterRaw = readRawSetting("openrouter_api_key")
   const providerOpenRouter = describeSetting("provider.openrouter.apiKey")
 
@@ -167,7 +176,7 @@ export async function getGhostSettings(): Promise<GhostSettings> {
       ),
       sttProvider: readEnum(
         "ghost.stt_provider",
-        ["local", "groq", "openai"] as const,
+        ["local", "groq", "openai", "xai"] as const,
         "local"
       ),
       sttModel: readEnum(
@@ -178,6 +187,7 @@ export async function getGhostSettings(): Promise<GhostSettings> {
           "whisper-large-v3-turbo",
           "gpt-4o-transcribe",
           "whisper-1",
+          "grok-voice-transcribe-2.0",
         ] as const,
         ""
       ),
@@ -188,6 +198,10 @@ export async function getGhostSettings(): Promise<GhostSettings> {
       openaiApiKey: {
         set: Boolean(openaiRaw),
         masked: maskSecret(openaiRaw),
+      },
+      xaiApiKey: {
+        set: Boolean(xaiRaw),
+        masked: maskSecret(xaiRaw),
       },
     },
     music: {

@@ -48,6 +48,7 @@ const {
   encodePcm16kToWav,
   GROQ_STT_URL,
   OPENAI_STT_URL,
+  XAI_STT_URL,
   resolveCloudSttConfig,
   resolveSttModel,
   sttOptionLabel,
@@ -67,6 +68,7 @@ beforeEach(() => {
   state.pipeline.mockReset()
   vi.stubEnv("GROQ_API_KEY", "")
   vi.stubEnv("OPENAI_API_KEY", "")
+  vi.stubEnv("XAI_API_KEY", "")
 })
 
 afterEach(() => {
@@ -117,6 +119,11 @@ describe("Cloud STT configuration helpers", () => {
     expect(resolveSttModel("openai")).toBe("gpt-4o-transcribe")
     expect(resolveSttModel("openai", "whisper-1")).toBe("whisper-1")
     expect(resolveSttModel("openai", "whisper-large-v3")).toBe("gpt-4o-transcribe")
+    expect(resolveSttModel("xai")).toBe("grok-voice-transcribe-2.0")
+    expect(resolveSttModel("xai", "grok-voice-transcribe-2.0")).toBe(
+      "grok-voice-transcribe-2.0"
+    )
+    expect(resolveSttModel("xai", "whisper-1")).toBe("grok-voice-transcribe-2.0")
   })
 
   it("maps UI preset labels to provider and model and back", () => {
@@ -128,10 +135,18 @@ describe("Cloud STT configuration helpers", () => {
     expect(sttOptionLabel("openai", "gpt-4o-transcribe")).toBe(
       "OpenAI (gpt-4o-transcribe)"
     )
+    expect(sttOptionLabel("xai", "grok-voice-transcribe-2.0")).toBe(
+      "Grok Streaming (grok-voice-transcribe-2.0)"
+    )
     expect(sttPresetFromLabel("Groq Turbo (whisper-large-v3-turbo)")).toEqual({
       label: "Groq Turbo (whisper-large-v3-turbo)",
       provider: "groq",
       model: "whisper-large-v3-turbo",
+    })
+    expect(sttPresetFromLabel("Grok Streaming (grok-voice-transcribe-2.0)")).toEqual({
+      label: "Grok Streaming (grok-voice-transcribe-2.0)",
+      provider: "xai",
+      model: "grok-voice-transcribe-2.0",
     })
   })
 
@@ -139,6 +154,17 @@ describe("Cloud STT configuration helpers", () => {
     expect(resolveCloudSttConfig({ provider: "local", groqKey: "gsk_123" })).toBeNull()
     expect(resolveCloudSttConfig({ provider: "groq", groqEnv: "" })).toBeNull()
     expect(resolveCloudSttConfig({ provider: "openai", openaiEnv: "" })).toBeNull()
+    expect(resolveCloudSttConfig({ provider: "xai", xaiEnv: "" })).toBeNull()
+    expect(
+      resolveCloudSttConfig({
+        provider: "xai",
+        xaiEnv: "xai_env_fallback",
+      })
+    ).toEqual({
+      provider: "xai",
+      model: "grok-voice-transcribe-2.0",
+      apiKey: "xai_env_fallback",
+    })
     expect(
       resolveCloudSttConfig({
         provider: "groq",
@@ -211,6 +237,33 @@ describe("transcribeWithCloudStt", () => {
     const form = init.body as FormData
     expect(form.get("model")).toBe("whisper-1")
     expect(form.get("language")).toBeNull()
+  })
+
+  it("sends batch transcription to xAI Grok endpoint with grok-voice-transcribe-2.0", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ text: "  Hello from Grok  " }))
+    )
+    const result = await transcribeWithCloudStt(speech(), {
+      provider: "xai",
+      apiKey: "xai-batch-key",
+      language: "en",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+
+    expect(result).toEqual({
+      text: "Hello from Grok",
+      language: "en",
+      provider: "xai",
+      model: "grok-voice-transcribe-2.0",
+    })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(XAI_STT_URL)
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer xai-batch-key"
+    )
+    const form = init.body as FormData
+    expect(form.get("model")).toBe("grok-voice-transcribe-2.0")
+    expect(form.get("language")).toBe("en")
   })
 
   it("returns empty text on silence without calling the cloud endpoint", async () => {
@@ -394,6 +447,51 @@ describe("/api/voice/whisper with Cloud STT and fallback", () => {
     }
     expect(body.error).toContain("Groq transcription failed (401): Invalid API Key")
     expect(body.status.provider).toBe("groq")
+    expect(state.pipeline).not.toHaveBeenCalled()
+  })
+
+  it("returns ready with streaming:true on GET and routes batch POST to xAI Grok", async () => {
+    state
+      .conn!.db.insert(schema.settings)
+      .values([
+        { key: "ghost.stt_provider", value: "xai" },
+        { key: "ghost.stt_model", value: "grok-voice-transcribe-2.0" },
+        { key: "xai_api_key", value: "xai-live-secret" },
+      ])
+      .run()
+
+    const statusRes = await GET(
+      new Request("http://localhost/api/voice/whisper?ensure=1")
+    )
+    expect(statusRes.status).toBe(200)
+    expect(await statusRes.json()).toEqual({
+      state: "ready",
+      progress: 100,
+      file: null,
+      model: "xai/grok-voice-transcribe-2.0",
+      error: null,
+      provider: "xai",
+      streaming: true,
+    })
+
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ text: "Voice call reply" }))
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const postRes = await postAudio(speech(), "?language=en")
+    expect(postRes.status).toBe(200)
+    expect(await postRes.json()).toEqual({
+      text: "Voice call reply",
+      language: "en",
+      provider: "xai",
+      model: "grok-voice-transcribe-2.0",
+    })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(XAI_STT_URL)
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer xai-live-secret"
+    )
     expect(state.pipeline).not.toHaveBeenCalled()
   })
 })

@@ -21,7 +21,8 @@ export type WhisperStatus = {
   file: string | null
   model: string
   error: string | null
-  provider?: "local" | "groq" | "openai"
+  provider?: "local" | "groq" | "openai" | "xai"
+  streaming?: boolean
 }
 
 const LANGUAGE_NAMES: Record<WhisperLanguage, string | undefined> = {
