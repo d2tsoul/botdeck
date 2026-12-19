@@ -100,7 +100,7 @@ export function ImageCard({
       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
       style={{ width: IMAGE_CARD_SIZE.width, height: IMAGE_CARD_SIZE.height }}
       className={[
-        "relative max-w-full shrink-0 overflow-hidden rounded-2xl bg-muted",
+        "relative max-w-full shrink-0 overflow-hidden rounded-[20px] bg-[var(--fill)]",
         className,
       ]
         .filter(Boolean)
@@ -120,19 +120,19 @@ export function ImageCard({
           className="absolute inset-0 size-full object-cover"
         />
       ) : (
-        // Neutral backdrop with a soft organic silhouette and a shimmer sweep
+        // Paper backdrop with a soft organic silhouette and a shimmer sweep
         <div
           aria-hidden="true"
           data-forming-backdrop=""
-          className="absolute inset-0 bg-muted"
+          className="absolute inset-0 bg-[#E6E6E8] dark:bg-[var(--surface)]"
         >
           <motion.div
-            className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,var(--accent),transparent_70%)]"
+            className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,var(--fill-active),transparent_70%)]"
             animate={reduce ? undefined : { opacity: [0.6, 1, 0.6] }}
             transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
           />
           <motion.div
-            className="absolute top-1/2 left-1/2 size-40 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent blur-2xl"
+            className="absolute top-1/2 left-1/2 size-40 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--fill-active)] blur-2xl"
             animate={
               reduce ? undefined : { scale: [0.9, 1.08, 0.9], opacity: [0.5, 0.85, 0.5] }
             }
@@ -152,7 +152,7 @@ export function ImageCard({
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            className="absolute bottom-3 left-3 rounded-full bg-background/80 px-2.5 py-1 text-[12px] font-medium text-foreground tabular-nums backdrop-blur-sm"
+            className="absolute bottom-3 left-3 rounded-full bg-[var(--scrim)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] tabular-nums backdrop-blur-sm"
           >
             {value}%
           </motion.span>
@@ -166,7 +166,7 @@ export function ImageCard({
       type="button"
       aria-label={`Open picture: ${alt}`}
       onClick={(event) => onOpen(event.currentTarget)}
-      className="block max-w-full shrink-0 cursor-zoom-in rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="block max-w-full shrink-0 cursor-zoom-in rounded-[20px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       {card}
     </button>

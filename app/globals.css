@@ -7,83 +7,106 @@
 
 @custom-variant dark (&:is(.dark *));
 
-:root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
+/* ───────────────────────────────────────────────────────────────────
+ * Ghost · A · Quiet design tokens (docs/ghost-library.md, Part 1)
+ *
+ * One dark theme, a pure neutral grey ramp and zero blue anywhere.
+ * The shadcn names below map onto the Ghost ramp, so every existing
+ * component reads the same palette whatever class <html> carries.
+ * ─────────────────────────────────────────────────────────────────── */
 
+:root,
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* colours */
+  --ground: #0e0e10;
+  --sidebar: #141416;
+  --surface: #1a1a1d;
+  --raised: #1f1f23;
+  --fill: #222226;
+  --fill-strong: #272729;
+  --fill-active: #303034;
+  --track: #2b2b2e;
+  --ring: #3d3d3f;
+  --line: #1f1f23;
+  --ink: #f2f2f3;
+  --ink-2: #c8c8cc;
+  --ink-muted: #9a9aa0;
+  --ink-faint: #8f8f91;
+  --ink-icon: #b4b4b8;
+  --on-ink: #0e0e10;
+  --paper: #e6e6e8;
+  --scrim: rgba(26, 26, 29, 0.8);
+  --up: #34d17a;
+  --up-line: #1f9d55;
+  --down: #ff7a4d;
+  --ctx-chat: #ff6b6b;
+  --ctx-files: #d77bf2;
+  --ctx-tools: #ff7a1a;
+  --ctx-system: #ffbe1a;
+  --ctx-memory: #34c759;
+  /* spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  /* corners */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-full: 999px;
+  /* one text size for everything inside a chat message */
+  --message-text: 17px;
+  --message-leading: 1.55;
+  /* shadow */
+  --shadow-pop: 0 0 0 1px #2b2b2e, 0 12px 32px rgba(0, 0, 0, 0.5);
+  /* font */
+  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+
+  /* shadcn names, mapped onto the Ghost ramp */
+  --radius: 0.5rem;
+  --background: var(--ground);
+  --foreground: var(--ink);
+  --elevated: var(--raised);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--sidebar);
+  --popover-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--on-ink);
+  --secondary: var(--fill);
+  --secondary-foreground: var(--ink);
+  --muted: var(--fill);
+  --muted-foreground: var(--ink-muted);
+  --faint: var(--ink-faint);
+  --accent: var(--fill);
+  --accent-foreground: var(--ink);
+  --border: var(--track);
+  --hairline: var(--line);
+  --input: var(--track);
+
+  /* Former accents, now neutral or warm: Ghost has no blue */
+  --rigel: var(--ink-icon);
+  --rigel-soft: rgba(180, 180, 184, 0.13);
+  --betelgeuse: var(--ctx-system);
+  --betelgeuse-soft: rgba(255, 190, 26, 0.13);
+  --ok: var(--up);
+  --warn: var(--ctx-system);
+  --destructive: var(--down);
+
+  --grid-dot: rgba(255, 255, 255, 0.06);
 }
 
 @theme inline {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, "SFMono-Regular", monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -94,32 +117,26 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  --color-hairline: var(--hairline);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
+  --color-rigel: var(--rigel);
+  --color-rigel-soft: var(--rigel-soft);
+  --color-betelgeuse: var(--betelgeuse);
+  --color-betelgeuse-soft: var(--betelgeuse-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
 
   --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
   --animate-caret: caret 1s steps(2, start) infinite;
@@ -166,11 +183,18 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    color-scheme: dark;
+    background: var(--ground);
+  }
   body {
-    @apply bg-background font-sans text-[13px] leading-[1.4] text-foreground antialiased;
+    @apply bg-background text-foreground antialiased;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.4;
   }
   ::selection {
-    background: color-mix(in oklch, var(--foreground) 20%, transparent);
+    background: color-mix(in oklch, var(--ink) 22%, transparent);
   }
   code,
   kbd,
@@ -182,6 +206,7 @@
   :focus-visible {
     outline-offset: 2px;
   }
+  /* Quiet, thin scrollbars */
   * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in oklch, var(--foreground) 14%, transparent) transparent;
@@ -189,15 +214,14 @@
 }
 
 @layer components {
+  /* Small uppercase mono labels: section headers, keys, captions */
   .label-mono {
     @apply font-mono text-[10.5px] font-medium tracking-[0.09em] text-muted-foreground uppercase;
   }
 
+  /* Dotted engineering-paper backdrop */
   .bg-grid {
-    background-image: radial-gradient(
-      color-mix(in oklch, var(--foreground) 6%, transparent) 1px,
-      transparent 1px
-    );
+    background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
     background-size: 18px 18px;
   }
 
@@ -205,6 +229,7 @@
     mask-image: radial-gradient(ellipse at 50% 30%, black 20%, transparent 75%);
   }
 
+  /* A shimmering line used while something is in flight */
   .shimmer-text {
     background: linear-gradient(
         90deg,
@@ -219,10 +244,16 @@
     animation: var(--animate-scan);
   }
 
+  .hairline-b {
+    box-shadow: inset 0 -1px 0 var(--hairline);
+  }
+
+  /* Calm GPU-accelerated panel/tab enter transition */
   .animate-panel-enter {
     animation: var(--animate-panel-enter);
   }
 
+  /* Silky card & row hover elevation, tint, border, and tactile press */
   .interactive-card {
     transition:
       transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -252,19 +283,6 @@
   .interactive-row:active {
     transform: scale(0.985);
   }
-
-  /* Electron hiddenInset chrome: top strip drags the window; interactive
-     children opt back out. */
-  .window-drag {
-    -webkit-app-region: drag;
-    app-region: drag;
-  }
-  .window-drag
-    :where(a, button, input, select, textarea, [role="button"], [data-no-drag]),
-  .window-no-drag {
-    -webkit-app-region: no-drag;
-    app-region: no-drag;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -282,9 +300,351 @@
   }
 }
 
-/* Markdown inside agent replies: flat prose styled with shadcn/ui tokens */
+/* ───────────────────────────────────────────────────────────────────
+ * Ghost components (docs/ghost-library.md, component stylesheet + Part 3)
+ * ─────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  .gh {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink);
+  }
+  :where(.gh button) {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  :where(.gh :focus-visible) {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* button */
+  .gh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--fill);
+    color: var(--ink);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .gh-btn:hover {
+    background: var(--fill-strong);
+  }
+  .gh-btn:active,
+  .gh-btn[aria-expanded="true"] {
+    background: var(--fill-active);
+  }
+  .gh-btn-pill {
+    height: 36px;
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-full);
+    font-size: 13px;
+  }
+  .gh-btn-primary {
+    background: var(--ink);
+    color: var(--on-ink);
+    font-weight: 500;
+  }
+  .gh-btn-primary:hover {
+    background: #ffffff;
+  }
+  .gh-btn-primary:active {
+    background: var(--ink-2);
+  }
+  .gh-btn-text {
+    height: 36px;
+    padding: 0 var(--space-1);
+    background: none;
+    color: var(--ink-muted);
+    font-size: 13px;
+  }
+  .gh-btn-text:hover {
+    background: none;
+    color: var(--ink);
+  }
+  .gh-btn-text:active {
+    background: none;
+    color: var(--ink-2);
+  }
+
+  /* icon button */
+  .gh-icon-btn {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    color: var(--ink-muted);
+  }
+  .gh-icon-btn:hover {
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .gh-icon-btn:active,
+  .gh-icon-btn[aria-expanded="true"] {
+    background: var(--fill);
+  }
+  .gh-icon-btn-round {
+    border-radius: var(--radius-full);
+    background: var(--fill);
+  }
+  .gh-icon-btn-round:hover {
+    background: var(--fill-strong);
+  }
+  .gh-icon-btn-round:active {
+    background: var(--fill-active);
+  }
+
+  /* switch: one of two or three views */
+  .gh-switch {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-full);
+    background: var(--surface);
+  }
+  .gh-switch button {
+    height: 28px;
+    padding: 0 14px;
+    border-radius: var(--radius-full);
+    color: var(--ink-muted);
+  }
+  .gh-switch button:hover {
+    color: var(--ink);
+  }
+  .gh-switch button[aria-current],
+  .gh-switch button[aria-checked="true"],
+  .gh-switch button[aria-pressed="true"] {
+    background: var(--fill-active);
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  /* toggle: 36 × 22 */
+  .gh-toggle {
+    position: relative;
+    flex: none;
+    width: 36px;
+    height: 22px;
+    border-radius: var(--radius-full);
+    background: var(--fill-active);
+    transition: background-color 150ms ease;
+  }
+  .gh-toggle:hover {
+    background: var(--ring);
+  }
+  .gh-toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-full);
+    background: var(--ink-faint);
+    transition:
+      left 150ms ease,
+      width 150ms ease,
+      background-color 150ms ease;
+  }
+  .gh-toggle:active::after {
+    width: 22px;
+  }
+  .gh-toggle[aria-checked="true"] {
+    background: var(--ink);
+  }
+  .gh-toggle[aria-checked="true"]::after {
+    left: 16px;
+    background: var(--on-ink);
+  }
+  .gh-toggle[aria-checked="true"]:active::after {
+    left: 12px;
+  }
+
+  /* sidebar row */
+  .gh-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .gh-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: var(--space-2);
+    border-radius: var(--radius-sm);
+    text-align: left;
+  }
+  .gh-row:hover {
+    background: var(--surface);
+  }
+  .gh-row:active {
+    background: var(--fill-strong);
+  }
+  .gh-row[aria-current] {
+    background: var(--fill);
+  }
+  .gh-avatar {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--fill);
+    color: var(--ink-2);
+    font-weight: 500;
+    object-fit: cover;
+  }
+  .gh-row[aria-current] .gh-avatar {
+    background: var(--fill-active);
+  }
+  .gh-row-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .gh-row-title {
+    font-weight: 500;
+  }
+  .gh-row-sub {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .gh-section-title {
+    margin: 0;
+    padding: 0 var(--space-2) 6px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--ink-muted);
+  }
+
+  /* popover card */
+  .gh-pop {
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* status */
+  .gh-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .gh-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background: var(--ink-icon);
+  }
+  .gh-status[data-state="off"]::before {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+  }
+
+  /* modal pieces (Part 3: bot modal, plans modal) */
+  .gh-modal {
+    border-radius: var(--radius-xl);
+    background: var(--sidebar);
+    box-shadow: var(--shadow-pop);
+    color: var(--ink);
+  }
+  .gh-label {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .gh-field {
+    width: 100%;
+    height: 40px;
+    padding: 0 var(--space-3);
+    border: 0;
+    outline: none;
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+  }
+  .gh-field::placeholder {
+    color: var(--ink-muted);
+  }
+  .gh-field:hover {
+    background: var(--raised);
+  }
+  .gh-field:focus,
+  .gh-field:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 1.5px var(--ink-muted);
+  }
+  .gh-dropdown {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 var(--space-3);
+    text-align: left;
+    appearance: none;
+    cursor: pointer;
+  }
+  .gh-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 56px;
+    padding: 10px var(--space-4);
+    border-radius: var(--space-4);
+    background: var(--surface);
+  }
+
+  /* State rules: disabled is 40% strength with no hover or press look */
+  .gh :disabled,
+  .gh [aria-disabled="true"],
+  .gh-btn:disabled,
+  .gh-icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+    pointer-events: none;
+  }
+
+  /* Electron hiddenInset chrome: the top strip drags the window,
+     anything interactive inside it opts back out */
+  .gh-drag {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .gh-drag :where(a, button, input, select, textarea, [role="button"], [data-no-drag]),
+  .gh-no-drag {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
+
+/* Markdown inside agent replies: flat prose on the ground, structured
+   output (tables, code) renders as Ghost cards from markdown-cards.tsx */
 .prose-xiryn {
-  @apply text-[15px] leading-[1.6] text-foreground;
+  @apply text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3];
 }
 .prose-xiryn :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4) + :where(*) {
   margin-top: 0.75em;
@@ -309,7 +669,7 @@
   padding-block: 0.375rem;
 }
 .prose-xiryn :where(li) + :where(li) {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
 }
 .prose-xiryn :where(li > p) {
   margin: 0;
@@ -319,38 +679,41 @@
   margin-top: 0.375rem;
 }
 .prose-xiryn :where(ol) {
-  counter-reset: prose-list;
+  counter-reset: ghost-list;
 }
 .prose-xiryn :where(ol > li) {
-  counter-increment: prose-list;
+  counter-increment: ghost-list;
   position: relative;
   padding-left: 1.5em;
 }
 .prose-xiryn :where(ol > li)::before {
-  content: counter(prose-list);
+  content: counter(ghost-list);
   position: absolute;
   left: 0;
   top: 0.375rem;
   width: 1.5em;
-  color: var(--muted-foreground);
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 .prose-xiryn :where(a) {
-  @apply text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-foreground;
+  @apply text-[#F2F2F3] underline decoration-[#8F8F91]/60 underline-offset-[3px] hover:decoration-[#F2F2F3];
 }
 .prose-xiryn :where(:not(pre) > code) {
-  @apply rounded-md bg-muted px-[0.38em] py-[0.12em] font-mono text-[0.92em] text-foreground;
+  @apply rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[1em] text-[#F2F2F3];
 }
 .prose-xiryn :where(blockquote) {
-  @apply border-l-2 border-border pl-3.5 text-muted-foreground;
+  @apply border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC];
 }
 .prose-xiryn :where(hr) {
-  @apply my-4 border-border;
+  @apply my-4 border-hairline;
 }
 .prose-xiryn :where(strong) {
   @apply font-medium;
 }
 
+/* Xiryn runs under `next dev`, whose error badge and overlay aren't meant for
+   the people using it. Errors still print in the terminal and the browser
+   console; delete this rule while working on Xiryn if you want them back. */
 nextjs-portal {
   display: none !important;
 }

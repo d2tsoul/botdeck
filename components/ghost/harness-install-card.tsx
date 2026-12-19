@@ -18,7 +18,7 @@ type InstallState =
   | { kind: "failed"; message: string }
 
 const SECONDARY_BUTTON =
-  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80"
+  "inline-flex h-8 items-center gap-1.5 rounded-full bg-[#222226] px-3 text-[12px] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3]"
 
 // One readable line: no stack traces, no installer noise
 export function readableInstallError(value: unknown): string {
@@ -86,7 +86,7 @@ export function HarnessInstallCard({
     <div
       role="region"
       aria-label={`Install ${info.name}`}
-      className="flex w-full flex-col gap-2.5 rounded-2xl border border-border bg-card px-4 py-3.5 text-card-foreground"
+      className="flex w-full flex-col gap-2.5 rounded-[20px] border border-[#2B2B2E] bg-[#1A1A1D] px-4 py-3.5 text-[#F2F2F3]"
     >
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -95,7 +95,7 @@ export function HarnessInstallCard({
               ? `${info.name} installed${state.version ? ` (${state.version})` : ""}`
               : `Install ${info.name}${modelLabel ? ` to use ${modelLabel}` : ""}`}
           </span>
-          <span className="text-[13px] text-muted-foreground">
+          <span className="text-[13px] text-[#9A9AA0]">
             {state.kind === "installed" ? (
               info.signInHint
             ) : (
@@ -110,7 +110,7 @@ export function HarnessInstallCard({
           type="button"
           aria-label="Dismiss"
           onClick={onDismiss}
-          className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="grid size-7 shrink-0 place-items-center rounded-full text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3]"
         >
           <XIcon className="size-3.5" />
         </button>
@@ -118,17 +118,17 @@ export function HarnessInstallCard({
 
       {state.kind === "failed" && (
         <div className="flex flex-col gap-1.5 text-[12.5px]">
-          <span className="text-foreground">Install failed: {state.message}</span>
-          <span className="text-muted-foreground">Or run this in Terminal:</span>
-          <code className="rounded-lg bg-muted px-3 py-2 font-mono text-[12px] break-all text-foreground">
+          <span className="text-[#F2F2F3]">Install failed: {state.message}</span>
+          <span className="text-[#9A9AA0]">Or run this in Terminal:</span>
+          <code className="rounded-[12px] bg-[#0E0E10] px-3 py-2 font-mono text-[12px] break-all text-[#F2F2F3]">
             {info.commandMacLinux}
           </code>
         </div>
       )}
 
       {state.kind === "installed" ? (
-        <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-          <CheckIcon className="size-3.5 text-foreground" />
+        <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[#9A9AA0]">
+          <CheckIcon className="size-3.5 text-[#F2F2F3]" />
           Ready. Send your message again.
         </span>
       ) : (
@@ -137,7 +137,7 @@ export function HarnessInstallCard({
             type="button"
             onClick={() => void install()}
             disabled={installing}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[12.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-70"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#F2F2F3] px-3.5 text-[12.5px] font-medium text-[#0E0E10] transition-opacity hover:opacity-90 disabled:opacity-70"
           >
             {installing && <Spinner className="size-3.5" />}
             {installing

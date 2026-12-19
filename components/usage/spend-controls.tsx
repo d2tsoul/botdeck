@@ -14,7 +14,7 @@ import { formatUsd } from "@/lib/providers/pricing"
 import { cn } from "@/lib/utils"
 
 const field =
-  "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 font-mono text-[12px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
+  "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 font-mono text-[12px] outline-none placeholder:text-faint focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
 
 function useAction() {
   const router = useRouter()
@@ -48,7 +48,7 @@ export function BudgetCard({ spent, budget }: { spent: number; budget: number | 
   const share = budget ? Math.min(1, spent / budget) : 0
 
   return (
-    <Card className="gap-3 rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="label-mono">this month</span>
         <span className="font-mono text-[12px] tabular-nums">
@@ -63,7 +63,7 @@ export function BudgetCard({ spent, budget }: { spent: number; budget: number | 
           <div
             className={cn(
               "h-full rounded-full transition-all",
-              share >= 1 ? "bg-destructive" : share >= 0.8 ? "bg-amber-500" : "bg-primary"
+              share >= 1 ? "bg-destructive" : share >= 0.8 ? "bg-warn" : "bg-rigel"
             )}
             style={{ width: `${Math.max(2, share * 100)}%` }}
           />
@@ -137,9 +137,7 @@ export function PriceButton({
       <PopoverTrigger
         className={cn(
           "inline-flex items-center gap-1 rounded-sm font-mono text-[10.5px] transition-colors",
-          unknown
-            ? "text-primary hover:underline"
-            : "text-muted-foreground hover:text-foreground"
+          unknown ? "text-rigel hover:underline" : "text-faint hover:text-foreground"
         )}
         aria-label={`Set the price of ${spec}`}
       >

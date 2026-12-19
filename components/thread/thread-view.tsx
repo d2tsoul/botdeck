@@ -240,11 +240,7 @@ function PillSwitch<T extends string>({
   onChange: (value: T) => void
 }) {
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className="inline-flex gap-0.5 rounded-full bg-muted p-0.5"
-    >
+    <div role="group" aria-label={label} className="gh-switch">
       {options.map((option) => (
         <button
           key={option.id}
@@ -252,7 +248,7 @@ function PillSwitch<T extends string>({
           aria-current={value === option.id ? "true" : undefined}
           data-testid={`${option.id}-tab`}
           onClick={() => onChange(option.id)}
-          className="h-7 cursor-pointer rounded-full px-3.5 text-[13px] text-muted-foreground transition-colors duration-150 hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
+          className="transition-colors duration-150"
         >
           {option.label}
         </button>
@@ -341,7 +337,7 @@ function ThreadHeader({
         )}
       </div>
       {activeWorker ? (
-        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-card/90 px-2 py-1 shadow-sm backdrop-blur-md">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
           <button
             type="button"
             onClick={onReturnToMain}
@@ -366,7 +362,7 @@ function ThreadHeader({
                   ? "animate-pulse-dot bg-emerald-400 text-emerald-400"
                   : workerState === "failed"
                     ? "bg-destructive"
-                    : "bg-muted-foreground"
+                    : "bg-[var(--ink-faint)]"
               )}
             />
             <span className="max-w-52 truncate font-medium text-foreground">
@@ -396,7 +392,7 @@ function ThreadHeader({
           )}
         </div>
       ) : liveSession ? (
-        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-card/90 px-2 py-1 shadow-sm backdrop-blur-md">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-elevated/90 px-2 py-1 shadow-sm backdrop-blur-md">
           <button
             type="button"
             onClick={onReturnToMain}
@@ -420,7 +416,7 @@ function ThreadHeader({
                   ? "animate-pulse-dot bg-emerald-400 text-emerald-400"
                   : liveSession.status === "failed"
                     ? "bg-destructive"
-                    : "bg-muted-foreground"
+                    : "bg-[var(--ink-faint)]"
               )}
             />
             <span className="max-w-52 truncate font-medium text-foreground">
@@ -444,10 +440,7 @@ function ThreadHeader({
 
       <div className="flex items-center justify-end gap-1">
         <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label="More"
-            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
+          <DropdownMenuTrigger aria-label="More" className="gh-icon-btn">
             <MoreHorizontalIcon className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
@@ -480,7 +473,7 @@ function ThreadHeader({
             aria-label="Open panel"
             title="Open panel"
             onClick={onToggleWorkbench}
-            className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="gh-icon-btn"
           >
             <PanelRightIcon className="size-4" />
           </button>
@@ -510,7 +503,7 @@ function EmptyThread({
         <Glyph seed={props.owner.glyphs[0]} className="size-14 rounded-2xl" />
         <div className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold tracking-tight">{activeWorker.title}</h2>
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-[13px] text-[var(--ink-muted)]">
             {formatHarnessBadge(activeWorker.harness)}
             {activeWorker.issueIdentifier ? ` · ${activeWorker.issueIdentifier}` : ""}
             {activeWorker.cwd ? ` · ${activeWorker.cwd}` : ""}
@@ -546,8 +539,8 @@ function EmptyThread({
         )}
       </div>
       <div className="flex flex-col gap-1.5">
-        <h2 className="text-[20px] font-medium text-foreground">{props.owner.name}</h2>
-        <p className="text-[13px] text-muted-foreground">{props.owner.subtitle}</p>
+        <h2 className="text-[20px] font-medium text-[var(--ink)]">{props.owner.name}</h2>
+        <p className="text-[13px] text-[var(--ink-muted)]">{props.owner.subtitle}</p>
       </div>
       <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
         {suggestions.slice(0, 4).map((suggestion) => (
@@ -555,7 +548,7 @@ function EmptyThread({
             key={suggestion}
             type="button"
             onClick={() => onPick(suggestion)}
-            className="interactive-card rounded-lg border border-border bg-card px-3 py-2.5 text-left text-[12.5px] leading-snug text-muted-foreground hover:border-input hover:text-foreground"
+            className="interactive-card rounded-lg border bg-surface/50 px-3 py-2.5 text-left text-[12.5px] leading-snug text-muted-foreground hover:border-input hover:text-foreground"
           >
             {suggestion}
           </button>
@@ -1221,7 +1214,7 @@ function ChatSession({
                   {!status.ready && (
                     <Link
                       href="/settings#providers"
-                      className="text-primary hover:underline"
+                      className="text-rigel hover:underline"
                     >
                       Configure a model provider →
                     </Link>

@@ -131,7 +131,7 @@ export function AnimatedTabs<T extends string>({
         <span
           aria-hidden="true"
           style={computeIndicatorStyle(indicator.left, indicator.width)}
-          className="pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-background shadow-xs ring-1 ring-border/60 transition-[transform,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-card"
+          className="pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-surface shadow-xs ring-1 ring-border/60 transition-[transform,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-elevated"
         />
       )}
       {items.map((item, index) => {

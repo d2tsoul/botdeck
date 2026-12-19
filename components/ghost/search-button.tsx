@@ -56,14 +56,14 @@ export function SearchButton({
       }}
       whileTap={open ? undefined : { scale: 0.92 }}
       transition={reduceMotion ? { duration: 0 } : SPRING}
-      className="window-no-drag relative flex h-8 shrink-0 items-center overflow-hidden rounded-full bg-muted text-muted-foreground transition-colors focus-within:text-foreground hover:bg-accent"
+      className="gh-no-drag relative flex h-8 shrink-0 items-center overflow-hidden rounded-[var(--radius-full)] bg-[var(--fill)] text-[var(--ink-muted)] transition-colors focus-within:text-[var(--ink)] hover:bg-[var(--fill-strong)]"
     >
       <button
         type="button"
         aria-label={label}
         aria-expanded={open}
         onClick={() => (open ? inputRef.current?.focus() : onOpenChange(true))}
-        className="absolute inset-y-0 left-0 grid cursor-pointer place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="absolute inset-y-0 left-0 grid place-items-center rounded-[var(--radius-full)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
         style={{ width: SEARCH_CLOSED_SIZE }}
       >
         <svg
@@ -97,8 +97,8 @@ export function SearchButton({
         }}
         className={
           open
-            ? "h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
-            : "pointer-events-none h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+            ? "h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)] [&::-webkit-search-cancel-button]:hidden"
+            : "pointer-events-none h-full w-full min-w-0 bg-transparent pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)] [&::-webkit-search-cancel-button]:hidden"
         }
         style={{ paddingLeft: INSET + LENS + 8, opacity: open ? 1 : 0 }}
       />

@@ -161,7 +161,7 @@ export function MachineSize({
           </SelectContent>
         </Select>
       </label>
-      <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+      <p className="text-[11.5px] leading-relaxed text-faint">
         This computer: {view.host.cpus} processors, {round(view.host.memoryGb)} GB.
         {view.engine &&
           ` Container engine: ${view.engine.cpus} processors, ${round(view.engine.memoryGb)} GB.`}{" "}
@@ -169,7 +169,7 @@ export function MachineSize({
       </p>
       {error && <p className="text-[12px] text-destructive">{error}</p>}
       {needs && view.canRaiseEngine && (
-        <div className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5">
+        <div className="flex flex-col gap-2 rounded-md border border-warn/30 bg-warn/5 p-2.5">
           <p className="text-[12px] leading-relaxed text-muted-foreground">
             Xiryn can raise the engine&apos;s limit to {Math.ceil(needs.cpus)} processors
             and {Math.ceil(needs.memoryGb)} GB. It changes your WSL settings (a backup is

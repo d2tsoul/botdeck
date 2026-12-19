@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 // feature lines are the design's placeholders.
 
 export const PLANS_SCRIM = "rgba(0, 0, 0, 0.6)"
+const PLANS_SHADOW = "0 0 0 1px #2B2B2E, 0 12px 32px rgba(0, 0, 0, 0.5)"
 
 export type Billing = "monthly" | "yearly"
 export const YEARLY_DISCOUNT = 0.2
@@ -75,11 +76,11 @@ function Tick() {
       height="16"
       viewBox="0 0 16 16"
       fill="none"
-      stroke="currentColor"
+      stroke="#9A9AA0"
       strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="mt-px flex-none text-muted-foreground"
+      className="mt-px flex-none"
     >
       <path d="M3.5 8.5l3 3 6-7" />
     </svg>
@@ -93,14 +94,14 @@ function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
     <section
       aria-label={`${plan.name} plan`}
       className={cn(
-        "flex min-w-0 flex-1 flex-col gap-4 rounded-2xl border border-border p-5",
-        featured ? "bg-muted" : "bg-card"
+        "flex min-w-0 flex-1 flex-col gap-4 rounded-[var(--radius-lg)] p-5",
+        featured ? "bg-[var(--fill)]" : "bg-[var(--surface)]"
       )}
     >
       <div className="flex h-[22px] items-center justify-between">
-        <h3 className="m-0 text-[15px] font-medium text-foreground">{plan.name}</h3>
+        <h3 className="m-0 text-[15px] font-medium">{plan.name}</h3>
         {featured && (
-          <span className="flex h-[22px] items-center rounded-full bg-secondary px-2 text-[11px] leading-none font-medium text-secondary-foreground">
+          <span className="flex h-[22px] items-center rounded-full bg-[var(--ring)] px-2 text-[11px] leading-none font-medium">
             Most popular
           </span>
         )}
@@ -112,20 +113,20 @@ function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
         >
           {formatPrice(planPrice(plan.monthly, billing))}
         </span>
-        <span className="text-[13px] text-muted-foreground">{plan.unit}</span>
+        <span className="text-[13px] text-[var(--ink-muted)]">{plan.unit}</span>
       </p>
-      <p className="m-0 min-h-9 text-muted-foreground">{plan.blurb}</p>
+      <p className="m-0 min-h-9 text-[var(--ink-muted)]">{plan.blurb}</p>
       <button
         type="button"
         disabled={current}
         aria-disabled={current}
         className={cn(
-          "h-9 cursor-pointer rounded-full text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          "h-9 rounded-full text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]",
           current
-            ? "cursor-default bg-muted text-muted-foreground"
+            ? "cursor-default bg-[var(--fill)] text-[var(--ink-muted)]"
             : featured
-              ? "bg-primary font-medium text-primary-foreground hover:bg-primary/90"
-              : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+              ? "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
+              : "bg-[var(--fill-active)] text-[var(--ink)] hover:bg-[var(--ring)]"
         )}
       >
         {plan.cta}
@@ -151,38 +152,31 @@ export function PlansDialog() {
     <Dialog open={open} onOpenChange={(next) => !next && closeDialog()}>
       <DialogContent
         showCloseButton={false}
-        style={{ boxShadow: `0 0 0 100vmax ${PLANS_SCRIM}` }}
-        className="max-h-[92svh] gap-6 overflow-y-auto rounded-2xl border border-border bg-card p-7 text-card-foreground shadow-xl ring-0 sm:max-w-[920px]"
+        // The design's rgba(0,0,0,0.6) scrim, drawn by the modal itself
+        style={{ boxShadow: `${PLANS_SHADOW}, 0 0 0 100vmax ${PLANS_SCRIM}` }}
+        className="gh max-h-[92svh] gap-6 overflow-y-auto rounded-[var(--radius-xl)] bg-[var(--sidebar)] p-7 text-[var(--ink)] ring-0 sm:max-w-[920px]"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
             <DialogTitle className="m-0 text-[20px] font-medium tracking-[-0.01em]">
               Choose a plan
             </DialogTitle>
-            <p className="m-0 text-muted-foreground">Change or cancel at any time.</p>
+            <p className="m-0 text-[var(--ink-muted)]">Change or cancel at any time.</p>
           </div>
           <div className="flex items-center gap-3">
-            <div
-              role="group"
-              aria-label="Billing"
-              className="inline-flex gap-0.5 rounded-full bg-muted p-0.5"
-            >
+            <div role="group" aria-label="Billing" className="gh-switch">
               {(["monthly", "yearly"] as const).map((option) => (
                 <button
                   key={option}
                   type="button"
                   aria-current={billing === option ? "true" : undefined}
                   onClick={() => setBilling(option)}
-                  className="h-7 cursor-pointer rounded-full px-3.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
                 >
                   {option === "monthly" ? "Monthly" : "Yearly"}
                 </button>
               ))}
             </div>
-            <DialogClose
-              aria-label="Close"
-              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
+            <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
               <XIcon aria-hidden className="size-4" />
             </DialogClose>
           </div>

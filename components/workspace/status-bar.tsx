@@ -12,7 +12,7 @@ function Dot({ on, warn }: { on: boolean; warn?: boolean }) {
     <span
       className={cn(
         "inline-block size-1.5 rounded-full",
-        on ? "bg-emerald-500" : warn ? "bg-amber-500" : "bg-muted-foreground/60"
+        on ? "bg-ok" : warn ? "bg-betelgeuse" : "bg-faint/60"
       )}
     />
   )
@@ -66,10 +66,7 @@ function NotificationsToggle() {
     >
       {enabled ? (
         <BellIcon
-          className={cn(
-            "size-3",
-            blocked || unasked ? "text-amber-500" : "text-emerald-500"
-          )}
+          className={cn("size-3", blocked || unasked ? "text-warn" : "text-ok")}
         />
       ) : (
         <BellOffIcon className="size-3" />
@@ -86,7 +83,7 @@ export function StatusBar() {
   const host = status.host ?? "localhost"
 
   return (
-    <footer className="flex h-7 shrink-0 items-stretch overflow-x-auto border-t bg-card font-mono text-[10.5px] text-muted-foreground">
+    <footer className="flex h-7 shrink-0 items-stretch overflow-x-auto border-t bg-surface/60 font-mono text-[10.5px] text-muted-foreground">
       <Cell title="Everything runs on this machine">
         <Dot on />
         local · {host}
@@ -114,8 +111,8 @@ export function StatusBar() {
       </Cell>
       <span className="flex-1" />
       {status.running.length > 0 && (
-        <Cell className="text-primary">
-          <span className="size-1.5 animate-pulse-dot rounded-full bg-primary text-primary" />
+        <Cell className="text-rigel">
+          <span className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
           {status.running.length} running
         </Cell>
       )}

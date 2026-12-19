@@ -17,8 +17,8 @@ export default function GlobalError({
   React.useEffect(() => logWindowError(error, "global"), [error])
 
   return (
-    <html lang="en" className="dark">
-      <body className="bg-background text-foreground">
+    <html lang="en" className="dark" style={{ backgroundColor: "#0E0E10" }}>
+      <body>
         <main className="flex min-h-svh items-center justify-center p-6 text-foreground">
           <div className="flex w-full max-w-2xl flex-col gap-4">
             <h1 className="text-lg font-medium">Ghost hit an error</h1>

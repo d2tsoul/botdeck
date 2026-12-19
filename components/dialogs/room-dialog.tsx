@@ -44,20 +44,15 @@ export type RoomDialogProps = {
 }
 
 const PILL =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
 const PILL_SECONDARY = cn(
   PILL,
-  "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+  "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
 )
 const PILL_PRIMARY = cn(
   PILL,
-  "bg-primary font-medium text-primary-foreground hover:bg-primary/90"
+  "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
 )
-const FIELD_INPUT =
-  "h-10 w-full rounded-lg border border-input bg-background px-3 text-[14px] text-foreground outline-none placeholder:text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
-const FIELD_LABEL = "text-[12px] text-muted-foreground"
-const TEXT_BTN =
-  "inline-flex h-9 cursor-pointer items-center gap-1.5 px-1 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
 
 type BootstrapResponse = {
   user: RelayUser
@@ -175,7 +170,7 @@ function ErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-[12.5px] leading-snug text-destructive"
+      className="flex items-start gap-2 rounded-[var(--radius-md)] border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-[12.5px] leading-snug text-destructive"
     >
       <AlertCircleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 break-words">{message}</span>
@@ -584,38 +579,31 @@ function RoomDialogBody({
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="gh flex flex-col gap-5">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em]">
             Shared room
           </DialogTitle>
-          <DialogDescription className="text-[13px] text-muted-foreground">
+          <DialogDescription className="text-[13px] text-[var(--ink-muted)]">
             Create a room with an invite link or join someone else&apos;s room.
           </DialogDescription>
         </div>
-        <DialogClose
-          aria-label="Close"
-          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
+        <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
           <XIcon aria-hidden className="size-4" />
         </DialogClose>
       </div>
 
       {/* Mode tabs */}
-      <div
-        role="tablist"
-        aria-label="Room mode"
-        className="flex w-full gap-0.5 rounded-full bg-muted p-0.5"
-      >
+      <div role="tablist" aria-label="Room mode" className="gh-switch flex w-full">
         <button
           type="button"
           role="tab"
           aria-selected={mode === "create"}
           aria-current={mode === "create" ? "true" : undefined}
           onClick={() => switchMode("create")}
-          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
+          className="flex h-8 flex-1 items-center justify-center gap-1.5"
         >
           <PlusIcon aria-hidden className="size-3.5" />
           Create room
@@ -626,7 +614,7 @@ function RoomDialogBody({
           aria-selected={mode === "join"}
           aria-current={mode === "join" ? "true" : undefined}
           onClick={() => switchMode("join")}
-          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-[13px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
+          className="flex h-8 flex-1 items-center justify-center gap-1.5"
         >
           <Link2Icon aria-hidden className="size-3.5" />
           Join room
@@ -637,7 +625,7 @@ function RoomDialogBody({
       {mode === "create" && (
         <div role="tabpanel" aria-label="Create room" className="flex flex-col gap-4">
           {statusState === "loading" ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-muted-foreground">
+            <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-[var(--ink-muted)]">
               <Spinner className="size-4" />
               <span className="text-[13px]">Checking relay server...</span>
             </div>
@@ -647,7 +635,11 @@ function RoomDialogBody({
                 message={statusError ?? "Could not reach local chat relay settings."}
               />
               <div className="flex items-center justify-between gap-2">
-                <Link href="/settings" onClick={onClose} className={TEXT_BTN}>
+                <Link
+                  href="/settings"
+                  onClick={onClose}
+                  className="gh-btn-text inline-flex items-center gap-1.5"
+                >
                   <Settings2Icon aria-hidden className="size-3.5" />
                   Open Settings
                 </Link>
@@ -669,12 +661,12 @@ function RoomDialogBody({
           ) : !relayStatus?.configured ? (
             /* Inline quick-setup bootstrap form */
             <form onSubmit={handleBootstrap} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1 rounded-lg bg-muted/60 px-3.5 py-3">
-                <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-                  <ServerIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <div className="flex flex-col gap-1 rounded-[var(--radius-md)] bg-[var(--surface)] px-3.5 py-3">
+                <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ink)]">
+                  <ServerIcon aria-hidden className="size-3.5 text-[var(--ink-icon)]" />
                   Quick relay setup
                 </div>
-                <p className="text-[12.5px] leading-snug text-muted-foreground">
+                <p className="text-[12.5px] leading-snug text-[var(--ink-muted)]">
                   Connect and bootstrap your chat relay server in one step, then create
                   your room right away.
                 </p>
@@ -683,7 +675,7 @@ function RoomDialogBody({
               {bootstrapError && <ErrorBanner message={bootstrapError} />}
 
               <label className="flex flex-col gap-1.5" htmlFor="room-bootstrap-url">
-                <span className={FIELD_LABEL}>Server URL</span>
+                <span className="gh-label">Server URL</span>
                 <input
                   id="room-bootstrap-url"
                   type="url"
@@ -695,13 +687,13 @@ function RoomDialogBody({
                   placeholder="https://chat.example.com"
                   autoComplete="url"
                   autoFocus
-                  className={FIELD_INPUT}
+                  className="gh-field"
                 />
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1.5" htmlFor="room-bootstrap-handle">
-                  <span className={FIELD_LABEL}>Handle</span>
+                  <span className="gh-label">Handle</span>
                   <input
                     id="room-bootstrap-handle"
                     value={bootstrapHandle}
@@ -712,7 +704,7 @@ function RoomDialogBody({
                     }}
                     placeholder="alex"
                     autoComplete="username"
-                    className={FIELD_INPUT}
+                    className="gh-field"
                   />
                 </label>
 
@@ -720,7 +712,7 @@ function RoomDialogBody({
                   className="flex flex-col gap-1.5"
                   htmlFor="room-bootstrap-display-name"
                 >
-                  <span className={FIELD_LABEL}>Display name</span>
+                  <span className="gh-label">Display name</span>
                   <input
                     id="room-bootstrap-display-name"
                     value={bootstrapDisplayName}
@@ -728,13 +720,13 @@ function RoomDialogBody({
                     onChange={(event) => setBootstrapDisplayName(event.target.value)}
                     placeholder="Alex"
                     autoComplete="name"
-                    className={FIELD_INPUT}
+                    className="gh-field"
                   />
                 </label>
               </div>
 
               <label className="flex flex-col gap-1.5" htmlFor="room-bootstrap-secret">
-                <span className={FIELD_LABEL}>Bootstrap secret (optional)</span>
+                <span className="gh-label">Bootstrap secret (optional)</span>
                 <input
                   id="room-bootstrap-secret"
                   type="password"
@@ -742,12 +734,16 @@ function RoomDialogBody({
                   onChange={(event) => setBootstrapSecret(event.target.value)}
                   placeholder="Leave blank if not required"
                   autoComplete="off"
-                  className={FIELD_INPUT}
+                  className="gh-field"
                 />
               </label>
 
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                <Link href="/settings" onClick={onClose} className={TEXT_BTN}>
+                <Link
+                  href="/settings"
+                  onClick={onClose}
+                  className="gh-btn-text inline-flex items-center gap-1.5"
+                >
                   <Settings2Icon aria-hidden className="size-3.5" />
                   Advanced setup in Settings
                 </Link>
@@ -770,15 +766,15 @@ function RoomDialogBody({
           ) : createdResult ? (
             /* Success state with shareable invite link */
             <div className="flex flex-col gap-4">
-              <div className="flex items-start gap-3 rounded-lg bg-muted/60 p-3.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-500">
+              <div className="flex items-start gap-3 rounded-[var(--radius-md)] bg-[var(--surface)] p-3.5">
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--up)]/15 text-[var(--up)]">
                   <CheckIcon aria-hidden className="size-4" />
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-[14px] font-medium text-foreground">
+                  <span className="truncate text-[14px] font-medium text-[var(--ink)]">
                     {createdResult.room.name} is ready
                   </span>
-                  <span className="text-[12.5px] text-muted-foreground">
+                  <span className="text-[12.5px] text-[var(--ink-muted)]">
                     Share this invite link so others can join and chat with your local
                     bots.
                   </span>
@@ -788,9 +784,9 @@ function RoomDialogBody({
               {createdResult.joinUrl ? (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className={FIELD_LABEL}>Shareable invite link</span>
+                    <span className="gh-label">Shareable invite link</span>
                     {createdResult.invite?.code && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="font-mono text-[11px] text-[var(--ink-faint)]">
                         Code: {createdResult.invite.code}
                       </span>
                     )}
@@ -801,19 +797,19 @@ function RoomDialogBody({
                       readOnly
                       value={createdResult.joinUrl}
                       onFocus={(event) => event.currentTarget.select()}
-                      className={cn(
-                        FIELD_INPUT,
-                        "min-w-0 flex-1 font-mono text-[12.5px]"
-                      )}
+                      className="gh-field min-w-0 flex-1 font-mono text-[12.5px]"
                     />
                     <button
                       type="button"
                       onClick={() => void handleCopyInviteLink()}
-                      className={cn(PILL_SECONDARY, "h-10 shrink-0 rounded-lg px-3.5")}
+                      className={cn(
+                        PILL_SECONDARY,
+                        "h-10 shrink-0 rounded-[var(--radius-md)] px-3.5"
+                      )}
                     >
                       {copiedLink ? (
                         <>
-                          <CheckIcon aria-hidden className="size-3.5 text-emerald-500" />
+                          <CheckIcon aria-hidden className="size-3.5 text-[var(--up)]" />
                           Copied
                         </>
                       ) : (
@@ -852,7 +848,7 @@ function RoomDialogBody({
               )}
 
               {createdResult.syncWarning && (
-                <p className="text-[12px] text-muted-foreground">
+                <p className="text-[12px] text-[var(--ink-muted)]">
                   Bridge sync note: {createdResult.syncWarning}
                 </p>
               )}
@@ -865,7 +861,7 @@ function RoomDialogBody({
                     setCreateError(null)
                     setCopiedLink(false)
                   }}
-                  className={TEXT_BTN}
+                  className="gh-btn-text"
                 >
                   Create another
                 </button>
@@ -888,22 +884,22 @@ function RoomDialogBody({
             /* Configured create room form */
             <form onSubmit={handleCreateRoom} className="flex flex-col gap-4">
               {relayStatus.serverUrl && (
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 text-[12px]">
-                  <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] bg-[var(--surface)] px-3 py-2 text-[12px]">
+                  <span className="flex min-w-0 items-center gap-2 text-[var(--ink-muted)]">
                     <span
                       className={cn(
                         "size-1.5 shrink-0 rounded-full",
-                        relayStatus.connected ? "bg-emerald-500" : "bg-muted-foreground"
+                        relayStatus.connected ? "bg-[var(--up)]" : "bg-[var(--ink-icon)]"
                       )}
                     />
-                    <span className="truncate font-mono text-[11.5px] text-foreground">
+                    <span className="truncate font-mono text-[11.5px] text-[var(--ink-2)]">
                       {relayStatus.serverUrl}
                     </span>
                   </span>
                   <Link
                     href="/settings"
                     onClick={onClose}
-                    className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                    className="shrink-0 text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
                   >
                     Settings
                   </Link>
@@ -913,7 +909,7 @@ function RoomDialogBody({
               {createError && <ErrorBanner message={createError} />}
 
               <label className="flex flex-col gap-1.5" htmlFor="room-create-name">
-                <span className={FIELD_LABEL}>Room name</span>
+                <span className="gh-label">Room name</span>
                 <input
                   id="room-create-name"
                   value={roomName}
@@ -925,16 +921,16 @@ function RoomDialogBody({
                   placeholder="Launch room"
                   autoComplete="off"
                   autoFocus
-                  className={FIELD_INPUT}
+                  className="gh-field"
                 />
               </label>
 
               <div className="flex flex-col gap-1.5">
-                <span className={FIELD_LABEL}>Chat icon</span>
+                <span className="gh-label">Chat icon</span>
                 <RoomIconPicker value={roomIcon} onChange={setRoomIcon} />
               </div>
 
-              <p className="text-[12px] text-muted-foreground">
+              <p className="text-[12px] text-[var(--ink-muted)]">
                 Your local bots will bridge into this room and an invite link will be
                 created automatically.
               </p>
@@ -969,7 +965,7 @@ function RoomDialogBody({
           {joinError && <ErrorBanner message={joinError} />}
 
           <div className="flex flex-col gap-1.5">
-            <label className={FIELD_LABEL} htmlFor="room-join-invite">
+            <label className="gh-label" htmlFor="room-join-invite">
               Invite link or code
             </label>
             <input
@@ -982,25 +978,27 @@ function RoomDialogBody({
               placeholder="https://chat.example.com/join/ABCD1234 or ABCD1234"
               autoComplete="off"
               autoFocus
-              className={FIELD_INPUT}
+              className="gh-field"
             />
 
             {inviteInput.trim().length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-[var(--ink-muted)]">
                 {parsedInvite.code && normalizedTargetUrl ? (
                   <>
-                    <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                      <span className="size-1.5 rounded-full bg-emerald-500" />
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[var(--ink-2)]">
+                      <span className="size-1.5 rounded-full bg-[var(--up)]" />
                       {normalizedTargetUrl}
                     </span>
-                    <span className="font-mono text-muted-foreground">
+                    <span className="font-mono text-[var(--ink-faint)]">
                       Code: {parsedInvite.code}
                     </span>
                   </>
                 ) : parsedDirect.code && !normalizedTargetUrl ? (
                   <span>
                     Code{" "}
-                    <span className="font-mono text-foreground">{parsedDirect.code}</span>{" "}
+                    <span className="font-mono text-[var(--ink-2)]">
+                      {parsedDirect.code}
+                    </span>{" "}
                     detected — enter the relay server URL below.
                   </span>
                 ) : parsedDirect.serverUrl && !parsedDirect.code ? (
@@ -1020,7 +1018,7 @@ function RoomDialogBody({
 
           {showServerUrlField && (
             <label className="flex flex-col gap-1.5" htmlFor="room-join-server-url">
-              <span className={FIELD_LABEL}>Server URL</span>
+              <span className="gh-label">Server URL</span>
               <input
                 id="room-join-server-url"
                 type="url"
@@ -1031,20 +1029,20 @@ function RoomDialogBody({
                 }}
                 placeholder="https://chat.example.com"
                 autoComplete="url"
-                className={FIELD_INPUT}
+                className="gh-field"
               />
             </label>
           )}
 
           {statusState === "loading" ? (
-            <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-[12px] text-[var(--ink-muted)]">
               <Spinner className="size-3.5" />
               Checking existing relay session...
             </div>
           ) : showJoinIdentityFields ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5" htmlFor="room-join-handle">
-                <span className={FIELD_LABEL}>Your handle</span>
+                <span className="gh-label">Your handle</span>
                 <input
                   id="room-join-handle"
                   value={joinHandle}
@@ -1055,12 +1053,12 @@ function RoomDialogBody({
                   }}
                   placeholder="alex"
                   autoComplete="username"
-                  className={FIELD_INPUT}
+                  className="gh-field"
                 />
               </label>
 
               <label className="flex flex-col gap-1.5" htmlFor="room-join-display-name">
-                <span className={FIELD_LABEL}>Display name</span>
+                <span className="gh-label">Display name</span>
                 <input
                   id="room-join-display-name"
                   value={joinDisplayName}
@@ -1068,17 +1066,19 @@ function RoomDialogBody({
                   onChange={(event) => setJoinDisplayName(event.target.value)}
                   placeholder="Alex"
                   autoComplete="name"
-                  className={FIELD_INPUT}
+                  className="gh-field"
                 />
               </label>
             </div>
           ) : (
             normalizedTargetUrl && (
-              <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
-                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+              <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--surface)] px-3 py-2 text-[12px] text-[var(--ink-muted)]">
+                <span className="size-1.5 shrink-0 rounded-full bg-[var(--up)]" />
                 <span className="truncate">
                   Joining with your saved session on{" "}
-                  <span className="font-mono text-foreground">{normalizedTargetUrl}</span>
+                  <span className="font-mono text-[var(--ink-2)]">
+                    {normalizedTargetUrl}
+                  </span>
                 </span>
               </div>
             )
@@ -1114,7 +1114,7 @@ export function RoomDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[min(92svh,800px)] gap-0 overflow-y-auto rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-lg ring-0 sm:max-w-[520px]"
+        className="max-h-[min(92svh,800px)] gap-0 overflow-y-auto rounded-[var(--radius-xl)] bg-[var(--sidebar)] p-6 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[520px]"
       >
         {open && (
           <RoomDialogBody

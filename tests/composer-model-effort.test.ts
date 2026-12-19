@@ -66,7 +66,7 @@ describe("HarnessInstallCard", () => {
       expect(html).toContain(`href="${info.docsUrl}"`)
       expect(html).toContain("Setup guide")
       expect(html).toContain('aria-label="Dismiss"')
-      expect(html).toContain("rounded-2xl")
+      expect(html).toContain("rounded-[20px]")
     })
   }
 
@@ -157,8 +157,8 @@ describe("Composer model & effort selectors", () => {
         source.slice(start).match(/<DropdownMenuContent[\s\S]*?>/)?.[0] ?? ""
       expect(content).toContain('side="top"')
       expect(content).toContain("sideOffset={8}")
-      expect(content).toContain("bg-popover")
-      expect(content).toContain("border-border")
+      expect(content).toContain("bg-[#1A1A1D]")
+      expect(content).toContain("border-[#2B2B2E]")
     }
   })
 
@@ -184,14 +184,14 @@ describe("Composer model & effort selectors", () => {
     expect(claude.items[0].spec).toBe("harness:claude/claude-fable-5-2")
   })
 
-  it("keeps the model and effort pill classes standardized on shadcn tokens", () => {
+  it("keeps the model and effort pill classes unchanged", () => {
     const source = read("components/thread/composer.tsx")
     expect(source).toContain(
-      'const TOOLBAR_PILL =\n  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary px-2.5 text-[12px] transition-colors hover:bg-secondary/80"'
+      'const TOOLBAR_PILL =\n  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#222226] px-2.5 text-[12px] transition-colors hover:bg-[#272729]"'
     )
-    expect(source).toContain('className={cn(TOOLBAR_PILL, "max-w-48 text-foreground")}')
+    expect(source).toContain('className={cn(TOOLBAR_PILL, "max-w-48 text-[#F2F2F3]")}')
     expect(source).toContain(
-      'className={cn(TOOLBAR_PILL, "text-muted-foreground hover:text-foreground")}'
+      'className={cn(TOOLBAR_PILL, "text-[#9A9AA0] hover:text-[#F2F2F3]")}'
     )
   })
 })

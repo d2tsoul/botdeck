@@ -431,33 +431,33 @@ describe("VoiceCallBar", () => {
     const out = render("listening")
     expect(out).toContain("fixed top-3 left-1/2 z-50")
     expect(out).toContain("h-16")
-    expect(out).toContain("bg-popover")
-    expect(out).toContain("border-border")
+    expect(out).toContain("bg-[#1A1A1D]")
+    expect(out).toContain("shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]")
     expect(out).toContain(
-      "radial-gradient(circle_at_34%_28%,var(--foreground)_0%,var(--muted-foreground)_100%)"
+      "radial-gradient(circle_at_34%_28%,#FFFFFF_0%,#E6E6E8_38%,#9A9AA0_100%)"
     )
     const order = ["Call settings", "Show chat", '"Mute"', "End call"].map((label) =>
       out.indexOf(label)
     )
     expect(order.every((i) => i > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(out).toContain("bg-primary text-primary-foreground")
+    expect(out).toContain("bg-[#F2F2F3] text-[#0E0E10]")
     expect(out.match(/data-bar=""/g)).toHaveLength(LEVEL_BAR_COUNT)
   })
 
-  it("Speaking: foreground bars between 8 and 30px", () => {
+  it("Speaking: light bars between 8 and 30px", () => {
     const out = render("speaking", [0, 1, 0.5])
     expect(out).toContain('data-state="speaking"')
     expect(out).toContain("Mira is speaking")
-    expect(out).toContain("background:var(--foreground)")
+    expect(out).toContain("background:#F2F2F3")
     expect(levelBarHeights("speaking", [0, 1, 0.5]).slice(0, 3)).toEqual([8, 30, 19])
     expect(out).toContain('aria-pressed="false"')
   })
 
-  it("Listening: muted-foreground bars between 4 and 14px", () => {
+  it("Listening: grey bars between 4 and 14px", () => {
     const out = render("listening", [1])
     expect(out).toContain('data-state="listening"')
-    expect(out).toContain("background:var(--muted-foreground)")
+    expect(out).toContain("background:#9A9AA0")
     expect(levelBarHeights("listening", [1, 0])).toEqual([14, ...Array(15).fill(4)])
   })
 
@@ -465,11 +465,11 @@ describe("VoiceCallBar", () => {
     const out = render("muted", [1, 1, 1])
     expect(out).toContain('data-state="muted"')
     expect(out).toContain("You are muted")
-    expect(out).toContain("background:var(--border)")
+    expect(out).toContain("background:#3D3D3F")
     expect(out).toContain("opacity-50")
     expect(out).toContain('aria-pressed="true"')
     expect(out).toContain('aria-label="Unmute"')
-    expect(out).toContain("bg-accent")
+    expect(out).toContain("bg-[#3D3D3F]")
     expect(levelBarHeights("muted", [1, 1, 1])).toEqual(Array(16).fill(4))
   })
 })

@@ -35,15 +35,11 @@ function Readiness({
       data-ready={ready}
       className="flex items-center justify-between gap-3 text-[12px]"
     >
-      <span className="flex items-center gap-2 text-foreground/80">
-        <span
-          className={`size-1.5 rounded-full ${ready ? "bg-foreground" : "bg-muted-foreground/40"}`}
-        />
+      <span className="flex items-center gap-2 text-white/70">
+        <span className={`size-1.5 rounded-full ${ready ? "bg-white" : "bg-white/25"}`} />
         {label}
       </span>
-      <span className={ready ? "text-foreground/90" : "text-muted-foreground"}>
-        {value}
-      </span>
+      <span className={ready ? "text-white/80" : "text-white/40"}>{value}</span>
     </li>
   )
 }
@@ -82,14 +78,15 @@ export function EmptyWorkspace() {
   return (
     <div
       data-slot="empty-workspace"
-      className="flex min-h-0 flex-1 items-center justify-center bg-background p-6 font-sans"
+      data-variant="A · Quiet"
+      className="flex min-h-0 flex-1 items-center justify-center bg-[#0E0E10] p-6 font-['Helvetica_Neue',Helvetica,Arial,sans-serif]"
     >
-      <div className="flex w-full max-w-[360px] flex-col items-center gap-4 rounded-2xl border border-border bg-card px-8 py-10 text-center text-card-foreground">
-        <h1 className="text-[17px] font-medium text-foreground">Create your first bot</h1>
-        <p className="text-[13px] text-muted-foreground">
+      <div className="flex w-full max-w-[360px] flex-col items-center gap-4 rounded-[20px] bg-[#1A1A1D] px-8 py-10 text-center">
+        <h1 className="text-[17px] font-medium text-white">Create your first bot</h1>
+        <p className="text-[13px] text-white/55">
           One click and you&apos;re chatting. Anything missing installs right in the chat.
         </p>
-        <ul className="flex w-full flex-col gap-2 rounded-xl bg-muted/60 px-4 py-3">
+        <ul className="flex w-full flex-col gap-2 rounded-[12px] bg-white/[0.04] px-4 py-3">
           <Readiness
             label="Claude Code"
             value={claude ? "Ready" : "Install in chat"}
@@ -107,7 +104,7 @@ export function EmptyWorkspace() {
             type="button"
             onClick={startChatting}
             disabled={creating}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[13px] font-medium text-[#0E0E10] transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {creating ? (
               <Spinner className="size-3.5" />
@@ -120,7 +117,7 @@ export function EmptyWorkspace() {
             type="button"
             onClick={() => openAgentDialog()}
             disabled={creating}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-4 py-2 text-[13px] font-medium text-secondary-foreground transition-colors hover:bg-secondary/80 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-white/15 disabled:opacity-60"
           >
             <PlusIcon className="size-3.5" />
             New bot

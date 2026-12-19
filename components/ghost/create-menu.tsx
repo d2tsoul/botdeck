@@ -68,7 +68,7 @@ export function CreateMenu({
             exit={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 520, damping: 34 }}
             style={{ transformOrigin: "bottom right" }}
-            className="absolute right-0 bottom-[calc(100%+8px)] z-50 flex w-52 flex-col gap-0.5 rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+            className="absolute right-0 bottom-[calc(100%+8px)] z-50 flex w-52 flex-col gap-0.5 rounded-[16px] bg-[var(--raised)] p-1.5 shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]"
           >
             {CREATE_MENU_ACTIONS.map(({ id, label, icon: Icon }, index) => (
               <motion.button
@@ -82,9 +82,9 @@ export function CreateMenu({
                   setOpen(false)
                   onSelect(id)
                 }}
-                className="flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-popover-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring active:bg-accent/80"
+                className="flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] text-[var(--ink)] transition-colors hover:bg-[var(--fill)] focus-visible:outline-2 focus-visible:outline-[var(--ink)] active:bg-[var(--fill-strong)]"
               >
-                <Icon aria-hidden className="size-4 text-muted-foreground" />
+                <Icon aria-hidden className="size-4 text-[var(--ink-icon)]" />
                 {label}
               </motion.button>
             ))}
@@ -99,7 +99,7 @@ export function CreateMenu({
         disabled={disabled}
         whileTap={reduce ? undefined : { scale: 0.96 }}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-secondary pr-4 pl-3 text-[13px] text-secondary-foreground transition-colors hover:bg-secondary/80 active:bg-accent disabled:cursor-default disabled:opacity-40 aria-expanded:bg-accent"
+        className="inline-flex h-[38px] items-center gap-1.5 rounded-full bg-[#272729] pr-4 pl-3 text-[13px] text-[var(--ink)] transition-colors hover:bg-[var(--fill-active)] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40 aria-expanded:bg-[#3D3D3F]"
       >
         <motion.span
           aria-hidden

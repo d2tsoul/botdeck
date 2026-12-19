@@ -24,12 +24,12 @@ function Mark({ state, reduce }: { state: TodoState; reduce: boolean }) {
         initial={reduce ? false : { scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ duration: 0.25, ease: EASE }}
-        className="grid size-[18px] shrink-0 place-items-center rounded-full bg-secondary"
+        className="grid size-[18px] shrink-0 place-items-center rounded-full bg-[var(--fill-active)]"
       >
         <svg viewBox="0 0 24 24" className="size-3" fill="none">
           <motion.path
             d="M6 12.4 10.3 16.7 18 7.6"
-            stroke="var(--muted-foreground)"
+            stroke="var(--ink-faint)"
             strokeWidth={2.6}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -51,10 +51,10 @@ function Mark({ state, reduce }: { state: TodoState; reduce: boolean }) {
         animate={reduce ? undefined : { rotate: 360 }}
         transition={{ duration: 1, ease: "linear", repeat: Infinity }}
       >
-        <circle cx="9" cy="9" r="6.5" stroke="var(--border)" strokeWidth={2} />
+        <circle cx="9" cy="9" r="6.5" stroke="var(--ring)" strokeWidth={2} />
         <path
           d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
-          stroke="var(--foreground)"
+          stroke="var(--ink)"
           strokeWidth={2}
           strokeLinecap="round"
         />
@@ -64,7 +64,7 @@ function Mark({ state, reduce }: { state: TodoState; reduce: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className="size-[18px] shrink-0 rounded-full border-2 border-border"
+      className="size-[18px] shrink-0 rounded-full border-2 border-[#3D3D3F]"
     />
   )
 }
@@ -84,10 +84,15 @@ export function TodoList({
   return (
     <section
       aria-label="To-do list"
-      className={["w-[360px] max-w-full font-sans", className].filter(Boolean).join(" ")}
+      className={[
+        "w-[360px] max-w-full font-[Helvetica_Neue,Helvetica,Arial,sans-serif]",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
-      <div className="flex items-center justify-between gap-3 pb-2 text-[12px] text-muted-foreground">
-        <span className="font-medium text-foreground">{title}</span>
+      <div className="flex items-center justify-between gap-3 pb-2 text-[12px] text-[var(--ink-muted)]">
+        <span className="font-medium text-[var(--ink)]">{title}</span>
         <span className="tabular-nums">{todoSummary(steps)}</span>
       </div>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -101,14 +106,14 @@ export function TodoList({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.25, ease: EASE }}
-              className="flex items-center gap-2.5 text-[15px] leading-[1.6]"
+              className="flex items-center gap-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)]"
             >
               <Mark state={step.state} reduce={reduce} />
               <span
                 className={
                   step.state === "done"
-                    ? "text-muted-foreground line-through"
-                    : "text-foreground"
+                    ? "text-[#8F8F91] line-through"
+                    : "text-[var(--ink)]"
                 }
               >
                 {step.label}

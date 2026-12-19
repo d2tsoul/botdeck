@@ -142,9 +142,9 @@ export function useOrchestratorWorkers() {
 /* ─────────────────────────── components ─────────────────────────── */
 
 const SECTION_HEAD =
-  "h-9 min-w-0 truncate px-2.5 leading-9 text-[12px] text-muted-foreground"
+  "h-9 min-w-0 truncate px-2.5 leading-9 text-[12px] text-[var(--ink-muted)]"
 const ROW =
-  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
 
 // Same icons as the Activity panel's WorkerRow
 export function WorkerStatusIcon({
@@ -156,7 +156,7 @@ export function WorkerStatusIcon({
     return (
       <CircleDashedIcon
         aria-label="Lost"
-        className="size-[18px] shrink-0 text-muted-foreground"
+        className="size-[18px] shrink-0 text-[var(--ink-faint)]"
       />
     )
   if (worker.status === "working")
@@ -167,10 +167,10 @@ export function WorkerStatusIcon({
         className="size-[18px] shrink-0 animate-spin motion-reduce:animate-none"
         fill="none"
       >
-        <circle cx="9" cy="9" r="6.5" stroke="var(--border)" strokeWidth={2} />
+        <circle cx="9" cy="9" r="6.5" stroke="var(--ring)" strokeWidth={2} />
         <path
           d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
-          stroke="var(--foreground)"
+          stroke="var(--ink)"
           strokeWidth={2}
           strokeLinecap="round"
         />
@@ -180,15 +180,15 @@ export function WorkerStatusIcon({
     return (
       <AlertCircleIcon
         aria-label="Failed"
-        className="size-[18px] shrink-0 text-destructive"
+        className="size-[18px] shrink-0 text-[var(--down)]"
       />
     )
   return (
     <span
       aria-label="Finished"
-      className="grid size-[18px] shrink-0 place-items-center rounded-full bg-secondary"
+      className="grid size-[18px] shrink-0 place-items-center rounded-full bg-[var(--fill-active)]"
     >
-      <CheckIcon className="size-3 text-muted-foreground" strokeWidth={2.6} />
+      <CheckIcon className="size-3 text-[var(--ink-faint)]" strokeWidth={2.6} />
     </span>
   )
 }
@@ -221,18 +221,18 @@ function SessionRow({
       aria-current={active ? "true" : undefined}
       data-testid="worker-row"
       data-worker-id={worker.id}
-      className={cn(ROW, active && "bg-accent")}
+      className={cn(ROW, active && "bg-[#222226]")}
     >
       <WorkerStatusIcon worker={worker} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-foreground">
+        <span className="truncate text-[13px] font-medium text-[var(--ink)]">
           {sessionLabel(worker)}
         </span>
-        <span className="truncate text-[12px] text-muted-foreground">
+        <span className="truncate text-[12px] text-[var(--ink-muted)]">
           {orchestratorRoleLabel(worker.role)}
         </span>
       </span>
-      <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+      <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
         {sessionDuration(worker, now)}
       </span>
     </button>
@@ -268,12 +268,12 @@ export const OrchestratorSection = React.memo(function OrchestratorSection({
       aria-label="Orchestrator"
       className="min-w-0 shrink-0 overflow-hidden px-2 pb-2"
     >
-      <h2 className="h-9 truncate px-2.5 text-[13px] leading-9 font-medium text-foreground">
+      <h2 className="h-9 truncate px-2.5 text-[13px] leading-9 font-medium text-[var(--ink)]">
         Orchestrator
       </h2>
       <div className={SECTION_HEAD}>Running</div>
       {running.length === 0 ? (
-        <p className="truncate px-2.5 py-1.5 text-[12px] text-muted-foreground">
+        <p className="truncate px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]">
           Nothing running
         </p>
       ) : (

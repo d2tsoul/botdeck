@@ -68,15 +68,15 @@ function KeyIcon({ children }: { children: React.ReactNode }) {
 }
 
 const ART_CLASS =
-  "flex size-10 flex-none items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground"
+  "flex size-10 flex-none items-center justify-center overflow-hidden rounded-[8px] bg-[var(--fill-active,#303034)] text-[var(--ink-muted,#9A9AA0)]"
 const CARD_CLASS =
-  "flex w-full flex-col gap-3 rounded-xl border border-border bg-card p-2.5 font-sans text-[13px] text-card-foreground"
+  "flex w-full flex-col gap-3 rounded-[18px] bg-[var(--raised,#1F1F23)] p-2.5 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[13px] text-[var(--ink,#F2F2F3)]"
 const KEY_CLASS =
-  "flex size-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+  "flex size-8 items-center justify-center rounded-full text-[var(--ink-2,#C8C8CC)] transition-colors hover:text-[var(--ink,#F2F2F3)] disabled:opacity-50"
 
-const RAIL_CLASS = "h-[3px] rounded-full bg-muted"
+const RAIL_CLASS = "h-[3px] rounded-full bg-[var(--fill-active,#303034)]"
 const PLAY_CLASS =
-  "flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-70"
+  "flex size-9 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] text-[var(--on-ink,#0E0E10)] disabled:opacity-70"
 
 // Memoized and backed by the shared client cache: navigating between routes
 // shows the last known track instantly instead of flashing the empty card
@@ -200,7 +200,7 @@ export const NowPlaying = React.memo(function NowPlaying({
             <span className="truncate font-medium">
               {track?.title ?? "Nothing playing"}
             </span>
-            <span className="truncate text-[12px] text-muted-foreground">
+            <span className="truncate text-[12px] text-[var(--ink-muted,#9A9AA0)]">
               {track ? track.artist || track.album : "Spotify"}
             </span>
           </motion.span>
@@ -213,7 +213,7 @@ export const NowPlaying = React.memo(function NowPlaying({
         style={{ "--at": `${at}%` } as React.CSSProperties}
       >
         <motion.i
-          className="block h-full rounded-full bg-primary"
+          className="block h-full rounded-full bg-[var(--ink,#F2F2F3)]"
           animate={{ width: `${at}%` }}
           transition={{ duration: reduce ? 0 : 0.9, ease: "linear" }}
         />

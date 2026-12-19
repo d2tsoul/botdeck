@@ -14,9 +14,9 @@ export type MetricCardData = { title?: string; items: MetricItem[] }
 export const METRIC_CARD_MAX_ITEMS = 4
 
 export const METRIC_TREND_COLOR: Record<MetricTrend, string> = {
-  up: "text-emerald-500",
-  down: "text-destructive",
-  flat: "text-muted-foreground",
+  up: "text-[#34D17A]",
+  down: "text-[#FF7A4D]",
+  flat: "text-[#9A9AA0]",
 }
 
 const GRID_COLUMNS: Record<number, string> = {
@@ -80,13 +80,13 @@ export function metricTrendOf(item: MetricItem): MetricTrend {
 export function MetricCard({ title, items }: MetricCardData) {
   const shown = items.slice(0, METRIC_CARD_MAX_ITEMS)
   return (
-    <section data-ghost-card="metric" className="w-full max-w-[540px] text-foreground">
-      {title && <div className="mb-2.5 text-[12px] text-muted-foreground">{title}</div>}
+    <section data-ghost-card="metric" className="w-full max-w-[540px] text-[#F2F2F3]">
+      {title && <div className="mb-2.5 text-[12px] text-[#9A9AA0]">{title}</div>}
       <div className={cn("grid gap-x-4 gap-y-3", GRID_COLUMNS[shown.length])}>
         {shown.map((item, i) => (
           <div key={`${item.label}-${i}`} className="min-w-0">
-            <div className="truncate text-[12px] text-muted-foreground">{item.label}</div>
-            <div className="truncate text-[22px] font-medium tracking-[-0.02em] text-foreground tabular-nums">
+            <div className="truncate text-[12px] text-[#9A9AA0]">{item.label}</div>
+            <div className="truncate text-[22px] font-medium tracking-[-0.02em] text-[#F2F2F3] tabular-nums">
               {item.value}
             </div>
             {item.delta && (

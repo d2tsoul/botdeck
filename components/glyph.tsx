@@ -26,14 +26,9 @@ function Sky({
       viewBox="0 0 32 32"
       preserveAspectRatio="xMidYMid slice"
     >
-      <rect width="32" height="32" fill="var(--muted)" />
-      <rect width="32" height="18" fill="var(--accent)" fillOpacity="0.55" />
-      <g
-        stroke="var(--muted-foreground)"
-        strokeOpacity="0.5"
-        strokeWidth="0.85"
-        strokeLinecap="round"
-      >
+      <rect width="32" height="32" fill="#222226" />
+      <rect width="32" height="18" fill="#303034" fillOpacity="0.55" />
+      <g stroke="#B4B4B8" strokeOpacity="0.5" strokeWidth="0.85" strokeLinecap="round">
         {edges.map(([a, b], i) => (
           <line key={i} x1={stars[a].x} y1={stars[a].y} x2={stars[b].x} y2={stars[b].y} />
         ))}
@@ -41,23 +36,11 @@ function Sky({
       {stars.map((star, i) =>
         star.r >= 2 ? (
           <g key={i}>
-            <circle
-              cx={star.x}
-              cy={star.y}
-              r={4.2}
-              fill="var(--foreground)"
-              fillOpacity="0.22"
-            />
-            <circle cx={star.x} cy={star.y} r={star.r} fill="var(--foreground)" />
+            <circle cx={star.x} cy={star.y} r={4.2} fill="#F2F2F3" fillOpacity="0.22" />
+            <circle cx={star.x} cy={star.y} r={star.r} fill="#F2F2F3" />
           </g>
         ) : (
-          <circle
-            key={i}
-            cx={star.x}
-            cy={star.y}
-            r={star.r}
-            fill="var(--muted-foreground)"
-          />
+          <circle key={i} cx={star.x} cy={star.y} r={star.r} fill="#B4B4B8" />
         )
       )}
     </svg>
@@ -109,9 +92,7 @@ export function botAvatarSource({
   return { kind: "letter", letter }
 }
 
-const AVATAR_TILE_CLASS =
-  "flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted font-medium text-muted-foreground object-cover"
-
+// Ghost avatar tile (radius-sm, #222226, ink-2 letter); 32px by default
 export function BotAvatar({
   name,
   glyph,
@@ -133,18 +114,18 @@ export function BotAvatar({
         alt=""
         aria-hidden
         draggable={false}
-        className={cn(AVATAR_TILE_CLASS, className)}
+        className={cn("gh-avatar", className)}
       />
     )
   }
   return (
-    <span data-slot="bot-avatar" aria-hidden className={cn(AVATAR_TILE_CLASS, className)}>
+    <span data-slot="bot-avatar" aria-hidden className={cn("gh-avatar", className)}>
       {source.letter}
     </span>
   )
 }
 
-// Shadcn Avatar version of the bot avatar tile for UI chrome outside chat.
+// Shadcn Avatar version of the Ghost bot avatar tile for UI chrome outside chat.
 // Shows the uploaded picture and falls back to the bot's letter (or custom icon)
 // if there is no picture or the URL fails to load.
 export function BotProfileAvatar({
@@ -170,7 +151,7 @@ export function BotProfileAvatar({
     <Avatar
       data-slot="bot-profile-avatar"
       aria-hidden
-      className={cn(AVATAR_TILE_CLASS, "after:hidden", className)}
+      className={cn("gh-avatar rounded-[var(--radius-sm)] after:hidden", className)}
     >
       {source.kind === "image" && (
         <AvatarImage

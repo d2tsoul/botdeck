@@ -97,7 +97,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
       aria-label="Right panel"
       data-slot="persistent-right-panel"
       style={{ width: RIGHT_PANEL_WIDTH }}
-      className="hidden h-full min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-border bg-background md:flex"
+      className="hidden h-full min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--line)] md:flex"
     >
       {/* One <aside> for every route, so the Orchestrator section never remounts */}
       {route && (
@@ -105,7 +105,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
           <div
             role="group"
             aria-label="Panel"
-            className="inline-flex shrink-0 gap-0.5 rounded-full bg-muted p-0.5 whitespace-nowrap"
+            className="gh-switch shrink-0 whitespace-nowrap"
           >
             {RIGHT_PANEL_TABS.map((option) => (
               <button
@@ -113,7 +113,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
                 type="button"
                 aria-current={rightPanelTab === option.id ? "true" : undefined}
                 onClick={() => setRightPanelTab(option.id)}
-                className="h-7 cursor-pointer rounded-full px-3 text-[13px] text-muted-foreground transition-colors duration-150 hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
+                className="transition-colors duration-150"
               >
                 {option.label}
               </button>
@@ -124,7 +124,7 @@ export const PersistentRightPanel = React.memo(function PersistentRightPanel() {
             aria-label="Close panel"
             title="Close panel"
             onClick={close}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="gh-icon-btn gh-icon-btn-round shrink-0"
           >
             <XIcon className="size-4" />
           </button>

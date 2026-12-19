@@ -131,7 +131,7 @@ export function FeedbackPrompt() {
               type="button"
               onClick={() => close()}
               aria-label="Close"
-              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
             >
               <XIcon className="size-3.5" />
             </button>
@@ -178,7 +178,7 @@ export function FeedbackPrompt() {
                   </Button>
                 )}
               </div>
-              <p className="font-mono text-[10.5px] text-muted-foreground">
+              <p className="font-mono text-[10.5px] text-faint">
                 Opens your email app · nothing is sent automatically
               </p>
             </>
@@ -187,7 +187,7 @@ export function FeedbackPrompt() {
           <button
             type="button"
             onClick={() => close(true)}
-            className="self-start font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
+            className="self-start font-mono text-[10.5px] text-faint hover:text-foreground"
           >
             don&apos;t ask again
           </button>

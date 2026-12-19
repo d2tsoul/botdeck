@@ -20,8 +20,9 @@ describe("EmptyWorkspace onboarding", () => {
 
   it("keeps the quiet empty-state slot and heading", () => {
     expect(source).toContain('data-slot="empty-workspace"')
+    expect(source).toContain('data-variant="A · Quiet"')
     expect(source).toContain("Create your first bot")
-    expect(source).toContain("bg-card")
+    expect(source).toContain("bg-[#1A1A1D]")
   })
 
   it("offers one-click Start chatting and a New bot dialog", () => {
@@ -40,7 +41,7 @@ describe("EmptyWorkspace onboarding", () => {
     expect(source).toContain('label="Antigravity"')
     expect(source).toContain('label="Local Voice (Whisper)" value="Built-in"')
     expect(source).toContain('"Install in chat"')
-    expect(source).toContain('ready ? "bg-foreground" : "bg-muted-foreground/40"')
+    expect(source).toContain('ready ? "bg-white" : "bg-white/25"')
     expect(source).not.toMatch(
       /(?:bg|text|ring|border|shadow)-(?:blue|cyan|sky|indigo|emerald|green|lime)-/
     )

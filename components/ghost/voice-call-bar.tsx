@@ -46,9 +46,9 @@ export type VoiceCallState = "speaking" | "listening" | "muted"
 export const LEVEL_BAR_COUNT = 16
 
 const BAR_STYLE: Record<VoiceCallState, { color: string; min: number; max: number }> = {
-  speaking: { color: "var(--foreground)", min: 8, max: 30 },
-  listening: { color: "var(--muted-foreground)", min: 4, max: 14 },
-  muted: { color: "var(--border)", min: 4, max: 4 },
+  speaking: { color: "#F2F2F3", min: 8, max: 30 },
+  listening: { color: "#9A9AA0", min: 4, max: 14 },
+  muted: { color: "#3D3D3F", min: 4, max: 4 },
 }
 
 // Bar heights in px for a state, from 0..1 levels (missing levels sit at rest)
@@ -88,8 +88,7 @@ function frequencyLevels(analyser: AnalyserNode, data: Uint8Array<ArrayBuffer>) 
   })
 }
 
-const ROUND =
-  "grid size-10 shrink-0 cursor-pointer place-items-center rounded-full transition-colors"
+const ROUND = "grid size-10 shrink-0 place-items-center rounded-full transition-colors"
 
 function Orb({ muted, label }: { muted: boolean; label: string }) {
   return (
@@ -97,17 +96,17 @@ function Orb({ muted, label }: { muted: boolean; label: string }) {
       role="img"
       aria-label={label}
       className={cn(
-        "relative size-10 flex-none rounded-full bg-[radial-gradient(circle_at_34%_28%,var(--foreground)_0%,var(--muted-foreground)_100%)] shadow-sm transition-opacity",
+        "relative size-10 flex-none rounded-full bg-[radial-gradient(circle_at_34%_28%,#FFFFFF_0%,#E6E6E8_38%,#9A9AA0_100%)] shadow-[0_0_18px_rgba(255,255,255,0.18)] transition-opacity",
         muted && "opacity-50"
       )}
     >
       <span
         aria-hidden="true"
-        className="absolute top-[9px] left-[21px] h-[9px] w-[5px] -rotate-[24deg] rounded-full bg-background/80"
+        className="absolute top-[9px] left-[21px] h-[9px] w-[5px] -rotate-[24deg] rounded-full bg-white"
       />
       <span
         aria-hidden="true"
-        className="absolute top-[13px] left-[28px] h-[7px] w-[4px] -rotate-[24deg] rounded-full bg-background/80"
+        className="absolute top-[13px] left-[28px] h-[7px] w-[4px] -rotate-[24deg] rounded-full bg-white"
       />
     </span>
   )
@@ -162,7 +161,7 @@ export function VoiceCallBarView({
       <section
         aria-label={`Voice call with ${agentName}`}
         data-state={state}
-        className="inline-flex h-16 items-center gap-2 rounded-full border border-border bg-popover px-3 text-popover-foreground shadow-lg"
+        className="inline-flex h-16 items-center gap-2 rounded-[999px] bg-[#1A1A1D] px-3 shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]"
       >
         <Orb muted={muted} label={agentName} />
         <span
@@ -193,10 +192,7 @@ export function VoiceCallBarView({
                 type="button"
                 aria-label="Call settings"
                 title="Call settings"
-                className={cn(
-                  ROUND,
-                  "bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground"
-                )}
+                className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
               />
             }
           >
@@ -207,7 +203,7 @@ export function VoiceCallBarView({
               side="bottom"
               sideOffset={8}
               aria-label="Call settings"
-              className="flex w-[300px] flex-col gap-3 rounded-2xl border border-border bg-popover p-4 text-[13px] text-popover-foreground shadow-lg ring-0"
+              className="flex w-[300px] flex-col gap-3 rounded-[20px] bg-[#1A1A1D] p-4 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)] ring-0"
             >
               {settingsContent}
             </PopoverContent>
@@ -226,10 +222,7 @@ export function VoiceCallBarView({
                 type="button"
                 aria-label={chatOpen ? "Hide chat" : "Show chat"}
                 title={chatOpen ? "Hide chat" : "Show chat"}
-                className={cn(
-                  ROUND,
-                  "bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground"
-                )}
+                className={cn(ROUND, "bg-[#272729] text-[#B4B4B8] hover:bg-[#303034]")}
               />
             }
           >
@@ -240,7 +233,7 @@ export function VoiceCallBarView({
               side="bottom"
               sideOffset={8}
               aria-label="Call transcript"
-              className="flex max-h-[360px] w-[360px] flex-col gap-2 rounded-2xl border border-border bg-popover p-3 text-[13px] text-popover-foreground shadow-lg ring-0"
+              className="flex max-h-[360px] w-[360px] flex-col gap-2 rounded-[20px] bg-[#1A1A1D] p-3 text-[13px] text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)] ring-0"
             >
               {chatContent}
             </PopoverContent>
@@ -254,8 +247,8 @@ export function VoiceCallBarView({
           onClick={onToggleMute}
           className={cn(
             ROUND,
-            "text-foreground",
-            muted ? "bg-accent ring-1 ring-ring" : "bg-secondary hover:bg-accent"
+            "text-[#F2F2F3]",
+            muted ? "bg-[#3D3D3F]" : "bg-[#272729] hover:bg-[#303034]"
           )}
         >
           {muted ? (
@@ -272,7 +265,7 @@ export function VoiceCallBarView({
           onClick={onEnd}
           className={cn(
             ROUND,
-            "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+            "bg-[#F2F2F3] text-[#0E0E10] hover:bg-white disabled:opacity-60"
           )}
         >
           <PhoneOffIcon className="size-[18px]" />
@@ -841,7 +834,7 @@ export function VoiceCallBar({
       settingsContent={
         <>
           <label className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Voice</span>
+            <span className="text-[#9A9AA0]">Voice</span>
             <Select
               value={voice}
               items={VOICE_PRESETS.map((preset) => ({ value: preset, label: preset }))}
@@ -851,7 +844,7 @@ export function VoiceCallBar({
             >
               <SelectTrigger
                 aria-label="Voice"
-                className="h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground"
+                className="h-8 rounded-lg border-0 bg-[#272729] px-2.5 text-[13px] text-[#F2F2F3] dark:bg-[#272729]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -865,7 +858,7 @@ export function VoiceCallBar({
             </Select>
           </label>
           <label className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Language</span>
+            <span className="text-[#9A9AA0]">Language</span>
             <Select
               value={language}
               items={VOICE_LANGUAGES.map((option) => ({
@@ -878,7 +871,7 @@ export function VoiceCallBar({
             >
               <SelectTrigger
                 aria-label="Language"
-                className="h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground"
+                className="h-8 rounded-lg border-0 bg-[#272729] px-2.5 text-[13px] text-[#F2F2F3] dark:bg-[#272729]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -891,12 +884,12 @@ export function VoiceCallBar({
               </SelectContent>
             </Select>
           </label>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t border-border pt-3 tabular-nums">
-            <dt className="text-muted-foreground">Elapsed</dt>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t border-[#2B2B2E] pt-3 tabular-nums">
+            <dt className="text-[#9A9AA0]">Elapsed</dt>
             <dd>{formatCallDuration(elapsed)}</dd>
-            <dt className="text-muted-foreground">Characters spoken</dt>
+            <dt className="text-[#9A9AA0]">Characters spoken</dt>
             <dd>{usage.chars.toLocaleString("en-US")}</dd>
-            <dt className="text-muted-foreground">ElevenLabs cost</dt>
+            <dt className="text-[#9A9AA0]">ElevenLabs cost</dt>
             <dd>{formatUsd(usage.costUsd)}</dd>
           </dl>
         </>
@@ -905,7 +898,7 @@ export function VoiceCallBar({
         <>
           <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
             {entries.length === 0 && !interim && (
-              <li className="text-muted-foreground">Say something, or type below.</li>
+              <li className="text-[#9A9AA0]">Say something, or type below.</li>
             )}
             {entries.map((entry) => (
               <li
@@ -913,38 +906,36 @@ export function VoiceCallBar({
                 className={cn(
                   "max-w-[85%] rounded-2xl px-3 py-1.5",
                   entry.role === "user"
-                    ? "self-end bg-secondary text-secondary-foreground"
-                    : "self-start bg-transparent text-muted-foreground"
+                    ? "self-end bg-[#272729]"
+                    : "self-start bg-transparent text-[#B4B4B8]"
                 )}
               >
                 {entry.text}
               </li>
             ))}
             {interim && (
-              <li className="max-w-[85%] self-end px-3 py-1.5 text-muted-foreground italic">
+              <li className="max-w-[85%] self-end px-3 py-1.5 text-[#9A9AA0] italic">
                 {interim}
               </li>
             )}
             {phase === "thinking" && (
-              <li className="self-start px-3 text-muted-foreground">
-                {agentName} is thinking…
-              </li>
+              <li className="self-start px-3 text-[#9A9AA0]">{agentName} is thinking…</li>
             )}
           </ol>
-          {notice && <p className="px-1 text-[12px] text-muted-foreground">{notice}</p>}
+          {notice && <p className="px-1 text-[12px] text-[#9A9AA0]">{notice}</p>}
           <form onSubmit={sendDraft} className="flex items-center gap-2">
             <input
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               placeholder="Type instead of speaking…"
               aria-label="Type a message for the call"
-              className="h-9 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-9 min-w-0 flex-1 rounded-full bg-[#272729] px-3 text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0]"
             />
             <button
               type="submit"
               aria-label="Send to the call"
               disabled={!draft.trim()}
-              className="grid size-9 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="grid size-9 place-items-center rounded-full bg-[#F2F2F3] text-[#0E0E10] disabled:opacity-40"
             >
               <SendIcon className="size-4" />
             </button>

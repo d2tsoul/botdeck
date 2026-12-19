@@ -38,9 +38,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 const tone: Record<string, string> = {
-  running: "bg-emerald-500",
-  starting: "animate-pulse-dot bg-primary text-primary",
-  "no-docker": "bg-amber-500",
+  running: "bg-ok",
+  starting: "animate-pulse-dot bg-rigel text-rigel",
+  "no-docker": "bg-warn",
 }
 
 function size(bytes: number) {
@@ -144,9 +144,7 @@ export function Machine({
         <span
           className={cn(
             "size-2 rounded-full",
-            status
-              ? (tone[status.state] ?? "bg-muted-foreground/60")
-              : "bg-muted-foreground/60"
+            status ? (tone[status.state] ?? "bg-faint/60") : "bg-faint/60"
           )}
         />
         <span className="font-mono text-[13px] font-medium">
@@ -189,12 +187,12 @@ export function Machine({
             </Row>
             {status.outdated && (
               <Row label="image">
-                <span className="text-amber-500">update on next start</span>
+                <span className="text-warn">update on next start</span>
               </Row>
             )}
             {status.resized && (
               <Row label="size">
-                <span className="text-amber-500">new size on next start</span>
+                <span className="text-warn">new size on next start</span>
               </Row>
             )}
             <Row label="internet">
@@ -203,7 +201,7 @@ export function Machine({
                   type="button"
                   onClick={testInternet}
                   disabled={!!busy}
-                  className="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
+                  className="inline-flex items-center gap-1 text-rigel hover:underline disabled:opacity-50"
                 >
                   {busy === "network" ? (
                     <Spinner className="size-3" />
@@ -216,9 +214,9 @@ export function Machine({
                 <span
                   className={cn(
                     internet === "full"
-                      ? "text-emerald-500"
+                      ? "text-ok"
                       : internet === "restricted"
-                        ? "text-amber-500"
+                        ? "text-warn"
                         : "text-destructive"
                   )}
                   title={
@@ -298,13 +296,13 @@ export function Machine({
         )}
       </div>
       {internet && internet !== "full" && (
-        <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-[12px] leading-relaxed text-muted-foreground">
+        <p className="rounded-md border border-warn/30 bg-warn/5 p-2.5 text-[12px] leading-relaxed text-muted-foreground">
           {internet === "offline"
             ? "This machine can't reach the internet. Check that this computer is online and that Docker's network isn't blocked by a VPN or firewall."
             : "Some sites are unreachable from this machine. A VPN, proxy or firewall on this computer may be filtering Docker's traffic."}
         </p>
       )}
-      <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+      <p className="text-[11.5px] leading-relaxed text-faint">
         Runs in Docker on this computer, browsing from your own connection. It stops
         itself when idle and keeps its files unless auto-delete is on.
       </p>

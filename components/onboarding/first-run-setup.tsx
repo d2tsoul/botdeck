@@ -69,11 +69,11 @@ type SignInState =
   | { kind: "not-signed-in" }
   | { kind: "signed-in" }
 
-const PRIMARY_BTN =
-  "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-[14px] font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-75"
+const PRIMARY_BLUE_BTN =
+  "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-[10px] bg-[#2563EB] px-5 text-[14px] font-medium text-white shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
 
 const SECONDARY_BTN =
-  "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-secondary px-4 text-[14px] font-medium text-secondary-foreground transition-colors hover:bg-secondary/80 disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-[#272729] px-4 text-[14px] font-medium text-[#F2F2F3] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
 
 export function installFailureMessage(harness: HarnessId): string {
   return `Couldn't install ${HARNESS_INSTALL_INFO[harness].name}. Check your internet connection and try again.`
@@ -380,20 +380,20 @@ export function FirstRunSetup({
     <div
       data-slot="first-run-setup"
       data-step={step}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background p-6 text-foreground"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0E0E10] p-6 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[#F2F2F3]"
     >
       <div
         aria-hidden
-        className="window-drag pointer-events-none absolute inset-x-0 top-0 h-8"
+        className="gh-drag pointer-events-none absolute inset-x-0 top-0 h-8"
       />
-      <Card className="w-full max-w-[540px] gap-6 rounded-2xl border border-border bg-card p-8 text-[13px] text-inherit shadow-2xl ring-0">
+      <Card className="w-full max-w-[540px] gap-6 rounded-[22px] border border-[#2B2B2E] bg-[#1A1A1D] p-8 text-[13px] text-inherit shadow-2xl ring-0">
         {step === "choose" && (
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1.5 text-center">
-              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-foreground">
+              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-white">
                 Which assistant do you want?
               </h1>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-[14px] text-[#9A9AA0]">
                 Pick the coding assistant Ghost will use. You can add the other one later
                 in Settings.
               </p>
@@ -412,30 +412,30 @@ export function FirstRunSetup({
                       />
                     }
                     data-testid={choice.testId}
-                    className="group items-start gap-3 rounded-xl border border-border bg-muted/50 p-5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-ring/40 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+                    className="group items-start gap-3 rounded-[16px] border border-[#2B2B2E] bg-[#141416] p-5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-[#3F3F46] hover:bg-[#1E1E22] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:opacity-60"
                   >
                     <div className="flex w-full items-start justify-between gap-2">
                       <div className="flex flex-col gap-0.5">
-                        <span className="text-[17px] font-medium text-foreground">
+                        <span className="text-[17px] font-medium text-white">
                           {choice.title}
                         </span>
-                        <span className="text-[12px] text-muted-foreground">
+                        <span className="text-[12px] text-[#9A9AA0]">
                           {choice.subtitle}
                         </span>
                       </div>
                       {installed ? (
                         <Badge
                           variant="secondary"
-                          className="h-auto rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                          className="h-auto rounded-full border-0 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white"
                         >
                           <CheckIcon className="size-3" />
                           Installed
                         </Badge>
                       ) : (
-                        <ChevronRightIcon className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                        <ChevronRightIcon className="mt-1 size-4 shrink-0 text-[#6F6F76] transition-transform group-hover:translate-x-0.5 group-hover:text-[#F2F2F3]" />
                       )}
                     </div>
-                    <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    <p className="text-[13px] leading-relaxed text-[#9A9AA0]">
                       {choice.description}
                     </p>
                   </Card>
@@ -448,10 +448,10 @@ export function FirstRunSetup({
         {step === "install" && (
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-foreground">
+              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-white">
                 Install {selectedInfo.name}
               </h1>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-[14px] text-[#9A9AA0]">
                 Ghost will download and install {selectedInfo.name} for you right here.
               </p>
             </div>
@@ -459,9 +459,9 @@ export function FirstRunSetup({
             {installing && (
               <div
                 role="status"
-                className="flex items-center gap-3 rounded-xl bg-muted px-4 py-3 text-[13px] text-foreground"
+                className="flex items-center gap-3 rounded-[12px] bg-[#141416] px-4 py-3 text-[13px] text-[#D4D4D8]"
               >
-                <Spinner className="size-4 shrink-0" />
+                <Spinner className="size-4 shrink-0 text-white" />
                 <span>Installing {selectedInfo.name}… this can take a few minutes.</span>
               </div>
             )}
@@ -469,7 +469,7 @@ export function FirstRunSetup({
             {installError && !installing && (
               <p
                 role="alert"
-                className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-destructive"
+                className="rounded-[12px] border border-[#3F2A2A] bg-[#241616] px-4 py-3 text-[13px] text-[#FCA5A5]"
               >
                 {installError}
               </p>
@@ -480,7 +480,7 @@ export function FirstRunSetup({
                 type="button"
                 onClick={() => void runInstall()}
                 disabled={installing || saving || checkingStatus}
-                className={PRIMARY_BTN}
+                className={PRIMARY_BLUE_BTN}
               >
                 {installing && <Spinner className="size-4" />}
                 {installError ? "Try again" : "Install"}
@@ -501,10 +501,10 @@ export function FirstRunSetup({
         {step === "signin" && (
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-foreground">
+              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-white">
                 Sign in to {selectedInfo.name}
               </h1>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-[14px] text-[#9A9AA0]">
                 Connect your account so Ghost can talk to {selectedChoice.title}.
               </p>
             </div>
@@ -513,9 +513,9 @@ export function FirstRunSetup({
               <>
                 <div
                   role="status"
-                  className="flex items-center gap-3 rounded-xl bg-muted px-4 py-3 text-[13px] text-foreground"
+                  className="flex items-center gap-3 rounded-[12px] bg-[#141416] px-4 py-3 text-[13px] text-[#D4D4D8]"
                 >
-                  <Spinner className="size-4 shrink-0" />
+                  <Spinner className="size-4 shrink-0 text-white" />
                   <span>Finish signing in in your browser…</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -543,9 +543,9 @@ export function FirstRunSetup({
             {signInState.kind === "signed-in" && (
               <div
                 role="status"
-                className="flex items-center gap-2.5 rounded-xl bg-muted px-4 py-3 text-[14px] font-medium text-foreground"
+                className="flex items-center gap-2.5 rounded-[12px] bg-[#141416] px-4 py-3 text-[14px] font-medium text-white"
               >
-                <CheckIcon className="size-4 shrink-0" />
+                <CheckIcon className="size-4 shrink-0 text-white" />
                 <span>Signed in</span>
               </div>
             )}
@@ -554,7 +554,7 @@ export function FirstRunSetup({
               <>
                 <p
                   role="alert"
-                  className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-destructive"
+                  className="rounded-[12px] border border-[#3F2A2A] bg-[#241616] px-4 py-3 text-[13px] text-[#FCA5A5]"
                 >
                   Not signed in yet
                 </p>
@@ -563,7 +563,7 @@ export function FirstRunSetup({
                     type="button"
                     onClick={resetSignIn}
                     disabled={saving}
-                    className={PRIMARY_BTN}
+                    className={PRIMARY_BLUE_BTN}
                   >
                     Try again
                   </button>
@@ -592,7 +592,7 @@ export function FirstRunSetup({
                         disabled={saving}
                         className={
                           index === 0
-                            ? `${PRIMARY_BTN} w-full`
+                            ? `${PRIMARY_BLUE_BTN} w-full`
                             : `${SECONDARY_BTN} w-full`
                         }
                       >
@@ -604,7 +604,7 @@ export function FirstRunSetup({
                       type="button"
                       onClick={() => void startSignIn()}
                       disabled={saving}
-                      className={`${PRIMARY_BTN} w-full`}
+                      className={`${PRIMARY_BLUE_BTN} w-full`}
                     >
                       Sign in with Google
                     </button>
@@ -635,10 +635,10 @@ export function FirstRunSetup({
             className="flex flex-col gap-5"
           >
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-foreground">
+              <h1 className="text-[22px] font-medium tracking-[-0.01em] text-white">
                 Name your assistant
               </h1>
-              <p className="text-[14px] text-muted-foreground">
+              <p className="text-[14px] text-[#9A9AA0]">
                 Give your first assistant a name. You can change it or add more later.
               </p>
             </div>
@@ -647,7 +647,7 @@ export function FirstRunSetup({
               <div className="flex flex-col gap-1.5">
                 <label
                   htmlFor="setup-bot-name"
-                  className="text-[12.5px] font-medium text-muted-foreground"
+                  className="text-[12.5px] font-medium text-[#9A9AA0]"
                 >
                   Name
                 </label>
@@ -661,20 +661,20 @@ export function FirstRunSetup({
                   maxLength={40}
                   disabled={saving}
                   placeholder="Assistant name"
-                  className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-[14px] text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none disabled:opacity-60"
+                  className="h-10 w-full rounded-[10px] border border-[#2B2B2E] bg-[#141416] px-3.5 text-[14px] text-white placeholder:text-[#6F6F76] focus:border-[#2563EB] focus:outline-none disabled:opacity-60"
                 />
               </div>
 
-              <Card className="flex-row items-center justify-between gap-0 rounded-xl border border-border bg-muted/50 px-4 py-3 text-[13px] text-inherit ring-0">
+              <Card className="flex-row items-center justify-between gap-0 rounded-[12px] border border-[#2B2B2E] bg-[#141416] px-4 py-3 text-[13px] text-inherit ring-0">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[12px] text-muted-foreground">Model</span>
-                  <span className="text-[14px] font-medium text-foreground">
+                  <span className="text-[12px] text-[#9A9AA0]">Model</span>
+                  <span className="text-[14px] font-medium text-white">
                     {selectedChoice.title}
                   </span>
                 </div>
                 <Badge
                   variant="secondary"
-                  className="h-auto rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                  className="h-auto rounded-full border-0 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white"
                 >
                   <CheckIcon className="size-3" />
                   Selected
@@ -686,7 +686,7 @@ export function FirstRunSetup({
               <button
                 type="submit"
                 disabled={!botName.trim() || saving}
-                className={PRIMARY_BTN}
+                className={PRIMARY_BLUE_BTN}
               >
                 {saving && <Spinner className="size-4" />}
                 Start
@@ -704,12 +704,12 @@ export function FirstRunSetup({
           </form>
         )}
 
-        <div className="flex items-center justify-center border-t border-border pt-4">
+        <div className="flex items-center justify-center border-t border-[#2B2B2E] pt-4">
           <button
             type="button"
             onClick={() => void finish("skipped")}
             disabled={saving}
-            className="text-[13px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+            className="text-[13px] text-[#9A9AA0] transition-colors hover:text-white disabled:opacity-50"
           >
             Skip for now
           </button>

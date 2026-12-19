@@ -183,21 +183,23 @@ describe("Ghost Issues view & dialog markup", () => {
   const view = read("components/issues/issue-view.tsx")
   const dialog = read("components/issues/issue-dialog.tsx")
 
-  it("includes List/Board switch, New issue button, and open count header", () => {
-    expect(view).toContain('aria-label="Layout"')
+  it("includes List/Board gh-switch, New issue button, and open count header", () => {
+    expect(view).toContain("gh-switch")
     expect(view).toContain("List")
     expect(view).toContain("Board")
     expect(view).toContain("New issue")
     expect(view).toContain("{openCount} open")
   })
 
-  it("renders circular status marks and done strikethrough with shadcn tokens", () => {
+  it("renders exact Ghost circular status marks and done strikethrough", () => {
     expect(view).toContain('data-status-mark="in_progress"')
     expect(view).toContain('data-status-mark="todo"')
     expect(view).toContain('data-status-mark="done"')
-    expect(view).toContain("border-border")
-    expect(view).toContain("text-foreground")
-    expect(view).toContain("text-muted-foreground line-through")
+    expect(view).toContain("#3D3D3F")
+    expect(view).toContain("#F2F2F3")
+    expect(view).toContain("#303034")
+    expect(view).toContain("#C8C8CC")
+    expect(view).toContain("text-[#8F8F91] line-through")
   })
 
   it("wires Spawn worker on To do items to POST /api/workers with issueId", () => {
@@ -239,17 +241,20 @@ describe("Ghost Issues view & dialog markup", () => {
     expect(view).toContain('"All milestones")')
   })
 
-  it("renders 3 equal board columns with shadcn cards and 44px list rows", () => {
+  it("renders 3 equal #141416 board columns with #1A1A1D cards and 44px list rows", () => {
     expect(view).toContain("<Card")
     expect(view).toContain("h-[44px]")
-    expect(view).toContain("bg-muted/40")
-    expect(view).toContain("bg-card")
-    expect(view).toContain("bg-secondary")
+    expect(view).toContain("rounded-[10px]")
+    expect(view).toContain("#141416")
+    expect(view).toContain("rounded-[20px]")
+    expect(view).toContain("#1A1A1D")
+    expect(view).toContain("rounded-[12px]")
+    expect(view).toContain("bg-[#272729]")
   })
 
-  it("styles IssueDialog with shadcn popover/card surfaces and zero blue accents", () => {
-    expect(dialog).toContain("bg-card")
-    expect(dialog).toContain("border-input")
+  it("styles IssueDialog with Ghost dark #141416 surface and zero blue accents", () => {
+    expect(dialog).toContain("bg-[#141416]")
+    expect(dialog).toContain("gh-field")
     expect(dialog).not.toMatch(/sky-|blue-|indigo-|cyan-/)
     expect(view).not.toMatch(/sky-|blue-|indigo-|cyan-/)
   })

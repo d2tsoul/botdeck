@@ -161,16 +161,16 @@ export function Screen({
           className={cn(
             "size-1.5 rounded-full",
             takeover
-              ? "bg-amber-500"
+              ? "bg-betelgeuse"
               : live
-                ? "bg-emerald-500"
+                ? "bg-ok"
                 : state === "connecting"
-                  ? "animate-pulse-dot bg-primary text-primary"
-                  : "bg-muted-foreground/60"
+                  ? "animate-pulse-dot bg-rigel text-rigel"
+                  : "bg-faint/60"
           )}
         />
         <span>display :1</span>
-        <span className="text-muted-foreground">·</span>
+        <span className="text-faint">·</span>
         <span>{takeover ? "you have control" : live ? "watching" : state}</span>
         <div className="ml-auto flex items-center gap-1">
           {(live || state === "disconnected" || state === "error") && (
@@ -199,8 +199,8 @@ export function Screen({
 
       <div
         className={cn(
-          "relative aspect-[16/10] w-full overflow-hidden rounded-lg border bg-black",
-          takeover && "border-amber-500/40"
+          "relative aspect-[16/10] w-full overflow-hidden rounded-lg border bg-[oklch(0.12_0.01_265)]",
+          takeover && "border-betelgeuse/40"
         )}
       >
         <div className="bg-grid absolute inset-0 opacity-60" />
@@ -216,7 +216,7 @@ export function Screen({
             <div className="absolute inset-0 grid place-items-center p-6 text-center">
               {state === "connecting" ? (
                 <div className="flex flex-col items-center gap-3">
-                  <Spinner className="size-5 text-primary" />
+                  <Spinner className="size-5 text-rigel" />
                   <span className="font-mono text-[11px] text-white/60">
                     starting workstation · desktop
                   </span>
@@ -256,7 +256,7 @@ export function Screen({
           Take over
         </Button>
       )}
-      <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+      <p className="text-[11.5px] leading-relaxed text-faint">
         Take over pauses {agentName} and gives you its mouse and keyboard — sign in, pay
         or fix something, then hand it back with a note and it carries on.
       </p>
@@ -282,10 +282,10 @@ export function Screen({
               className={cn(
                 "size-2 rounded-full",
                 takeover
-                  ? "animate-pulse-dot bg-amber-500 text-amber-500"
+                  ? "animate-pulse-dot bg-betelgeuse text-betelgeuse"
                   : live
-                    ? "bg-emerald-500"
-                    : "animate-pulse-dot bg-primary text-primary"
+                    ? "bg-ok"
+                    : "animate-pulse-dot bg-rigel text-rigel"
               )}
             />
             <div className="flex min-w-0 flex-1 flex-col leading-tight">
@@ -324,11 +324,14 @@ export function Screen({
               </div>
             )}
           </div>
-          <div ref={overlayFrame} className="relative min-h-0 flex-1 bg-black">
+          <div
+            ref={overlayFrame}
+            className="relative min-h-0 flex-1 bg-[oklch(0.1_0.01_265)]"
+          >
             <div ref={setOverlaySlot} className="absolute inset-3" />
             {!live && (
               <div className="absolute inset-0 grid place-items-center">
-                <Spinner className="size-5 text-primary" />
+                <Spinner className="size-5 text-rigel" />
               </div>
             )}
           </div>
@@ -339,14 +342,14 @@ export function Screen({
                 onHandBack(note.trim())
                 setNote("")
               }}
-              className="flex flex-col gap-2 border-t bg-card px-4 py-3 sm:flex-row sm:items-end"
+              className="flex flex-col gap-2 border-t bg-surface px-4 py-3 sm:flex-row sm:items-end"
             >
               <textarea
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 rows={1}
                 placeholder={`Anything ${agentName} should know? e.g. "Logged in — pick the 6:15 flight" (optional)`}
-                className="[field-sizing:content] min-h-9 flex-1 resize-none rounded-lg border border-input bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring dark:bg-input/30"
+                className="[field-sizing:content] min-h-9 flex-1 resize-none rounded-lg border border-input bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-faint focus-visible:border-ring dark:bg-input/30"
               />
               <div className="flex gap-2">
                 <Button

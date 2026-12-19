@@ -7,15 +7,15 @@ export const BRAND_NAME = "Ghost"
 export function LogoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" aria-hidden className={cn("size-6 shrink-0", className)}>
-      <rect width="64" height="64" rx="16" fill="var(--muted)" />
+      <rect width="64" height="64" rx="16" fill="#222226" />
       <text
         x="32"
         y="42"
         textAnchor="middle"
-        fontFamily="var(--font-sans)"
+        fontFamily='"Helvetica Neue", Helvetica, Arial, sans-serif'
         fontSize="30"
         fontWeight="500"
-        fill="var(--foreground)"
+        fill="#F2F2F3"
       >
         G
       </text>
@@ -23,10 +23,14 @@ export function LogoMark({ className }: { className?: string }) {
   )
 }
 
+// The plain "Ghost" wordmark: 15px, weight 500 (the Ghost "title" text style)
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span
-      className={cn("text-[15px] leading-[21px] font-medium text-foreground", className)}
+      className={cn(
+        "text-[15px] leading-[21px] font-medium text-[var(--ink)]",
+        className
+      )}
     >
       {BRAND_NAME}
     </span>

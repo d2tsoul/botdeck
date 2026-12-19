@@ -116,8 +116,8 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("Compact the context automatically")
     expect(form).toContain("<CodingAgentsSection")
     expect(codingAgents).toContain("Coding agents")
-    expect(codingAgents).toContain("bg-primary")
-    expect(codingAgents).toContain("hover:bg-primary/90")
+    expect(codingAgents).toContain("bg-[#2563EB]")
+    expect(codingAgents).toContain("hover:bg-[#1D4ED8]")
     expect(form).toContain("Spotify")
     expect(form).toContain("Clear all threads")
     expect(form).toContain("clearAllThreads")
@@ -147,13 +147,13 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("OpenRouter API key")
   })
 
-  it("uses shadcn 232px sidebar nav, 680px right column, and zero blue accents", () => {
+  it("uses Ghost 232px #141416 left nav, 680px right column, and zero blue accents", () => {
     expect(form).toContain("w-[232px]")
-    expect(form).toContain("bg-sidebar")
+    expect(form).toContain("bg-[#141416]")
     expect(form).toContain("max-w-[680px]")
-    expect(form).toContain("rounded-2xl")
-    expect(form).toContain("bg-card")
-    expect(form).toContain("<Switch")
+    expect(form).toContain("rounded-[16px]")
+    expect(form).toContain("bg-[#1A1A1D]")
+    expect(form).toContain("h-[22px] w-[36px]")
     expect(form).not.toMatch(/sky-|blue-|indigo-|cyan-/)
   })
 

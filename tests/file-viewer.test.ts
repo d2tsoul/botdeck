@@ -273,7 +273,7 @@ describe("Ghost Files panel", () => {
     expect(workspace).toBeGreaterThan(thread)
     expect(src).toContain('aria-label="Add file"')
     expect(src).toContain("Show more")
-    expect(src).toContain("size-8 shrink-0 place-items-center rounded-md bg-muted")
+    expect(src).toContain("size-8 shrink-0 place-items-center rounded-[8px] bg-[#222226]")
   })
 
   it("classifies files into picture, table, document and folder tiles", () => {
@@ -305,10 +305,10 @@ describe("Ghost Files panel", () => {
     expect(src).toContain("aria-label={`Preview ${previewName}`}")
     expect(src).toContain("if (!open) closePreview()")
     expect(src).toContain(
-      "flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-lg ring-0 sm:max-w-[920px]"
+      "flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[24px] bg-[#141416] p-0 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[920px]"
     )
     expect(src).toContain('aria-label="Close file preview"')
-    expect(src).toContain("size-8")
+    expect(src).toContain("gh-icon-btn gh-icon-btn-round size-8")
     // Close sits after the Copy button, at the right end of the header
     expect(src.indexOf('aria-label="Close file preview"')).toBeGreaterThan(
       src.indexOf('aria-label="Copy file content"')

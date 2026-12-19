@@ -37,11 +37,11 @@ export type ContextKindMeta = {
 }
 
 export const CONTEXT_KINDS: readonly ContextKindMeta[] = [
-  { id: "chat", label: "Chat", token: "--chart-1", hex: "var(--chart-1)" },
-  { id: "files", label: "Files", token: "--chart-2", hex: "var(--chart-2)" },
-  { id: "tools", label: "Tools", token: "--chart-3", hex: "var(--chart-3)" },
-  { id: "system", label: "System", token: "--chart-4", hex: "var(--chart-4)" },
-  { id: "memory", label: "Memory", token: "--chart-5", hex: "var(--chart-5)" },
+  { id: "chat", label: "Chat", token: "--ctx-chat", hex: "#FF6B6B" },
+  { id: "files", label: "Files", token: "--ctx-files", hex: "#D77BF2" },
+  { id: "tools", label: "Tools", token: "--ctx-tools", hex: "#FF7A1A" },
+  { id: "system", label: "System", token: "--ctx-system", hex: "#FFBE1A" },
+  { id: "memory", label: "Memory", token: "--ctx-memory", hex: "#34C759" },
 ] as const
 
 export const DEFAULT_CONTEXT_LIMIT = 200_000
@@ -205,33 +205,36 @@ export function ContextMeterCard({
       data-warning={isContextWarning(data) || undefined}
       onPointerLeave={() => setHot(null)}
       className={cn(
-        "w-[296px] rounded-2xl border border-border bg-popover p-4 font-sans text-[13px] text-popover-foreground select-none",
-        pop && "shadow-lg",
+        "gh-meter w-[296px] rounded-[20px] bg-[var(--surface,#1A1A1D)] p-4 font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[13px] text-[var(--ink,#F2F2F3)] select-none",
+        pop && "gh-meter-pop shadow-[var(--shadow-pop)]",
         className
       )}
     >
-      {/* Header: title + primary Compact pill */}
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="m-0 text-[16px] leading-[20px] font-medium tracking-[-0.01em]">
+      {/* Header: title + single light primary Compact pill */}
+      <div className="gh-meter-head flex items-center justify-between gap-2">
+        <h2 className="gh-meter-title m-0 text-[16px] leading-[20px] font-medium tracking-[-0.01em]">
           Context
         </h2>
         <button
           type="button"
           disabled={!canCompact}
           onClick={onCompact}
-          className="inline-flex h-7 cursor-pointer items-center justify-center rounded-full bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-transform hover:bg-primary/90 active:scale-95 disabled:opacity-40"
+          className="gh-btn gh-btn-primary inline-flex h-7 items-center justify-center rounded-full bg-[var(--ink,#F2F2F3)] px-3 text-[13px] font-medium text-[var(--on-ink,#0E0E10)] transition-transform active:scale-95 disabled:opacity-40"
         >
           {compacting ? "Compacting…" : "Compact"}
         </button>
       </div>
 
       {/* Odometer total / hovered category count */}
-      <div className="mt-3 mb-4 flex items-baseline gap-1.5" aria-live="polite">
+      <div
+        className="gh-meter-total mt-3 mb-4 flex items-baseline gap-1.5"
+        aria-live="polite"
+      >
         <b className="relative text-[30px] leading-[32px] font-medium tabular-nums">
           <span className="sr-only">{displayText}</span>
           <RollingFigure text={displayText} up={rollingUp} reduce={reduce} />
         </b>
-        <span className="text-[13px] text-muted-foreground">
+        <span className="text-[13px] text-[var(--ink-muted,#9A9AA0)]">
           {activeKind
             ? `${activeKind.label} · ${data.breakdown[activeKind.id].toLocaleString("en-US")} tokens`
             : formatLimitLabel(limit)}
@@ -240,7 +243,7 @@ export function ContextMeterCard({
 
       {/* 5-segment horizontal bar + unused track */}
       <div
-        className="flex h-[40px] gap-[3px]"
+        className="gh-meter-bar flex h-[40px] gap-[3px]"
         aria-hidden="true"
         onPointerLeave={() => setHot(null)}
       >
@@ -257,7 +260,7 @@ export function ContextMeterCard({
                 flexBasis: 0,
                 flexGrow: Math.max(0.001, val),
                 minWidth: val > 0 ? 3 : 0,
-                background: `var(${kind.token})`,
+                background: `var(${kind.token}, ${kind.hex})`,
                 opacity: dimmed ? 0.22 : 1,
                 transition: reduce
                   ? "none"
@@ -275,7 +278,7 @@ export function ContextMeterCard({
             flexBasis: 0,
             flexGrow: Math.max(remaining, data.total === 0 ? limit : 0.001),
             minWidth: remaining > 0 || data.total === 0 ? 3 : 0,
-            background: "var(--muted)",
+            background: "var(--track, #2B2B2E)",
             opacity: activeKindId !== null ? 0.22 : 1,
             transition: reduce
               ? "none"
@@ -286,13 +289,16 @@ export function ContextMeterCard({
       </div>
 
       {data.estimatedBreakdown && (
-        <p className="mt-2 mb-0 text-[12px] text-muted-foreground">
+        <p className="gh-meter-estimate mt-2 mb-0 text-[12px] text-[var(--ink-muted,#9A9AA0)]">
           Breakdown is estimated
         </p>
       )}
 
       {/* Labelled interactive category chips */}
-      <div className="mt-4 flex flex-wrap gap-1.5" onPointerLeave={() => setHot(null)}>
+      <div
+        className="gh-meter-keys mt-4 flex flex-wrap gap-1.5"
+        onPointerLeave={() => setHot(null)}
+      >
         {order.map((kind) => {
           const isOn = activeKindId === kind.id
           const tokens = data.breakdown[kind.id]
@@ -308,15 +314,15 @@ export function ContextMeterCard({
               onBlur={() => setHot(null)}
               onClick={() => setPinned((prev) => (prev === kind.id ? null : kind.id))}
               className={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full bg-secondary px-3 text-[13px] text-secondary-foreground transition-[background-color,transform] duration-150",
-                isOn && "scale-[0.975] bg-accent text-accent-foreground"
+                "gh-chip inline-flex h-8 items-center gap-2 rounded-full bg-[var(--fill-strong,#272729)] px-3 text-[13px] text-[var(--ink,#F2F2F3)] transition-[background-color,transform] duration-150",
+                isOn && "scale-[0.975] bg-[var(--fill-active,#303034)]"
               )}
             >
               <i
                 data-kind={kind.id}
                 aria-hidden="true"
                 className="block size-2 rounded-[2px]"
-                style={{ background: `var(${kind.token})` }}
+                style={{ background: `var(${kind.token}, ${kind.hex})` }}
               />
               {kind.label}
             </button>
@@ -326,11 +332,11 @@ export function ContextMeterCard({
 
       {/* Footer links to Usage overview and Plans modal */}
       {(onOpenUsage || onOpenPlans) && (
-        <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[12px] text-muted-foreground">
+        <div className="mt-3 flex items-center justify-between border-t border-[var(--track,#2B2B2E)] pt-2.5 text-[12px] text-[var(--ink-muted,#9A9AA0)]">
           <Link
             href="/usage"
             onClick={onOpenUsage}
-            className="rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground"
+            className="rounded-[6px] px-1.5 py-1 transition-colors hover:bg-[var(--fill,#222226)] hover:text-[var(--ink,#F2F2F3)]"
           >
             Open usage
           </Link>
@@ -338,7 +344,7 @@ export function ContextMeterCard({
             <button
               type="button"
               onClick={onOpenPlans}
-              className="cursor-pointer rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground"
+              className="rounded-[6px] px-1.5 py-1 transition-colors hover:bg-[var(--fill,#222226)] hover:text-[var(--ink,#F2F2F3)]"
             >
               Plans
             </button>
@@ -529,13 +535,13 @@ export const ContextMeter = React.memo(function ContextMeter({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setPinnedOpen((v) => !v)}
-        className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full bg-secondary pr-2 pl-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80"
+        className="gh-btn gh-btn-menu h-7 gap-1 rounded-[var(--radius-full)] pr-2 pl-3"
       >
         Usage
         <ChevronUpIcon
           aria-hidden
           className={cn(
-            "size-3.5 text-muted-foreground transition-transform duration-150",
+            "size-3.5 text-[var(--ink-muted)] transition-transform duration-150",
             open && "rotate-180"
           )}
         />

@@ -241,10 +241,10 @@ const POLL_INTERVAL_MS = 4000
 const LIVE_POLL_INTERVAL_MS = 2000
 const LIVE_TICK_INTERVAL_MS = 5000
 const SECTION_HEAD =
-  "flex h-9 min-w-0 items-center justify-between gap-2 px-2.5 text-[12px] text-muted-foreground"
+  "flex h-9 min-w-0 items-center justify-between gap-2 px-2.5 text-[12px] text-[var(--ink-muted)]"
 const ROW =
-  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-const EMPTY = "min-w-0 px-2.5 py-1.5 break-words text-[12px] text-muted-foreground"
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] active:bg-[var(--fill-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+const EMPTY = "min-w-0 px-2.5 py-1.5 break-words text-[12px] text-[var(--ink-faint)]"
 async function readApiError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { error?: unknown }
@@ -274,12 +274,12 @@ function WorkerRow({
       data-worker-id={worker.id}
       onClick={() => onSelect(worker)}
       aria-current={active ? "true" : undefined}
-      className={cn(ROW, active && "bg-accent")}
+      className={cn(ROW, active && "bg-[#222226]")}
     >
       {state === "lost" ? (
         <CircleDashedIcon
           aria-label="Lost"
-          className="size-[18px] shrink-0 text-muted-foreground"
+          className="size-[18px] shrink-0 text-[var(--ink-faint)]"
         />
       ) : state === "working" ? (
         <svg
@@ -288,10 +288,10 @@ function WorkerRow({
           className="size-[18px] shrink-0 animate-spin motion-reduce:animate-none"
           fill="none"
         >
-          <circle cx="9" cy="9" r="6.5" stroke="var(--border)" strokeWidth={2} />
+          <circle cx="9" cy="9" r="6.5" stroke="var(--ring)" strokeWidth={2} />
           <path
             d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
-            stroke="var(--foreground)"
+            stroke="var(--ink)"
             strokeWidth={2}
             strokeLinecap="round"
           />
@@ -299,21 +299,21 @@ function WorkerRow({
       ) : state === "failed" ? (
         <AlertCircleIcon
           aria-label="Failed"
-          className="size-[18px] shrink-0 text-destructive"
+          className="size-[18px] shrink-0 text-[var(--down)]"
         />
       ) : (
         <span
           aria-label="Finished"
-          className="grid size-[18px] shrink-0 place-items-center rounded-full bg-secondary"
+          className="grid size-[18px] shrink-0 place-items-center rounded-full bg-[var(--fill-active)]"
         >
-          <CheckIcon className="size-3 text-muted-foreground" strokeWidth={2.6} />
+          <CheckIcon className="size-3 text-[var(--ink-faint)]" strokeWidth={2.6} />
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-foreground">
+        <span className="truncate text-[13px] font-medium text-[var(--ink)]">
           {worker.title}
         </span>
-        <span className="truncate text-[12px] text-muted-foreground">
+        <span className="truncate text-[12px] text-[var(--ink-muted)]">
           {worker.source === "orchestrator" ? "Orchestrator · " : ""}
           <Badge
             variant="ghost"
@@ -325,7 +325,7 @@ function WorkerRow({
           {state === "lost" ? " · Lost" : ""}
         </span>
       </span>
-      <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+      <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
         {formatRelativeTime(worker.updatedAt)}
       </span>
     </button>
@@ -357,7 +357,7 @@ function LiveSessionRow({
       data-conversation-id={session.conversationId}
       onClick={() => onSelect(session)}
       aria-current={active ? "true" : undefined}
-      className={cn(ROW, active && "bg-accent")}
+      className={cn(ROW, active && "bg-[#222226]")}
     >
       <svg
         aria-label="Working"
@@ -365,19 +365,19 @@ function LiveSessionRow({
         className="size-[18px] shrink-0 animate-spin motion-reduce:animate-none"
         fill="none"
       >
-        <circle cx="9" cy="9" r="6.5" stroke="var(--border)" strokeWidth={2} />
+        <circle cx="9" cy="9" r="6.5" stroke="var(--ring)" strokeWidth={2} />
         <path
           d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
-          stroke="var(--foreground)"
+          stroke="var(--ink)"
           strokeWidth={2}
           strokeLinecap="round"
         />
       </svg>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-foreground">
+        <span className="truncate text-[13px] font-medium text-[var(--ink)]">
           {session.title || session.role}
         </span>
-        <span className="truncate text-[12px] text-muted-foreground">
+        <span className="truncate text-[12px] text-[var(--ink-muted)]">
           <Badge
             variant="ghost"
             className="inline h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
@@ -387,7 +387,7 @@ function LiveSessionRow({
           {subtitleParts.length > 1 ? ` · ${subtitleParts.slice(1).join(" · ")}` : ""}
         </span>
       </span>
-      <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+      <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
         {formatLiveElapsed(session.startedAt, nowMs)}
       </span>
     </button>
@@ -565,7 +565,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
 
   if (!agentId || !agent) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-center text-[12px] text-muted-foreground">
+      <div className="flex h-full items-center justify-center p-8 text-center text-[12px] text-[var(--ink-faint)]">
         Select a bot to see its workers.
       </div>
     )
@@ -584,7 +584,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
               aria-label="Close spawn worker"
               title="Close"
               onClick={() => setSpawnOpen(false)}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="gh-icon-btn size-6"
             >
               <XIcon className="size-3.5" />
             </button>
@@ -593,7 +593,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
         {spawnOpen && (
           <Card
             render={<form onSubmit={handleSpawn} />}
-            className="mx-1 mb-2 gap-2 rounded-xl border border-border bg-card p-2.5 text-[13px] text-inherit ring-0"
+            className="mx-1 mb-2 gap-2 rounded-[12px] bg-[var(--surface)] p-2.5 text-[13px] text-inherit ring-0"
           >
             <Input
               autoFocus
@@ -601,7 +601,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
               onChange={(event) => setSpawnTitle(event.target.value)}
               placeholder="Task title (e.g. Fix auth redirect)"
               maxLength={200}
-              className="h-8 rounded-lg text-[12.5px]"
+              className="h-8 rounded-[8px] text-[12.5px]"
             />
             <div className="flex items-center justify-between gap-2">
               <ToggleGroup
@@ -615,13 +615,13 @@ export const ActivityPanel = React.memo(function ActivityPanel({
                     setSpawnHarness(picked)
                   }
                 }}
-                className="inline-flex gap-0.5 rounded-full bg-muted p-0.5"
+                className="gh-switch"
               >
                 {(["claude", "agy"] as const).map((harness) => (
                   <ToggleGroupItem
                     key={harness}
                     value={harness}
-                    className="h-7 rounded-full px-3 text-[12px] text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs"
+                    className="h-7 rounded-full px-3.5 text-[12px] hover:bg-transparent aria-pressed:bg-[var(--fill-active)]"
                   >
                     {formatHarnessBadge(harness)}
                   </ToggleGroupItem>
@@ -630,7 +630,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
               <button
                 type="submit"
                 disabled={spawning || !spawnTitle.trim()}
-                className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40"
+                className="gh-btn gh-btn-primary disabled:opacity-40"
               >
                 {spawning ? (
                   <Spinner className="size-3.5" />
@@ -644,7 +644,7 @@ export const ActivityPanel = React.memo(function ActivityPanel({
         )}
         {loading && workers.length === 0 && liveSessions.length === 0 ? (
           <div className="flex justify-center py-2">
-            <Spinner className="size-4 text-muted-foreground" />
+            <Spinner className="size-4 text-[var(--ink-faint)]" />
           </div>
         ) : working.length === 0 && liveSessions.length === 0 ? (
           <p className={EMPTY}>No active workers.</p>

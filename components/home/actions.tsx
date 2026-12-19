@@ -17,7 +17,7 @@ export function NewAgentCard() {
   return (
     <Card
       render={<button type="button" onClick={() => openAgentDialog()} />}
-      className="group min-h-[132px] items-center justify-center gap-2 rounded-xl border border-dashed bg-transparent py-0 text-[13px] text-muted-foreground ring-0 transition-colors hover:border-input hover:bg-card hover:text-foreground"
+      className="group min-h-[132px] items-center justify-center gap-2 rounded-xl border border-dashed bg-transparent py-0 text-[13px] text-muted-foreground ring-0 transition-colors hover:border-input hover:bg-surface/60 hover:text-foreground"
     >
       <span className="grid size-8 place-items-center rounded-lg border bg-background transition-transform group-hover:scale-105">
         <PlusIcon className="size-4" />
@@ -53,7 +53,7 @@ export function TemplateGrid({ ids }: { ids?: string[] }) {
         <Card
           key={template.id}
           render={<button type="button" onClick={() => openAgentDialog({ template })} />}
-          className="group gap-3 rounded-xl border bg-card p-4 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/50"
+          className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
         >
           <div className="flex items-center gap-2.5">
             <Glyph seed={template.glyph} className="size-9" />
@@ -67,7 +67,7 @@ export function TemplateGrid({ ids }: { ids?: string[] }) {
           <p className="line-clamp-3 text-[12.5px] leading-relaxed text-muted-foreground">
             {template.blurb}
           </p>
-          <span className="mt-auto font-mono text-[11px] text-primary opacity-70 transition-opacity group-hover:opacity-100">
+          <span className="mt-auto font-mono text-[11px] text-rigel opacity-70 transition-opacity group-hover:opacity-100">
             deploy →
           </span>
         </Card>

@@ -25,7 +25,6 @@ import {
   useRoomChatIcon,
 } from "@/components/rooms/room-icon"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -446,19 +445,19 @@ function CodeBlockCard({ lang, content }: { lang: string; content: string }) {
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-border bg-muted/60 text-left">
-      <div className="flex items-center justify-between border-b border-border px-3 py-1.5">
-        <span className="font-mono text-[11px] text-muted-foreground">
+    <div className="my-2 overflow-hidden rounded-xl border border-[var(--track)] bg-[var(--sidebar)] text-left">
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-1.5">
+        <span className="font-mono text-[11px] text-[var(--ink-muted)]">
           {lang || "code"}
         </span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)]"
         >
           {copied ? (
             <>
-              <CheckIcon className="size-3 text-emerald-500" />
+              <CheckIcon className="size-3 text-[var(--up)]" />
               Copied
             </>
           ) : (
@@ -469,7 +468,7 @@ function CodeBlockCard({ lang, content }: { lang: string; content: string }) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[13px] leading-relaxed text-foreground">
+      <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[13px] leading-relaxed text-[var(--paper)]">
         <code>{content}</code>
       </pre>
     </div>
@@ -498,7 +497,7 @@ function renderInlineMentionsAndBold(
     const token = match[0]
     if (allowBold && token.startsWith("**") && token.endsWith("**")) {
       parts.push(
-        <strong key={`${keyPrefix}-b-${idx}`} className="font-medium text-foreground">
+        <strong key={`${keyPrefix}-b-${idx}`} className="font-medium text-[var(--ink)]">
           {token.slice(2, -2)}
         </strong>
       )
@@ -509,10 +508,10 @@ function renderInlineMentionsAndBold(
         <span
           key={`${keyPrefix}-m-${idx}`}
           className={cn(
-            "inline-block rounded-md px-1 py-px font-medium",
+            "inline-block rounded-[6px] px-1 py-px font-medium",
             known
-              ? "bg-foreground/12 text-foreground ring-1 ring-foreground/10"
-              : "bg-foreground/[0.07] text-foreground/85"
+              ? "bg-[var(--ink)]/12 text-[var(--ink)] ring-1 ring-[var(--ink)]/10"
+              : "bg-[var(--ink)]/[0.07] text-[var(--ink-2)]"
           )}
         >
           {token}
@@ -546,8 +545,8 @@ function renderInlineFormatted(
         <code
           key={`code-${i}`}
           className={cn(
-            "rounded-md px-[0.38em] py-[0.1em] font-mono text-[0.88em] text-foreground",
-            options.isOwn ? "bg-background/35" : "bg-muted"
+            "rounded-[6px] px-[0.38em] py-[0.1em] font-mono text-[0.88em] text-[var(--ink)]",
+            options.isOwn ? "bg-[var(--ground)]/35" : "bg-[var(--surface)]"
           )}
         >
           {chunk.slice(1, -1)}
@@ -620,15 +619,15 @@ function ConnectionPill({ state }: { state: ConnectionState }) {
     <span
       data-testid="room-connection-pill"
       data-state={state}
-      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink-muted)] ring-1 ring-[var(--track)]/80"
     >
       <span
         aria-hidden="true"
         className={cn(
           "size-1.5 shrink-0 rounded-full",
-          state === "live" && "animate-pulse-dot bg-emerald-500 text-emerald-500",
-          state === "reconnecting" && "animate-pulse bg-amber-500",
-          state === "offline" && "bg-muted-foreground"
+          state === "live" && "animate-pulse-dot bg-[var(--up)] text-[var(--up)]",
+          state === "reconnecting" && "animate-pulse bg-[var(--warn)]",
+          state === "offline" && "bg-[var(--ink-faint)]"
         )}
       />
       <span>{label}</span>
@@ -671,7 +670,7 @@ function RoomMessageRow({
   return (
     <>
       {divider && (
-        <div className="py-2 text-center text-[12px] text-muted-foreground select-none">
+        <div className="py-2 text-center text-[12px] text-[var(--ink-muted)] select-none">
           {formatTimeDivider(divider)}
         </div>
       )}
@@ -687,7 +686,7 @@ function RoomMessageRow({
         >
           <div
             className={cn(
-              "max-w-[82%] min-w-0 rounded-3xl bg-secondary px-4 py-2.5 text-[15px] leading-[1.6] text-secondary-foreground sm:max-w-[70%]",
+              "max-w-[82%] min-w-0 rounded-[22px] bg-[var(--fill-active)] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] sm:max-w-[70%]",
               bubbleCornerClass("right", groupPosition)
             )}
           >
@@ -698,7 +697,7 @@ function RoomMessageRow({
             />
           </div>
           {isGroupEnd && (
-            <span className="mt-1 pr-1.5 text-[10px] leading-none text-muted-foreground tabular-nums select-none">
+            <span className="mt-1 pr-1.5 text-[10px] leading-none text-[var(--ink-faint)] tabular-nums select-none">
               {timeLabel}
             </span>
           )}
@@ -726,7 +725,7 @@ function RoomMessageRow({
                     onClick={() => onMentionClick(bot.handle)}
                     title={senderLabel}
                     aria-label={`Mention @${bot.handle}`}
-                    className="cursor-pointer rounded-full transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    className="rounded-full transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
                   >
                     <BotCircleAvatar
                       name={senderLabel}
@@ -758,10 +757,10 @@ function RoomMessageRow({
 
             <div
               className={cn(
-                "col-start-2 row-start-1 w-fit max-w-full min-w-0 rounded-3xl px-4 py-2.5 text-[15px] leading-[1.6] text-foreground",
+                "col-start-2 row-start-1 w-fit max-w-full min-w-0 rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)]",
                 isBot
-                  ? "border border-border bg-card"
-                  : "border border-border bg-muted/60",
+                  ? "bg-[var(--fill-strong)]"
+                  : "border border-[var(--line)] bg-[var(--raised)]",
                 bubbleCornerClass("left", groupPosition)
               )}
             >
@@ -773,7 +772,7 @@ function RoomMessageRow({
             </div>
 
             {isGroupEnd && (
-              <span className="col-start-2 row-start-2 mt-1 justify-self-end pr-1.5 text-[10px] leading-none text-muted-foreground tabular-nums select-none">
+              <span className="col-start-2 row-start-2 mt-1 justify-self-end pr-1.5 text-[10px] leading-none text-[var(--ink-faint)] tabular-nums select-none">
                 {timeLabel}
               </span>
             )}
@@ -1551,20 +1550,20 @@ function RoomViewInner({ roomId }: { roomId: string }) {
   /* ── Loading & Error States ── */
   if (loading) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ground)]">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)]/70 px-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="size-7 shrink-0 overflow-hidden rounded-md bg-muted">
+            <span className="size-7 shrink-0 overflow-hidden rounded-[var(--radius-sm)] bg-[var(--fill)]">
               <RoomChatIcon roomId={roomId} />
             </span>
-            <span className="truncate text-[14px] font-medium text-foreground">
+            <span className="truncate text-[14px] font-medium text-[var(--ink)]">
               {roomId}
             </span>
           </div>
           <ConnectionPill state="reconnecting" />
         </header>
         <div className="grid flex-1 place-items-center">
-          <div className="flex flex-col items-center gap-2.5 text-muted-foreground">
+          <div className="flex flex-col items-center gap-2.5 text-[var(--ink-muted)]">
             <Spinner className="size-5" />
             <span className="text-[12.5px]">Connecting to room…</span>
           </div>
@@ -1585,13 +1584,13 @@ function RoomViewInner({ roomId }: { roomId: string }) {
       loadError?.message ?? "Check your Chat Relay connection in Settings and try again."
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ground)]">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)]/70 px-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="size-7 shrink-0 overflow-hidden rounded-md bg-muted">
+            <span className="size-7 shrink-0 overflow-hidden rounded-[var(--radius-sm)] bg-[var(--fill)]">
               <RoomChatIcon roomId={roomId} />
             </span>
-            <span className="truncate text-[14px] font-medium text-foreground">
+            <span className="truncate text-[14px] font-medium text-[var(--ink)]">
               {roomId}
             </span>
           </div>
@@ -1599,28 +1598,28 @@ function RoomViewInner({ roomId }: { roomId: string }) {
         </header>
 
         <div className="grid flex-1 place-items-center px-6">
-          <div className="flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-7 text-center">
-            <span className="mb-3 grid size-11 place-items-center rounded-2xl bg-muted text-muted-foreground">
+          <div className="flex w-full max-w-md flex-col items-center rounded-2xl border border-[var(--line)] bg-[var(--surface)]/80 p-7 text-center">
+            <span className="mb-3 grid size-11 place-items-center rounded-2xl bg-[var(--fill)] text-[var(--ink-muted)]">
               {isNotFound ? (
                 <AlertCircleIcon className="size-5" />
               ) : (
                 <WifiOffIcon className="size-5" />
               )}
             </span>
-            <h1 className="text-[15px] font-medium text-foreground">{title}</h1>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+            <h1 className="text-[15px] font-medium text-[var(--ink)]">{title}</h1>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-muted)]">
               {description}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-              <Button
+              <button
                 type="button"
-                variant="secondary"
                 onClick={() => setReloadNonce((n) => n + 1)}
+                className="gh-btn"
               >
                 <RefreshCwIcon className="size-3.5" />
                 Retry
-              </Button>
-              <Link href="/settings" className={buttonVariants({ variant: "default" })}>
+              </button>
+              <Link href="/settings" className="gh-btn gh-btn-primary">
                 <SettingsIcon className="size-3.5" />
                 Open Settings
               </Link>
@@ -1648,25 +1647,25 @@ function RoomViewInner({ roomId }: { roomId: string }) {
   return (
     <div
       data-testid="room-view"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ground)]"
     >
       {/* ── Header bar ── */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)]/70 px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
             <PopoverTrigger
               aria-label="Choose room icon"
               title="Choose room icon"
-              className="size-7 shrink-0 cursor-pointer overflow-hidden rounded-md bg-muted transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="size-7 shrink-0 cursor-pointer overflow-hidden rounded-[var(--radius-sm)] bg-[var(--fill)] transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
             >
               <RoomChatIcon roomId={roomId} />
             </PopoverTrigger>
             <PopoverContent
               align="start"
               sideOffset={8}
-              className="w-auto gap-2 border border-border bg-popover p-3 shadow-lg ring-0"
+              className="w-auto gap-2 border border-[var(--track)] bg-[var(--sidebar)] p-3 shadow-[var(--shadow-pop)] ring-0"
             >
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              <span className="text-[11px] font-medium tracking-wide text-[var(--ink-muted)] uppercase">
                 Chat icon
               </span>
               <RoomIconPicker
@@ -1678,7 +1677,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               />
             </PopoverContent>
           </Popover>
-          <h1 className="truncate text-[14px] font-medium text-foreground">
+          <h1 className="truncate text-[14px] font-medium text-[var(--ink)]">
             {room.name}
           </h1>
           <ConnectionPill state={connectionState} />
@@ -1689,10 +1688,10 @@ function RoomViewInner({ roomId }: { roomId: string }) {
           <Popover open={membersOpen} onOpenChange={setMembersOpen}>
             <PopoverTrigger
               data-testid="room-members-trigger"
-              className={buttonVariants({ variant: "secondary", size: "sm" })}
+              className="gh-btn"
               aria-label="Room members and bots"
             >
-              <UsersIcon className="size-3.5 text-muted-foreground" />
+              <UsersIcon className="size-3.5 text-[var(--ink-muted)]" />
               <span>
                 {peopleCount} {peopleCount === 1 ? "person" : "people"} · {botCount}{" "}
                 {botCount === 1 ? "bot" : "bots"}
@@ -1701,15 +1700,15 @@ function RoomViewInner({ roomId }: { roomId: string }) {
             <PopoverContent
               align="end"
               sideOffset={8}
-              className="w-80 gap-0 overflow-hidden border border-border bg-popover p-0 shadow-lg ring-0"
+              className="w-80 gap-0 overflow-hidden border border-[var(--track)] bg-[var(--sidebar)] p-0 shadow-[var(--shadow-pop)] ring-0"
             >
               <div className="max-h-96 overflow-y-auto">
                 <div className="px-3 pt-3 pb-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                    <span className="text-[11px] font-medium tracking-wide text-[var(--ink-muted)] uppercase">
                       People ({peopleCount})
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[11px] text-[var(--ink-faint)]">
                       {onlineUsers.size} online
                     </span>
                   </div>
@@ -1722,7 +1721,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                       return (
                         <div
                           key={member.userId}
-                          className="flex items-center gap-2.5 rounded-md px-2 py-1.5"
+                          className="flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1.5"
                         >
                           <div className="relative shrink-0">
                             <BotProfileAvatar
@@ -1733,23 +1732,23 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                             <span
                               aria-label={isOnline ? "Online" : "Offline"}
                               className={cn(
-                                "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-popover",
-                                isOnline ? "bg-emerald-500" : "bg-muted-foreground/50"
+                                "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-[var(--sidebar)]",
+                                isOnline ? "bg-[var(--up)]" : "bg-[var(--fill-active)]"
                               )}
                             />
                           </div>
                           <div className="flex min-w-0 flex-1 flex-col">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[13px] font-medium text-foreground">
+                              <span className="truncate text-[13px] font-medium text-[var(--ink)]">
                                 {member.displayName}
                               </span>
                               {isSelf && (
-                                <span className="rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+                                <span className="rounded-full bg-[var(--fill)] px-1.5 py-px text-[10px] text-[var(--ink-muted)]">
                                   you
                                 </span>
                               )}
                             </div>
-                            <span className="truncate font-mono text-[11px] text-muted-foreground">
+                            <span className="truncate font-mono text-[11px] text-[var(--ink-muted)]">
                               @{member.handle}
                             </span>
                           </div>
@@ -1759,19 +1758,19 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                   </div>
                 </div>
 
-                <div className="border-t border-border px-3 pt-2.5 pb-3">
+                <div className="border-t border-[var(--line)] px-3 pt-2.5 pb-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                    <span className="text-[11px] font-medium tracking-wide text-[var(--ink-muted)] uppercase">
                       Bots ({botCount})
                     </span>
                     {botCount > 0 && (
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-[11px] text-[var(--ink-faint)]">
                         Click to @mention
                       </span>
                     )}
                   </div>
                   {botCount === 0 ? (
-                    <p className="mt-2 rounded-lg bg-muted px-2.5 py-2 text-[12px] text-muted-foreground">
+                    <p className="mt-2 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px] text-[var(--ink-muted)]">
                       No bots registered in this room yet. Click Bridge to sync your local
                       bots.
                     </p>
@@ -1793,7 +1792,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                               setMembersOpen(false)
                               handleInsertMention(bot.handle)
                             }}
-                            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent"
+                            className="flex w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface)]"
                           >
                             <BotCircleAvatar
                               name={bot.displayName}
@@ -1803,20 +1802,20 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                             />
                             <div className="flex min-w-0 flex-1 flex-col">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[13px] font-medium text-foreground">
+                                <span className="truncate text-[13px] font-medium text-[var(--ink)]">
                                   {bot.displayName}
                                 </span>
                                 <Badge
                                   variant="secondary"
-                                  className="h-4 border border-border px-1.5 text-[10px]"
+                                  className="h-4 border border-[var(--track)] bg-[var(--fill)] px-1.5 text-[10px] text-[var(--ink-muted)]"
                                 >
                                   Bot
                                 </Badge>
                               </div>
-                              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
                                 <span className="truncate font-mono">@{bot.handle}</span>
                                 {ownerText && (
-                                  <span className="shrink-0 text-muted-foreground/80">
+                                  <span className="shrink-0 text-[var(--ink-faint)]">
                                     · {ownerText}
                                   </span>
                                 )}
@@ -1836,63 +1835,60 @@ function RoomViewInner({ roomId }: { roomId: string }) {
           <Popover open={inviteOpen} onOpenChange={handleInviteOpenChange}>
             <PopoverTrigger
               data-testid="room-invite-trigger"
-              className={buttonVariants({ variant: "secondary", size: "sm" })}
+              className="gh-btn"
               aria-label="Invite to room"
             >
-              <UserPlusIcon className="size-3.5 text-muted-foreground" />
+              <UserPlusIcon className="size-3.5 text-[var(--ink-muted)]" />
               <span>Invite</span>
             </PopoverTrigger>
             <PopoverContent
               align="end"
               sideOffset={8}
-              className="w-88 gap-3 border border-border bg-popover p-3.5 shadow-lg ring-0"
+              className="w-88 gap-3 border border-[var(--track)] bg-[var(--sidebar)] p-3.5 shadow-[var(--shadow-pop)] ring-0"
             >
               <div className="flex flex-col gap-0.5">
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="text-[13px] font-medium text-[var(--ink)]">
                   Invite to #{room.name}
                 </span>
-                <span className="text-[12px] text-muted-foreground">
+                <span className="text-[12px] text-[var(--ink-muted)]">
                   Share this link so friends can join with their bots.
                 </span>
               </div>
 
               {creatingInvite ? (
-                <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2.5 text-[12.5px] text-muted-foreground">
+                <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--surface)] px-3 py-2.5 text-[12.5px] text-[var(--ink-muted)]">
                   <Spinner className="size-3.5" />
                   <span>Generating invite link…</span>
                 </div>
               ) : inviteError ? (
-                <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-2.5 text-[12px] text-foreground">
+                <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-destructive/30 bg-destructive/10 p-2.5 text-[12px] text-[var(--ink)]">
                   <span>{inviteError}</span>
-                  <Button
+                  <button
                     type="button"
-                    variant="secondary"
-                    size="xs"
                     onClick={() => void handleCreateInvite()}
-                    className="self-start"
+                    className="gh-btn self-start"
                   >
                     <RefreshCwIcon className="size-3" />
                     Try again
-                  </Button>
+                  </button>
                 </div>
               ) : inviteState ? (
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/60 p-1.5 pl-2.5">
-                    <Link2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <div className="flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--track)] bg-[var(--surface)] p-1.5 pl-2.5">
+                    <Link2Icon className="size-3.5 shrink-0 text-[var(--ink-muted)]" />
                     <input
                       type="text"
                       readOnly
                       value={inviteState.joinUrl}
                       onFocus={(e) => e.currentTarget.select()}
                       aria-label="Invite link"
-                      className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground outline-none"
+                      className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[var(--ink)] outline-none"
                     />
-                    <Button
+                    <button
                       type="button"
-                      size="sm"
                       data-testid="room-invite-copy"
                       onClick={() => void handleCopyInvite()}
-                      className="h-7 px-2.5 text-[11.5px]"
+                      className="gh-btn gh-btn-primary h-7 px-2.5 text-[11.5px]"
                     >
                       {copiedInvite ? (
                         <>
@@ -1905,19 +1901,19 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                           Copy
                         </>
                       )}
-                    </Button>
+                    </button>
                   </div>
-                  <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
+                  <div className="flex items-center justify-between text-[11.5px] text-[var(--ink-faint)]">
                     <span>
                       Code:{" "}
-                      <span className="font-mono text-foreground">
+                      <span className="font-mono text-[var(--ink-2)]">
                         {inviteState.invite.code}
                       </span>
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCreateInvite()}
-                      className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+                      className="text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
                     >
                       New link
                     </button>
@@ -1928,14 +1924,13 @@ function RoomViewInner({ roomId }: { roomId: string }) {
           </Popover>
 
           {/* Bridge Status Button */}
-          <Button
+          <button
             type="button"
-            variant="secondary"
-            size="sm"
             data-testid="room-bridge-button"
             disabled={syncingBridge}
             title={bridgeTitle}
             onClick={() => void handleSyncBridge()}
+            className="gh-btn"
           >
             {syncingBridge ? (
               <>
@@ -1946,7 +1941,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               <>
                 <span
                   aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                  className="size-1.5 shrink-0 rounded-full bg-[var(--up)]"
                 />
                 <span>
                   Bridged{localBridgedBotsCount > 0 ? ` · ${localBridgedBotsCount}` : ""}
@@ -1956,7 +1951,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               <>
                 <span
                   aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                  className="size-1.5 shrink-0 rounded-full bg-[var(--warn)]"
                 />
                 <span>Reconnect bridge</span>
               </>
@@ -1964,12 +1959,12 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               <>
                 <span
                   aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
+                  className="size-1.5 shrink-0 rounded-full bg-[var(--ink-faint)]"
                 />
                 <span>Bridge bots</span>
               </>
             )}
-          </Button>
+          </button>
         </div>
       </header>
 
@@ -1985,39 +1980,43 @@ function RoomViewInner({ roomId }: { roomId: string }) {
           <div className="mx-auto flex min-h-full w-full max-w-[920px] flex-col px-6 py-6">
             {messages.length === 0 ? (
               <div className="my-auto flex flex-col items-center py-8">
-                <div className="flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-7 text-center">
-                  <span className="mb-3 size-11 overflow-hidden rounded-2xl bg-muted">
+                <div className="flex w-full max-w-md flex-col items-center rounded-2xl border border-[var(--line)] bg-[var(--surface)]/75 p-7 text-center">
+                  <span className="mb-3 size-11 overflow-hidden rounded-2xl bg-[var(--fill)]">
                     <RoomChatIcon roomId={roomId} />
                   </span>
-                  <h2 className="text-[15px] font-medium text-foreground">
+                  <h2 className="text-[15px] font-medium text-[var(--ink)]">
                     Welcome to #{room.name}
                   </h2>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-muted)]">
                     This is a live shared room for people and bots. Invite a friend or tag
                     a bot to start collaborating.
                   </p>
 
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                    <Button type="button" onClick={() => handleInviteOpenChange(true)}>
+                    <button
+                      type="button"
+                      onClick={() => handleInviteOpenChange(true)}
+                      className="gh-btn gh-btn-primary"
+                    >
                       <UserPlusIcon className="size-3.5" />
                       Invite Friend
-                    </Button>
+                    </button>
                     {!isRoomBridgedLive && (
-                      <Button
+                      <button
                         type="button"
-                        variant="secondary"
                         disabled={syncingBridge}
                         onClick={() => void handleSyncBridge()}
+                        className="gh-btn"
                       >
                         <BotIcon className="size-3.5" />
                         {syncingBridge ? "Syncing…" : "Bridge Local Bots"}
-                      </Button>
+                      </button>
                     )}
                   </div>
 
-                  <div className="mt-5 flex w-full flex-col gap-2 rounded-xl border border-border bg-muted/60 px-3.5 py-2.5 text-left">
-                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
-                      <SparklesIcon className="size-3.5 text-muted-foreground" />
+                  <div className="mt-5 flex w-full flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--fill)]/60 px-3.5 py-2.5 text-left">
+                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-2)]">
+                      <SparklesIcon className="size-3.5 text-[var(--ink-muted)]" />
                       <span>Tip: @mention a bot to bring it into the conversation</span>
                     </div>
                     {roomBots.length > 0 ? (
@@ -2027,7 +2026,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                             key={bot.id}
                             type="button"
                             onClick={() => handleInsertMention(bot.handle)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11.5px] text-foreground transition-colors hover:bg-accent"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-2.5 py-1 font-mono text-[11.5px] text-[var(--ink-2)] ring-1 ring-[var(--track)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                           >
                             <BotCircleAvatar
                               name={bot.displayName}
@@ -2040,8 +2039,8 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[12px] text-muted-foreground">
-                        Type <span className="font-mono text-foreground">@</span> once
+                      <p className="text-[12px] text-[var(--ink-muted)]">
+                        Type <span className="font-mono text-[var(--ink-2)]">@</span> once
                         bots are bridged into this room.
                       </p>
                     )}
@@ -2083,7 +2082,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
             type="button"
             aria-label="Scroll to latest messages"
             onClick={() => scrollToBottom("smooth")}
-            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-popover px-3 py-1.5 text-[12px] font-medium text-popover-foreground shadow-lg transition-colors hover:bg-accent"
+            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--track)] bg-[var(--sidebar)] px-3 py-1.5 text-[12px] font-medium text-[var(--ink-2)] shadow-[var(--shadow-pop)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
           >
             <ArrowDownIcon className="size-3.5" />
             <span>
@@ -2099,12 +2098,12 @@ function RoomViewInner({ roomId }: { roomId: string }) {
       {activeTypers.length > 0 && (
         <div
           data-testid="room-typing-indicator"
-          className="mx-auto flex w-full max-w-[920px] items-center gap-2 px-8 pb-1.5 text-[12px] text-muted-foreground"
+          className="mx-auto flex w-full max-w-[920px] items-center gap-2 px-8 pb-1.5 text-[12px] text-[var(--ink-muted)]"
         >
           <span aria-hidden="true" className="inline-flex items-center gap-0.5">
-            <span className="size-1 animate-pulse rounded-full bg-muted-foreground" />
-            <span className="size-1 animate-pulse rounded-full bg-muted-foreground [animation-delay:150ms]" />
-            <span className="size-1 animate-pulse rounded-full bg-muted-foreground [animation-delay:300ms]" />
+            <span className="size-1 animate-pulse rounded-full bg-[var(--ink-muted)]" />
+            <span className="size-1 animate-pulse rounded-full bg-[var(--ink-muted)] [animation-delay:150ms]" />
+            <span className="size-1 animate-pulse rounded-full bg-[var(--ink-muted)] [animation-delay:300ms]" />
           </span>
           <span className="truncate">{formatTypingLine(activeTypers)}</span>
         </div>
@@ -2122,9 +2121,9 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               role="listbox"
               aria-label="Mention suggestions"
               data-testid="room-mention-popup"
-              className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+              className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-[var(--track)] bg-[var(--sidebar)] p-1.5 shadow-[var(--shadow-pop)]"
             >
-              <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-muted-foreground">
+              <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-[var(--ink-faint)]">
                 Mention in #{room.name}
               </div>
               <div className="max-h-56 overflow-y-auto">
@@ -2145,10 +2144,10 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                         })
                       }}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors",
+                        "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors",
                         selected
-                          ? "bg-accent text-accent-foreground"
-                          : "text-foreground/85 hover:bg-accent/60"
+                          ? "bg-[var(--fill)] text-[var(--ink)]"
+                          : "text-[var(--ink-2)] hover:bg-[var(--surface)]"
                       )}
                     >
                       {candidate.kind === "bot" ? (
@@ -2167,16 +2166,16 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                       )}
                       <div className="flex min-w-0 flex-1 flex-col">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13px] font-medium text-foreground">
+                          <span className="truncate text-[13px] font-medium text-[var(--ink)]">
                             {candidate.displayName}
                           </span>
                           {candidate.kind === "bot" && (
-                            <span className="rounded-full bg-secondary px-1.5 py-px text-[10px] text-muted-foreground">
+                            <span className="rounded-full bg-[var(--fill-strong)] px-1.5 py-px text-[10px] text-[var(--ink-muted)]">
                               Bot
                             </span>
                           )}
                         </div>
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
+                        <span className="truncate font-mono text-[11px] text-[var(--ink-muted)]">
                           @{candidate.handle}
                           {candidate.subtitle ? ` · ${candidate.subtitle}` : ""}
                         </span>
@@ -2193,7 +2192,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
               event.preventDefault()
               void handleSend()
             }}
-            className="relative flex w-full flex-col gap-1.5 rounded-3xl border border-border bg-card py-2 pr-2 pl-4 transition-shadow focus-within:ring-1 focus-within:ring-ring"
+            className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[var(--surface)] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
           >
             <textarea
               ref={textareaRef}
@@ -2271,7 +2270,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                   void handleSend()
                 }
               }}
-              className="block [field-sizing:content] max-h-48 min-h-10 w-full min-w-0 resize-none bg-transparent py-2 pr-2 text-[15px] leading-[1.6] text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-40"
+              className="block [field-sizing:content] max-h-48 min-h-10 w-full min-w-0 resize-none bg-transparent py-2 pr-2 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
             />
 
             <div className="flex w-full items-center gap-2">
@@ -2284,7 +2283,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                       data-testid={`room-bot-chip-${bot.handle}`}
                       onClick={() => handleInsertMention(bot.handle)}
                       title={`Tag @${bot.handle} (${bot.displayName})`}
-                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[12px] text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-[var(--fill)] px-2.5 text-[12px] text-[var(--ink-2)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
                     >
                       <BotCircleAvatar
                         name={bot.displayName}
@@ -2296,7 +2295,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
                     </button>
                   ))
                 ) : (
-                  <span className="truncate pl-0.5 text-[12px] text-muted-foreground">
+                  <span className="truncate pl-0.5 text-[12px] text-[var(--ink-faint)]">
                     No bots in room yet
                   </span>
                 )}
@@ -2307,7 +2306,7 @@ function RoomViewInner({ roomId }: { roomId: string }) {
           </form>
         </div>
 
-        <span className="text-[12px] text-muted-foreground">
+        <span className="text-[12px] text-[var(--ink-faint)]">
           Return to send · Shift + Return for a new line · Type @ to mention a bot
         </span>
       </div>

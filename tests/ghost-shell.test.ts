@@ -52,68 +52,73 @@ import type { NavAgent } from "@/queries/workspace"
 const root = path.resolve(import.meta.dirname, "..")
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 
-describe("shadcn/ui neutral tokens", () => {
+describe("Ghost tokens", () => {
   const css = read("app/globals.css")
-  const tokens = [
-    "--background",
-    "--foreground",
-    "--card",
-    "--card-foreground",
-    "--popover",
-    "--popover-foreground",
-    "--primary",
-    "--primary-foreground",
-    "--secondary",
-    "--secondary-foreground",
-    "--muted",
-    "--muted-foreground",
-    "--accent",
-    "--accent-foreground",
-    "--destructive",
-    "--destructive-foreground",
-    "--border",
-    "--input",
-    "--ring",
-    "--sidebar",
-    "--sidebar-foreground",
-    "--sidebar-border",
-    "--radius",
-  ]
+  const tokens: Record<string, string> = {
+    "--ground": "#0e0e10",
+    "--sidebar": "#141416",
+    "--surface": "#1a1a1d",
+    "--raised": "#1f1f23",
+    "--fill": "#222226",
+    "--fill-strong": "#272729",
+    "--fill-active": "#303034",
+    "--track": "#2b2b2e",
+    "--ring": "#3d3d3f",
+    "--line": "#1f1f23",
+    "--ink": "#f2f2f3",
+    "--ink-2": "#c8c8cc",
+    "--ink-muted": "#9a9aa0",
+    "--ink-faint": "#8f8f91",
+    "--ink-icon": "#b4b4b8",
+    "--on-ink": "#0e0e10",
+    "--paper": "#e6e6e8",
+    "--ctx-memory": "#34c759",
+    "--space-6": "24px",
+    "--radius-sm": "8px",
+    "--radius-xl": "24px",
+    "--radius-full": "999px",
+  }
 
-  it.each(tokens)("defines %s in app/globals.css", (name) => {
-    expect(css).toContain(`${name}:`)
+  it.each(Object.entries(tokens))("defines %s as %s", (name, value) => {
+    expect(css.toLowerCase()).toContain(`${name}: ${value};`)
   })
 
-  it("removes legacy Ghost tokens and .gh-* component classes", () => {
-    for (const legacy of [
-      "--ground:",
-      "--surface:",
-      "--fill:",
-      "--fill-strong:",
-      "--ink:",
-      "--rigel:",
-      "--betelgeuse:",
+  it("uses Helvetica Neue and the single pop shadow", () => {
+    expect(css).toContain('--font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;')
+    expect(css).toContain(
+      "--shadow-pop: 0 0 0 1px #2b2b2e, 0 12px 32px rgba(0, 0, 0, 0.5);"
+    )
+  })
+
+  it("ships the Ghost component and state classes", () => {
+    for (const cls of [
       ".gh-btn",
       ".gh-icon-btn",
+      ".gh-row",
       ".gh-switch",
       ".gh-toggle",
       ".gh-field",
+      ".gh-status",
+      ".gh-drag",
     ]) {
-      expect(css).not.toContain(legacy)
+      expect(css).toContain(`${cls} {`)
     }
-  })
-
-  it("keeps functional Electron window-drag rules inside @layer components", () => {
-    expect(css).toContain(".window-drag {")
+    expect(css).toContain("opacity: 0.4;")
+    expect(css).toContain("box-shadow: 0 0 0 1.5px var(--ink-muted);")
     expect(css).toContain("-webkit-app-region: drag;")
     expect(css).toContain("-webkit-app-region: no-drag;")
   })
 
-  it("titles the app Ghost with Inter and dark/light colorScheme", () => {
+  it("has no blue accents left in the token block", () => {
+    const tokenBlock = css.slice(0, css.indexOf("@theme inline"))
+    expect(tokenBlock).not.toMatch(/oklch\([^)]*\b2[0-6]\d\)/)
+  })
+
+  it("titles the app Ghost, dark only, without Inter", () => {
     const layout = read("app/layout.tsx")
     expect(layout).toContain('default: "Ghost"')
-    expect(layout).toContain('colorScheme: "dark light"')
-    expect(layout).toContain("inter")
+    expect(layout).toContain('themeColor: "#0E0E10"')
+    expect(layout).not.toContain("inter")
   })
 })
 
@@ -130,9 +135,9 @@ describe("Electron hiddenInset chrome", () => {
   })
 
   it("leaves a drag strip and traffic-light clearance in the workspace", () => {
-    expect(read("app/(workspace)/layout.tsx")).toContain("window-drag")
+    expect(read("app/(workspace)/layout.tsx")).toContain("gh-drag")
     const sidebar = read("components/workspace/sidebar.tsx")
-    expect(sidebar).toContain("window-drag")
+    expect(sidebar).toContain("gh-drag")
     expect(sidebar).toContain('macElectron && "pt-7"')
   })
 })
@@ -371,7 +376,7 @@ describe("Sidebar", () => {
     expect(src).toContain('aria-label="Resize sidebar"')
     expect(src).toContain("cursor-col-resize")
     expect(src).toContain("w-[6px]")
-    expect(src).toContain("group-hover:bg-border")
+    expect(src).toContain("#2B2B2E")
     expect(src).toContain('"ghost.sidebar.layout"')
     expect(src).toContain("onDoubleClick")
     // The handle stays neutral monochrome; only the Update button is blue
@@ -485,10 +490,7 @@ function enclosingBlocks(css: string) {
   const rules: { selector: string; body: string; stack: string[] }[] = []
   const stack: { header: string; start: number }[] = []
   let headerStart = 0
-  // Preserve quoted strings (e.g. `@source ".../*.js"`) while stripping CSS comments
-  const clean = css.replace(/"[^"]*"|\/\*[\s\S]*?\*\//g, (match) =>
-    match.startsWith('"') ? match : " ".repeat(match.length)
-  )
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length))
   for (let i = 0; i < clean.length; i++) {
     const ch = clean[i]
     if (ch === "{") {
@@ -511,7 +513,7 @@ function enclosingBlocks(css: string) {
   return rules
 }
 
-describe("Tailwind v4 cascade layers", () => {
+describe("Tailwind v4 cascade layers (GHO-189)", () => {
   const rules = enclosingBlocks(read("app/globals.css"))
   const find = (selector: string) => {
     const rule = rules.find((r) => r.selector === selector)
@@ -519,20 +521,42 @@ describe("Tailwind v4 cascade layers", () => {
     return rule!
   }
 
-  it("keeps base resets inside @layer base so utilities override them", () => {
-    expect(find("body").stack).toEqual(["@layer base"])
-    expect(find(":focus-visible").stack).toEqual(["@layer base"])
+  it("keeps the .gh button reset inside @layer base so utilities override it", () => {
+    expect(find(":where(.gh button)").stack).toEqual(["@layer base"])
+    expect(find(":where(.gh :focus-visible)").stack).toEqual(["@layer base"])
   })
 
-  it("puts utility component classes inside @layer components", () => {
-    for (const selector of [".label-mono", ".interactive-card", ".window-drag"]) {
+  it("puts every Ghost component class inside @layer components", () => {
+    for (const selector of [
+      ".gh-btn",
+      ".gh-icon-btn",
+      ".gh-switch",
+      ".gh-toggle",
+      ".gh-row",
+      ".gh-field",
+    ]) {
       expect(find(selector).stack, selector).toEqual(["@layer components"])
     }
   })
 
-  it("leaves no legacy .gh rules in globals.css", () => {
-    const legacy = rules.filter((r) => /(^|[\s,(])\.gh(-|\b)/.test(r.selector))
-    expect(legacy.map((r) => r.selector)).toEqual([])
+  it("leaves no Ghost rule unlayered, where it would beat Tailwind utilities", () => {
+    const unlayered = rules.filter(
+      (r) =>
+        !r.stack.some((h) => h.startsWith("@layer")) &&
+        /(^|[\s,(])\.gh(-|\b)/.test(r.selector)
+    )
+    expect(unlayered.map((r) => r.selector)).toEqual([])
+  })
+
+  it("draws the toggle knob #8F8F91 when off and #0E0E10 when on", () => {
+    expect(find(".gh-toggle").body).toContain("background: var(--fill-active)")
+    expect(find(".gh-toggle::after").body).toContain("background: var(--ink-faint)")
+    expect(find('.gh-toggle[aria-checked="true"]').body).toContain(
+      "background: var(--ink)"
+    )
+    expect(find('.gh-toggle[aria-checked="true"]::after').body).toContain(
+      "background: var(--on-ink)"
+    )
   })
 })
 
@@ -542,7 +566,7 @@ describe("Monochrome Glyph (no blue anywhere)", () => {
     expect(source).not.toMatch(/oklch|hsl\(|\bhue\b(?!\))|rigel|blue/i)
   })
 
-  it("renders only shadcn CSS variables for single and squad glyphs", () => {
+  it("renders only neutral greys for single and squad glyphs", () => {
     const markup = [
       renderToStaticMarkup(createElement(Glyph, { seed: "mira" })),
       renderToStaticMarkup(createElement(SquadGlyph, { seeds: ["a", "b", "c"] })),
@@ -551,9 +575,10 @@ describe("Monochrome Glyph (no blue anywhere)", () => {
     expect(colours.length).toBeGreaterThan(0)
     for (const colour of colours) {
       if (colour === "none") continue
-      expect(colour, colour).toMatch(
-        /^var\(--(?:muted|accent|muted-foreground|foreground)\)$/
-      )
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16))
+      expect(colour, colour).toMatch(/^#[0-9A-F]{6}$/i)
+      // Neutral: channels within a few steps of each other, blue never leads
+      expect(Math.max(r, g, b) - Math.min(r, g, b), colour).toBeLessThanOrEqual(6)
     }
   })
 })

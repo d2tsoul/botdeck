@@ -38,7 +38,7 @@ function AgentCard({ template }: { template: AgentTemplate }) {
   return (
     <Card
       render={<button type="button" onClick={() => openAgentDialog({ template })} />}
-      className="group gap-3 rounded-xl border bg-card p-4 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/50"
+      className="group gap-3 rounded-xl border bg-surface/50 p-4 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-surface"
     >
       <div className="flex items-center gap-2.5">
         <Glyph seed={template.glyph} className="size-9" />
@@ -51,7 +51,7 @@ function AgentCard({ template }: { template: AgentTemplate }) {
         {made && (
           <Badge
             variant="outline"
-            className="h-auto rounded-sm border-emerald-500/30 px-1.5 py-px font-mono text-[10px] font-normal text-emerald-500"
+            className="h-auto rounded-sm border-ok/30 px-1.5 py-px font-mono text-[10px] font-normal text-ok"
           >
             in use
           </Badge>
@@ -70,7 +70,7 @@ function AgentCard({ template }: { template: AgentTemplate }) {
             {useLabels[use]}
           </Badge>
         ))}
-        <span className="ml-auto font-mono text-[11px] text-primary opacity-70 transition-opacity group-hover:opacity-100">
+        <span className="ml-auto font-mono text-[11px] text-rigel opacity-70 transition-opacity group-hover:opacity-100">
           deploy →
         </span>
       </div>
@@ -86,7 +86,7 @@ function SquadCard({ template }: { template: SquadTemplate }) {
     return preset ? [preset] : []
   })
   return (
-    <Card className="gap-3 rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0">
+    <Card className="gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-center gap-3">
         <SquadGlyph seeds={members.map((m) => m.glyph)} className="size-10" />
         <div className="flex min-w-0 flex-col leading-tight">

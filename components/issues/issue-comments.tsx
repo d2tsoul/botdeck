@@ -88,21 +88,21 @@ export function IssueComments({
   }
 
   return (
-    <section aria-label="Comments" className="mt-6 flex flex-col gap-3">
-      <span className="text-[12px] text-muted-foreground">Comments</span>
+    <section aria-label="Comments" className="gh mt-6 flex flex-col gap-3">
+      <span className="gh-label">Comments</span>
       {comments === null ? (
         <Spinner className="size-4" />
       ) : comments.length === 0 ? (
-        <p className="text-[12px] text-muted-foreground">No comments yet.</p>
+        <p className="text-[12px] text-[var(--ink-muted)]">No comments yet.</p>
       ) : (
         <ol className="m-0 flex list-none flex-col gap-3 p-0">
           {comments.map((comment) => (
             <li key={comment.id} className="flex flex-col gap-1">
               <div className="flex items-baseline gap-2 text-[12px]">
-                <span className="font-medium text-foreground">
+                <span className="font-medium text-[var(--ink)]">
                   {commentAuthor(comment, agents)}
                 </span>
-                <span className="text-muted-foreground tabular-nums">
+                <span className="text-[var(--ink-muted)] tabular-nums">
                   {formatIssueTime(comment.createdAt)}
                 </span>
               </div>
@@ -122,7 +122,7 @@ export function IssueComments({
           placeholder="Add a comment"
           rows={3}
           maxLength={10_000}
-          className="min-h-[72px] w-full resize-y rounded-lg border border-input bg-background px-3 py-2.5 text-[14px] leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="gh-field min-h-[72px] resize-y py-2.5 leading-[1.45]"
         />
         <div className="flex justify-end">
           <button
@@ -130,8 +130,8 @@ export function IssueComments({
             disabled={!canPost}
             aria-disabled={!canPost}
             className={cn(
-              "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40",
-              "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+              "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40",
+              "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
             )}
           >
             {posting && <Spinner className="size-3.5" />}

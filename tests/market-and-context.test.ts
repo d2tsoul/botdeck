@@ -294,7 +294,7 @@ describe("Sparkline path, end-dot math & signed formatting", () => {
     expect(upOut).toContain("1H")
     expect(upOut).toContain("4H")
     expect(upOut).toContain("1D")
-    expect(upOut).toContain('data-slot="price-dot"')
+    expect(upOut).toContain("gh-price-dot")
 
     const downOut = html(
       React.createElement(PriceCard, {
@@ -576,11 +576,11 @@ describe("Thread Context API & Compact summarization", () => {
 /* ────────────── ContextMeter & Sidebar NowPlaying wiring ────────── */
 
 describe("ContextMeter zero-blue palette & Sidebar wiring", () => {
-  it("uses shadcn chart tokens for segments and contains zero blue utility classes", () => {
+  it("uses Ghost coral for chat and contains zero blue tokens", () => {
     const src = read("components/ghost/context-meter.tsx")
     expect(CONTEXT_KINDS.find((k) => k.id === "chat")).toMatchObject({
-      token: "--chart-1",
-      hex: "var(--chart-1)",
+      token: "--ctx-chat",
+      hex: "#FF6B6B",
     })
     expect(src).not.toMatch(/#3d7bff|#2231dd|text-blue|bg-blue|border-blue/i)
   })
@@ -607,14 +607,14 @@ describe("ContextMeter zero-blue palette & Sidebar wiring", () => {
       })
     )
     expect(out).toContain("w-[296px]")
-    expect(out).toContain("bg-popover")
+    expect(out).toContain("gh-meter-pop")
     expect(out).toContain("Compact")
     expect(out).toContain("175.6K")
     expect(out).toContain("of 200K")
     for (const kind of ["chat", "files", "tools", "system", "memory"]) {
       expect(out).toContain(`data-kind="${kind}"`)
     }
-    expect(out).toContain("--chart-1")
+    expect(out).toContain("--ctx-chat")
     expect(out).not.toContain("Breakdown is estimated")
   })
 

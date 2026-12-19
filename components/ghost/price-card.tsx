@@ -66,7 +66,7 @@ function RefreshDots({
       width="32"
       height="32"
       viewBox="-18 -18 36 36"
-      className="text-muted-foreground"
+      className="text-[var(--ink-muted,#9A9AA0)]"
       animate={spinning && !reduce ? { rotate: 360 } : { rotate: progress * 120 }}
       transition={
         spinning && !reduce
@@ -84,7 +84,7 @@ function RefreshDots({
             cx={cx}
             cy={cy}
             r={dotR}
-            fill={armed || spinning ? "var(--foreground)" : "currentColor"}
+            fill={armed || spinning ? "var(--ink, #F2F2F3)" : "currentColor"}
             opacity={
               spinning ? 0.35 + (i / RING_DOTS) * 0.65 : clamp(progress * 1.4, 0.2, 1)
             }
@@ -296,7 +296,7 @@ export function PriceCard({
       onPointerUp={finishPull}
       onPointerCancel={finishPull}
       className={cn(
-        "relative w-full max-w-[360px] overflow-hidden font-sans text-foreground select-none",
+        "gh-price relative w-full max-w-[360px] overflow-hidden font-['Helvetica_Neue',Helvetica,Arial,sans-serif] text-[var(--ink,#F2F2F3)] select-none [--surface:var(--fill-strong)]",
         className
       )}
     >
@@ -327,9 +327,9 @@ export function PriceCard({
       >
         {/* Header row: asset name + subtle click-to-refresh trigger */}
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="text-[12px] text-muted-foreground">
+          <span className="text-[12px] text-[var(--ink-muted,#9A9AA0)]">
             {data?.name ?? resolvedName}{" "}
-            <span className="text-muted-foreground/80">{resolvedSymbol}</span>
+            <span className="text-[var(--ink-faint,#8F8F91)]">{resolvedSymbol}</span>
           </span>
           <button
             type="button"
@@ -337,7 +337,7 @@ export function PriceCard({
             title="Pull down or click to refresh"
             disabled={loading || phase === "work"}
             onClick={() => void triggerRefresh()}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-[var(--ink-muted,#9A9AA0)] transition-colors hover:bg-[var(--fill-strong,#272729)] hover:text-[var(--ink,#F2F2F3)] disabled:opacity-40"
           >
             <svg
               aria-hidden="true"
@@ -359,44 +359,44 @@ export function PriceCard({
         {/* Price figure */}
         {error && !data ? (
           <div className="py-6">
-            <p className="m-0 text-[15px] leading-[1.6] text-foreground">
+            <p className="m-0 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink,#F2F2F3)]">
               Price unavailable
             </p>
-            <p className="mt-1 text-[12px] text-muted-foreground">{error}</p>
+            <p className="mt-1 text-[12px] text-[var(--ink-muted,#9A9AA0)]">{error}</p>
           </div>
         ) : (
           <>
-            <p className="m-0 text-[30px] leading-none font-medium tracking-[-0.03em] tabular-nums">
+            <p className="gh-price-value m-0 text-[30px] leading-none font-medium tracking-[-0.03em] tabular-nums">
               {data ? (
                 <>
                   {whole}
                   {cents && (
-                    <span className="text-[20px] tracking-[-0.02em] text-muted-foreground">
+                    <span className="text-[20px] tracking-[-0.02em] text-[var(--ink-faint,#8F8F91)]">
                       {cents}
                     </span>
                   )}
                 </>
               ) : (
-                <span className="text-muted-foreground">Loading…</span>
+                <span className="text-[var(--ink-muted,#9A9AA0)]">Loading…</span>
               )}
             </p>
 
             {/* Signed change figure */}
             <p
-              className={cn(
-                "mt-[9px] mb-0 flex items-baseline gap-2 text-[12px] tabular-nums",
-                isUp ? "text-emerald-500" : "text-destructive"
-              )}
+              className="gh-price-move mt-[9px] mb-0 flex items-baseline gap-2 text-[12px] tabular-nums"
+              style={{
+                color: isUp ? "var(--up, #34D17A)" : "var(--down, #FF7A4D)",
+              }}
             >
               {data ? (
                 <>
                   {signedChange} · {pctLabel}
-                  <span className="text-muted-foreground">
+                  <span className="text-[var(--ink-faint,#8F8F91)]">
                     {scrubIndex !== null ? "scrubbed" : spanLabel}
                   </span>
                 </>
               ) : (
-                <span className="text-muted-foreground">{spanLabel}</span>
+                <span className="text-[var(--ink-faint,#8F8F91)]">{spanLabel}</span>
               )}
             </p>
 
@@ -406,10 +406,10 @@ export function PriceCard({
               data-plot-scrub="true"
               onPointerMove={onPlotPointerMove}
               onPointerLeave={() => setScrubIndex(null)}
-              className={cn(
-                "relative mt-[22px] cursor-crosshair py-[6px]",
-                isUp ? "text-emerald-500" : "text-destructive"
-              )}
+              className="gh-price-plot relative mt-[22px] cursor-crosshair py-[6px]"
+              style={{
+                color: isUp ? "var(--up-line, #1F9D55)" : "var(--down, #FF7A4D)",
+              }}
             >
               {curve ? (
                 <>
@@ -435,8 +435,7 @@ export function PriceCard({
                   </svg>
                   <span
                     aria-hidden="true"
-                    data-slot="price-dot"
-                    className="pointer-events-none absolute size-[9px] rounded-full bg-card"
+                    className="gh-price-dot pointer-events-none absolute size-[9px] rounded-full bg-[var(--surface,#1A1A1D)]"
                     style={{
                       top: `${dotTopPx}px`,
                       left:
@@ -450,7 +449,7 @@ export function PriceCard({
                 </>
               ) : (
                 <div className="flex h-[92px] items-center">
-                  <div className="h-[2px] w-full rounded-full bg-border" />
+                  <div className="h-[2px] w-full rounded-full bg-[var(--track,#2B2B2E)]" />
                 </div>
               )}
             </div>
@@ -458,7 +457,7 @@ export function PriceCard({
         )}
 
         {/* Time window tabs: 1H / 4H / 1D */}
-        <div className="mt-4 flex gap-1" role="group" aria-label="Time window">
+        <div className="gh-tabs mt-4 flex gap-1" role="group" aria-label="Time window">
           {MARKET_WINDOWS.map((tab) => {
             const active = tab === windowKey
             return (
@@ -468,10 +467,10 @@ export function PriceCard({
                 aria-pressed={active}
                 onClick={() => handleSelectWindow(tab)}
                 className={cn(
-                  "h-8 flex-1 cursor-pointer rounded-full text-[12px] font-medium transition-colors",
+                  "h-8 flex-1 rounded-full text-[12px] font-medium transition-colors",
                   active
-                    ? "bg-secondary text-secondary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "bg-[var(--fill-strong,#272729)] text-[var(--ink,#F2F2F3)]"
+                    : "text-[var(--ink-muted,#9A9AA0)] hover:text-[var(--ink,#F2F2F3)]"
                 )}
               >
                 {tab}

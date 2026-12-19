@@ -87,8 +87,8 @@ describe("TodoList", () => {
     expect(out.match(/data-state="doing"/g)).toHaveLength(1)
     expect(out.match(/data-state="todo"/g)).toHaveLength(1)
     expect(out).toContain("line-through")
-    expect(out).toContain("text-muted-foreground")
-    expect(out).toContain("border-border")
+    expect(out).toContain("text-[#8F8F91]")
+    expect(out).toContain("border-[#3D3D3F]")
     expect(out).not.toContain("<button")
     expect(out).not.toContain('type="checkbox"')
   })
@@ -149,11 +149,11 @@ describe("ImageCard", () => {
     )
     expect(out).toContain('data-state="forming"')
     expect(out).toContain("86%")
-    expect(out).toContain("bg-background/80")
+    expect(out).toContain("bg-[var(--scrim)]")
     expect(out).toContain("blur(10px)")
     expect(out).toContain(`width:${IMAGE_CARD_SIZE.width}px`)
     expect(out).toContain(`height:${IMAGE_CARD_SIZE.height}px`)
-    expect(out).toContain("rounded-2xl")
+    expect(out).toContain("rounded-[20px]")
   })
 
   it("renders the finished picture edge to edge with nothing over it", () => {
@@ -186,7 +186,7 @@ describe("ImageCard live forming", () => {
     expect(out).toContain('data-state="forming"')
     expect(out).toContain("8%")
     expect(out).toContain("data-forming-backdrop")
-    expect(out).toContain("bg-muted")
+    expect(out).toContain("bg-[#E6E6E8]")
     expect(out).toContain('aria-label="Generating the picture, 8% done"')
   })
 
@@ -305,12 +305,12 @@ describe("CreateMenu", () => {
     ])
   })
 
-  it("renders a closed 38px secondary Create pill", () => {
+  it("renders a closed 38px #272729 Create pill", () => {
     const out = html(React.createElement(CreateMenu, { onSelect: () => {} }))
     expect(out).toContain('aria-haspopup="menu"')
     expect(out).toContain('aria-expanded="false"')
     expect(out).toContain("h-[38px]")
-    expect(out).toContain("bg-secondary")
+    expect(out).toContain("bg-[#272729]")
     expect(out).toContain("rounded-full")
     expect(out).toContain("Create")
     expect(out).not.toContain('role="menu"')
@@ -326,14 +326,14 @@ describe("SlingshotSend", () => {
     expect(slingshotShouldFire(30, -30)).toBe(false)
   })
 
-  it("renders a 40px secondary socket with a 30px primary ball and currentColor arrow", () => {
+  it("renders a 40px #303034 socket with a 30px #F2F2F3 ball and #0E0E10 arrow", () => {
     const out = html(React.createElement(SlingshotSend, { onSend: () => {} }))
     expect(out).toContain('aria-label="Send"')
     expect(out).toContain("size-10")
-    expect(out).toContain("bg-secondary")
+    expect(out).toContain("bg-[#303034]")
     expect(out).toContain("size-[30px]")
-    expect(out).toContain("bg-primary text-primary-foreground")
-    expect(out).toContain('stroke="currentColor"')
+    expect(out).toContain("bg-[#F2F2F3]")
+    expect(out).toContain('stroke="#0E0E10"')
   })
 
   it("turns into a stop button while the bot is busy", () => {
@@ -370,7 +370,7 @@ describe("Composer", () => {
       "mx-auto flex w-full max-w-[920px] flex-col items-center gap-2 px-6 pb-4"
     )
     expect(src).not.toContain("max-w-[680px]")
-    expect(src).toContain("rounded-3xl border border-border bg-card")
+    expect(src).toContain("rounded-[24px] bg-[#1A1A1D]")
   })
 
   const sendControls = (props: { busy: boolean; disabled?: boolean }) =>
@@ -495,17 +495,17 @@ describe("Ghost chat transcript", () => {
       })
     )
     expect(BOT_MESSAGE_BUBBLE_CLASS).toBe(
-      `w-fit max-w-[70%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS} border border-border`
+      `w-fit max-w-[70%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
     )
-    expect(BUBBLE_BG_CLASS).toBe("bg-card")
-    expect(out).toContain("text-foreground")
-    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toContain("border-white/")
+    expect(BUBBLE_BG_CLASS).toBe("bg-[var(--fill-strong)]")
+    expect(out).toContain("text-[#F2F2F3]")
+    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
     expect(out).toContain(BOT_MESSAGE_BUBBLE_CLASS)
     expect(out).toContain("items-start")
     expect(out).toContain("Here is the report")
   })
 
-  it("renders user text in a secondary right bubble", () => {
+  it("renders user text in a lighter right bubble", () => {
     const message = {
       id: "m2",
       role: "user",
@@ -514,10 +514,10 @@ describe("Ghost chat transcript", () => {
     const out = html(React.createElement(UserMessage, { message }))
     expect(USER_BUBBLE_CLASS).toContain("max-w-[70%]")
     expect(USER_BUBBLE_CLASS).not.toContain("max-w-[78%]")
-    expect(USER_BUBBLE_CLASS).toContain("rounded-3xl")
-    expect(USER_BUBBLE_CLASS).toContain("bg-secondary")
-    expect(USER_BUBBLE_CLASS).toContain("text-[15px]")
-    expect(USER_BUBBLE_CLASS).toContain("leading-[1.6]")
+    expect(USER_BUBBLE_CLASS).toContain("rounded-[22px]")
+    expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
+    expect(USER_BUBBLE_CLASS).toContain("text-[length:var(--message-text)]")
+    expect(USER_BUBBLE_CLASS).toContain("leading-[var(--message-leading)]")
     expect(USER_BUBBLE_CLASS).not.toContain("leading-[1.5]")
     expect(USER_BUBBLE_CLASS).not.toMatch(/\bborder\b|border-white\//)
     expect(out).toContain("justify-end")
@@ -557,21 +557,31 @@ describe("Ghost chat transcript", () => {
     expect(bubbles[1].html).toContain('src="/api/media/cat.png"')
   })
 
-  it("keeps message clouds and file cards standardized on shadcn tokens at 15px", () => {
+  it("keeps every message cloud and file card borderless at the message text size", () => {
     const src = read("components/thread/transcript.tsx")
     expect(src).not.toContain("border-white/")
-    expect(src).toContain("rounded-2xl border border-border bg-card px-4 py-3.5")
+    expect(src).not.toContain("text-[15px]")
+    expect(src).toMatch(/rounded-\[20px\] bg-\[#1A1A1D\] px-4 py-3\.5/)
     const css = read("app/globals.css")
-    expect(css).toContain("@apply text-[15px] leading-[1.6] text-foreground;")
+    expect(css).toContain("--message-text: 17px;")
+    expect(css).toContain("--message-leading: 1.55;")
+    expect(css).toContain(
+      "@apply text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3];"
+    )
     const composer = read("components/thread/composer.tsx")
-    expect(composer).toContain("text-[15px] leading-[1.6]")
+    expect(composer).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
+    expect(composer).not.toContain("text-[15px]")
     expect(composer).not.toContain("leading-relaxed")
     const todoHtml = html(
       React.createElement(TodoList, {
         steps: [{ id: "1", label: "Check prices", state: "todo" }],
       })
     )
-    expect(todoHtml).toContain("text-[15px] leading-[1.6]")
+    expect(todoHtml).toContain(
+      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
+    )
     expect(todoHtml).not.toContain("text-[14px]")
   })
 })
@@ -606,11 +616,11 @@ describe("ChatFileCard", () => {
     expect(out).toContain('rel="noreferrer"')
     expect(out).toContain("min-w-[260px]")
     expect(out).toContain("max-w-[340px]")
-    expect(out).toContain("rounded-2xl")
-    expect(out).toContain("bg-card")
+    expect(out).toContain("rounded-[20px]")
+    expect(out).toContain("bg-[#1A1A1D]")
     expect(out).toContain("size-10")
-    expect(out).toContain("rounded-lg")
-    expect(out).toContain("bg-muted")
+    expect(out).toContain("rounded-[10px]")
+    expect(out).toContain("bg-[#272729]")
     expect(out).toContain("report_condensed.md")
     expect(out).toContain("29kB")
   })
@@ -686,7 +696,7 @@ describe("Time dividers", () => {
     expect(out).toContain("Today 4:39 PM")
     expect(out).toContain("text-center")
     expect(out).toContain("text-[12px]")
-    expect(out).toContain("text-muted-foreground")
+    expect(out).toContain("text-[#9A9AA0]")
     expect(out).toContain("select-none")
   })
 
@@ -857,20 +867,22 @@ describe("bot reply bubbles", () => {
   const TABLE_REPLY = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nOutro"
 
   it("shares the bubble shape with the user bubble, in a different shade", () => {
-    expect(MESSAGE_BUBBLE_CLASS).toBe("rounded-3xl px-4 py-2.5 text-[15px]")
-    expect(BUBBLE_BG_CLASS).toBe("bg-card")
+    expect(MESSAGE_BUBBLE_CLASS).toBe(
+      "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
+    )
+    expect(BUBBLE_BG_CLASS).toBe("bg-[var(--fill-strong)]")
     expect(USER_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
     expect(BOT_MESSAGE_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
     expect(BOT_CARD_BUBBLE_CLASS).toBe(
-      `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS} border border-border`
+      `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
     )
-    expect(USER_BUBBLE_CLASS).toContain("bg-secondary")
+    expect(USER_BUBBLE_CLASS).toContain("bg-[#303034]")
     expect(USER_BUBBLE_CLASS).toContain("max-w-[70%]")
-    expect(USER_BUBBLE_CLASS).not.toContain("bg-card")
+    expect(USER_BUBBLE_CLASS).not.toContain("--fill-strong")
     for (const cls of [BOT_MESSAGE_BUBBLE_CLASS, BOT_CARD_BUBBLE_CLASS]) {
       expect(cls.split(" ").filter((c) => c.startsWith("bg-"))).toEqual([BUBBLE_BG_CLASS])
     }
-    expect(read("app/globals.css")).toContain("--card:")
+    expect(read("app/globals.css")).toMatch(/--fill-strong:\s*#272729/)
   })
 
   it("splitMarkdownBlocks cuts prose, tables and code in source order", () => {
