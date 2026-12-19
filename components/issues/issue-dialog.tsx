@@ -108,7 +108,12 @@ export function isOptimisticIssue(issue: Pick<IssueRecord, "id">): boolean {
 }
 
 const PILL =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40"
+const FIELD_INPUT =
+  "h-10 w-full rounded-lg border border-input bg-background px-3 text-[14px] text-foreground outline-none placeholder:text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+const FIELD_SELECT =
+  "flex h-10 w-full items-center justify-between rounded-lg border border-input bg-background px-3 text-left text-[14px] text-foreground transition-colors hover:bg-accent/50 data-[size=default]:h-10"
+const FIELD_LABEL = "text-[12px] text-muted-foreground"
 
 interface IssueFormProps {
   issue?: IssueRecord | null
@@ -214,25 +219,28 @@ function IssueForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="gh flex flex-col gap-4">
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-2.5">
-          <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em] text-[var(--ink)]">
+          <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em] text-foreground">
             {issue ? "Edit issue" : "New issue"}
           </DialogTitle>
           {issue && (
-            <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+            <span className="text-[12px] text-muted-foreground tabular-nums">
               {issue.identifier}
             </span>
           )}
         </div>
-        <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
+        <DialogClose
+          aria-label="Close"
+          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
           <XIcon aria-hidden className="size-4" />
         </DialogClose>
       </div>
 
       <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Title</span>
+        <span className={FIELD_LABEL}>Title</span>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -241,24 +249,27 @@ function IssueForm({
           maxLength={200}
           aria-invalid={!!error && !valid}
           autoFocus
-          className="gh-field"
+          className={FIELD_INPUT}
         />
       </label>
 
       <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Description</span>
+        <span className={FIELD_LABEL}>Description</span>
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Add details"
           rows={4}
-          className="gh-field min-h-[96px] resize-y py-2.5 leading-[1.45]"
+          className={cn(
+            FIELD_INPUT,
+            "h-auto min-h-[96px] resize-y py-2.5 leading-[1.45]"
+          )}
         />
       </label>
 
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1.5">
-          <span className="gh-label">Status</span>
+          <span className={FIELD_LABEL}>Status</span>
           <Select
             value={status}
             items={STATUS_OPTIONS.map((option) => ({
@@ -269,10 +280,7 @@ function IssueForm({
               if (next !== null) setStatus(next as IssueStatus)
             }}
           >
-            <SelectTrigger
-              aria-label="Status"
-              className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
-            >
+            <SelectTrigger aria-label="Status" className={FIELD_SELECT}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -286,7 +294,7 @@ function IssueForm({
         </label>
 
         <label className="flex flex-col gap-1.5">
-          <span className="gh-label">Priority</span>
+          <span className={FIELD_LABEL}>Priority</span>
           <Select
             value={priority}
             items={PRIORITY_OPTIONS.map((option) => ({
@@ -297,10 +305,7 @@ function IssueForm({
               if (next !== null) setPriority(next as IssuePriority)
             }}
           >
-            <SelectTrigger
-              aria-label="Priority"
-              className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
-            >
+            <SelectTrigger aria-label="Priority" className={FIELD_SELECT}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -315,18 +320,18 @@ function IssueForm({
       </div>
 
       <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Labels</span>
+        <span className={FIELD_LABEL}>Labels</span>
         <input
           value={labels}
           onChange={(e) => setLabels(e.target.value)}
           placeholder="bug, frontend"
           autoComplete="off"
-          className="gh-field"
+          className={FIELD_INPUT}
         />
       </label>
 
       <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Bot</span>
+        <span className={FIELD_LABEL}>Bot</span>
         <Select
           value={agentId}
           items={[
@@ -337,10 +342,7 @@ function IssueForm({
             if (next !== null) setAgentId(next)
           }}
         >
-          <SelectTrigger
-            aria-label="Bot"
-            className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
-          >
+          <SelectTrigger aria-label="Bot" className={FIELD_SELECT}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -355,7 +357,7 @@ function IssueForm({
       </label>
 
       <label className="flex flex-col gap-1.5">
-        <span className="gh-label">Milestone</span>
+        <span className={FIELD_LABEL}>Milestone</span>
         <Select
           value={milestoneId}
           items={[
@@ -369,10 +371,7 @@ function IssueForm({
             if (next !== null) setMilestoneId(next)
           }}
         >
-          <SelectTrigger
-            aria-label="Milestone"
-            className="gh-field gh-dropdown h-10 w-full border-0 data-[size=default]:h-10"
-          >
+          <SelectTrigger aria-label="Milestone" className={FIELD_SELECT}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -387,11 +386,11 @@ function IssueForm({
       </label>
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-        <legend className="gh-label mb-1.5 p-0">Blocked by</legend>
+        <legend className={cn(FIELD_LABEL, "mb-1.5 p-0")}>Blocked by</legend>
         {blockerOptions.length === 0 ? (
-          <p className="text-[12px] text-[var(--ink-muted)]">No other issues yet.</p>
+          <p className="text-[12px] text-muted-foreground">No other issues yet.</p>
         ) : (
-          <div className="gh-field flex h-auto max-h-[140px] flex-col gap-1 overflow-y-auto py-2">
+          <div className="flex h-auto max-h-[140px] flex-col gap-1 overflow-y-auto rounded-lg border border-input bg-background px-3 py-2">
             {blockerOptions.map((option) => (
               <label
                 key={option.id}
@@ -408,7 +407,7 @@ function IssueForm({
                     )
                   }
                 />
-                <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
+                <span className="shrink-0 text-muted-foreground tabular-nums">
                   {option.identifier}
                 </span>
                 <span className="truncate">{option.title}</span>
@@ -419,7 +418,7 @@ function IssueForm({
       </fieldset>
 
       {error && (
-        <p role="alert" className="text-[13px] text-[var(--down)]">
+        <p role="alert" className="text-[13px] text-destructive">
           {error}
         </p>
       )}
@@ -428,7 +427,10 @@ function IssueForm({
         {issue ? (
           <Confirm
             trigger={
-              <button type="button" className="gh-btn-text inline-flex items-center">
+              <button
+                type="button"
+                className="inline-flex h-9 cursor-pointer items-center px-1 text-[13px] text-muted-foreground transition-colors hover:text-destructive"
+              >
                 Delete issue
               </button>
             }
@@ -459,7 +461,7 @@ function IssueForm({
             type="button"
             className={cn(
               PILL,
-              "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
+              "bg-secondary text-secondary-foreground hover:bg-secondary/80"
             )}
           >
             Cancel
@@ -470,7 +472,7 @@ function IssueForm({
             aria-disabled={!valid}
             className={cn(
               PILL,
-              "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
+              "bg-primary font-medium text-primary-foreground hover:bg-primary/90"
             )}
           >
             {issue ? "Save" : "Create issue"}
@@ -493,7 +495,7 @@ export function IssueDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[min(92svh,760px)] gap-0 overflow-y-auto rounded-[var(--radius-xl)] bg-[#141416] p-6 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[520px]"
+        className="max-h-[min(92svh,760px)] gap-0 overflow-y-auto rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-lg ring-0 sm:max-w-[520px]"
       >
         {open && (
           <IssueForm

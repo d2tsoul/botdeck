@@ -27,10 +27,10 @@ const POLL_TIMEOUT_MS = 5 * 60 * 1_000
 const SIGNED_IN_HANDOFF_MS = 600
 
 const PRIMARY_BUTTON =
-  "inline-flex h-8 items-center gap-1.5 rounded-full bg-[#F2F2F3] px-3.5 text-[12.5px] font-medium text-[#0E0E10] transition-opacity hover:opacity-90 disabled:opacity-70"
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[12.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-70"
 
 const SECONDARY_BUTTON =
-  "inline-flex h-8 items-center gap-1.5 rounded-full bg-[#222226] px-3 text-[12.5px] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3] disabled:opacity-70"
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 text-[12.5px] text-secondary-foreground transition-colors hover:bg-secondary/80 disabled:opacity-70"
 
 type SignInState =
   { kind: "idle"; error?: string } | { kind: "waiting" } | { kind: "signed-in" }
@@ -151,7 +151,7 @@ export function HarnessSignInCard({
     <div
       role="region"
       aria-label={`Sign in to ${info.name}`}
-      className="flex w-full flex-col gap-2.5 rounded-[20px] border border-[#2B2B2E] bg-[#1A1A1D] px-4 py-3.5 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#F2F2F3]"
+      className="flex w-full flex-col gap-2.5 rounded-2xl border border-border bg-card px-4 py-3.5 text-[15px] leading-[1.6] text-card-foreground"
     >
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -159,34 +159,34 @@ export function HarnessSignInCard({
             Sign in to {info.name} to talk to {botName}
           </span>
           {state.kind === "idle" && state.error && (
-            <span className="text-[#F2B8B5]">{state.error}</span>
+            <span className="text-destructive">{state.error}</span>
           )}
         </div>
         <button
           type="button"
           aria-label="Dismiss"
           onClick={dismiss}
-          className="grid size-7 shrink-0 place-items-center rounded-full text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3]"
+          className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <XIcon className="size-3.5" />
         </button>
       </div>
 
       {state.kind === "waiting" ? (
-        <div className="flex items-center gap-2 text-[#9A9AA0]">
-          <Spinner className="size-3.5 text-[#9A9AA0]" />
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Spinner className="size-3.5 text-muted-foreground" />
           <span>Finish signing in in your browser…</span>
           <button
             type="button"
             onClick={cancel}
-            className="ml-1 text-[#9A9AA0] underline-offset-2 transition-colors hover:text-[#F2F2F3] hover:underline"
+            className="ml-1 cursor-pointer text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
           >
             Cancel
           </button>
         </div>
       ) : state.kind === "signed-in" ? (
-        <span className="inline-flex items-center gap-1.5 text-[#9A9AA0]">
-          <CheckIcon className="size-3.5 text-[#F2F2F3]" />
+        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+          <CheckIcon className="size-3.5 text-foreground" />
           Signed in
         </span>
       ) : (

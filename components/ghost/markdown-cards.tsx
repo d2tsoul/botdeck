@@ -18,20 +18,19 @@ import { cn } from "@/lib/utils"
    Streamdown's own table/code chrome is replaced by these components. */
 
 const CARD_HEADER_CLASS = "flex h-9 items-center justify-between"
-const CARD_LABEL_CLASS = "truncate text-[length:var(--message-text)] text-[#9A9AA0]"
+const CARD_LABEL_CLASS = "truncate text-[15px] text-muted-foreground"
 export const CARD_ICON_BUTTON_CLASS =
-  "flex size-7 items-center justify-center rounded-[8px] text-[#9A9AA0] transition-colors hover:bg-[#272729] hover:text-[#F2F2F3]"
+  "flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 
-export const TABLE_CARD_CLASS = "w-full max-w-[540px] text-[#F2F2F3]"
-export const CODE_CARD_CLASS = "w-full max-w-full overflow-hidden text-[#F2F2F3]"
-export const TABLE_CLASS =
-  "w-full border-collapse text-[length:var(--message-text)] leading-[var(--message-leading)] tabular-nums"
+export const TABLE_CARD_CLASS = "w-full max-w-[540px] text-foreground"
+export const CODE_CARD_CLASS = "w-full max-w-full overflow-hidden text-foreground"
+export const TABLE_CLASS = "w-full border-collapse text-[15px] leading-[1.6] tabular-nums"
 export const TH_CLASS =
-  "h-8 border-b border-[#2B2B2E] px-2 text-left text-[length:var(--message-text)] font-normal text-[#9A9AA0] first:pl-0 last:pr-0"
+  "h-8 border-b border-border px-2 text-left text-[15px] font-normal text-muted-foreground first:pl-0 last:pr-0"
 export const TD_CLASS =
-  "h-10 border-b border-[#222226] px-2 text-[#F2F2F3] first:pl-0 last:pr-0 [tbody_tr:last-child_&]:border-b-0"
+  "h-10 border-b border-border/60 px-2 text-foreground first:pl-0 last:pr-0 [tbody_tr:last-child_&]:border-b-0"
 const MODAL_CLASS =
-  "relative flex max-h-[85vh] w-full max-w-[880px] flex-col rounded-[24px] bg-[#141416] p-5 text-[#F2F2F3] shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]"
+  "relative flex max-h-[85vh] w-full max-w-[880px] flex-col rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-lg"
 
 const COPY_FEEDBACK_MS = 1600
 
@@ -209,9 +208,7 @@ export function GhostCardModal({
     >
       <div role="dialog" aria-modal="true" aria-label={title} className={MODAL_CLASS}>
         <div className="mb-3 flex items-center justify-between gap-3">
-          <span className="truncate text-[length:var(--message-text)] text-[#9A9AA0]">
-            {title}
-          </span>
+          <span className="truncate text-[15px] text-muted-foreground">{title}</span>
           <div className="flex items-center gap-1">
             {actions}
             <IconButton label="Close" onClick={onClose}>
@@ -376,7 +373,7 @@ function useHighlightedLines(code: string, language: string): Token[][] | null {
 function CodeBody({ code, language }: { code: string; language: string }) {
   const lines = useHighlightedLines(code, language)
   return (
-    <pre className="overflow-x-auto font-mono text-[length:var(--message-text)] leading-[var(--message-leading)] text-[#ADBAC7]">
+    <pre className="overflow-x-auto font-mono text-[15px] leading-[1.6] text-foreground">
       <code>
         {lines
           ? lines.map((line, i) => (
@@ -437,7 +434,7 @@ function GhostPre({ children }: React.ComponentProps<"pre"> & { node?: unknown }
 }
 
 export const INLINE_CODE_CLASS =
-  "rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em] font-mono text-[1em] text-[#F2F2F3]"
+  "rounded-md bg-muted px-[0.38em] py-[0.12em] font-mono text-[0.92em] text-foreground"
 
 // Inline code only: fenced blocks are read straight from `GhostPre`
 function GhostCode({
@@ -476,7 +473,7 @@ export function GhostOl({
 }: React.ComponentProps<"ol"> & { node?: unknown }) {
   const counterStyle =
     typeof start === "number" && Number.isFinite(start)
-      ? { ...style, counterReset: `ghost-list ${start - 1}` }
+      ? { ...style, counterReset: `prose-list ${start - 1}` }
       : style
   return (
     <ol

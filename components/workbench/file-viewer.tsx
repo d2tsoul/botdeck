@@ -397,7 +397,7 @@ function tokenizeLine(line: string, language: string): CodeToken[] {
 
   if (language === "markdown") {
     if (/^\s*#{1,6}\s/.test(line)) {
-      return [{ text: line, className: "font-semibold text-rigel" }]
+      return [{ text: line, className: "font-semibold text-primary" }]
     }
     if (/^\s*```/.test(line)) {
       return [{ text: line, className: "text-muted-foreground" }]
@@ -451,12 +451,12 @@ function tokenizeLine(line: string, language: string): CodeToken[] {
       const isJsonKey = language === "json" && /^\s*:/.test(rest)
       tokens.push({
         text: raw,
-        className: isJsonKey ? "text-rigel" : "text-ok",
+        className: isJsonKey ? "text-primary" : "text-emerald-500",
       })
     } else if (first >= "0" && first <= "9") {
-      tokens.push({ text: raw, className: "text-betelgeuse" })
+      tokens.push({ text: raw, className: "text-amber-500" })
     } else if (keywords?.has(raw)) {
-      tokens.push({ text: raw, className: "font-medium text-rigel" })
+      tokens.push({ text: raw, className: "font-medium text-primary" })
     } else {
       tokens.push({ text: raw })
     }
@@ -553,21 +553,21 @@ function FileRow({
       aria-current={active ? "true" : undefined}
       style={depth ? { paddingLeft: 10 + depth * 14 } : undefined}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] active:bg-[var(--fill-strong)]",
-        active && "bg-[#222226]"
+        "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-accent",
+        active && "bg-accent"
       )}
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-[#222226]">
-        <Icon aria-hidden className="size-4 text-[#C8C8CC]" />
+      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+        <Icon aria-hidden className="size-4 text-muted-foreground" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-[var(--ink)]">{name}</span>
-        <span className="truncate text-[12px] text-[#9A9AA0]">
+        <span className="truncate text-[13px] font-medium text-foreground">{name}</span>
+        <span className="truncate text-[12px] text-muted-foreground">
           {fileRowSubtitle(kind, size)}
         </span>
       </span>
       {time && (
-        <span className="shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
+        <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
           {time}
         </span>
       )}
@@ -601,10 +601,13 @@ export function previewBreadcrumb(target: FilePreviewTarget): string[] {
 }
 
 const PILL =
-  "rounded-full bg-[#222226] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)] uppercase"
+  "rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] font-medium text-secondary-foreground uppercase"
 
 const SECTION_HEAD =
-  "flex h-9 shrink-0 items-center justify-between px-2.5 text-[12px] text-[var(--ink-muted)]"
+  "flex h-9 shrink-0 items-center justify-between px-2.5 text-[12px] text-muted-foreground"
+
+const ACTION_BTN =
+  "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80"
 
 /* ─────────────────────────── FileViewer ─────────────────────────── */
 
@@ -794,7 +797,7 @@ export const FileViewer = React.memo(function FileViewer({
           <span>From this thread</span>
         </div>
         {fromThread.length === 0 ? (
-          <p className="px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]">
+          <p className="px-2.5 py-1.5 text-[12px] text-muted-foreground">
             Pictures and files from this chat show up here.
           </p>
         ) : (
@@ -818,7 +821,7 @@ export const FileViewer = React.memo(function FileViewer({
           <span className="truncate" title={rootName || undefined}>
             Workspace
             {!treeLoading && !treeError && (
-              <span className="ml-1.5 text-[var(--ink-faint)] tabular-nums">
+              <span className="ml-1.5 text-muted-foreground tabular-nums">
                 {totalFiles}
               </span>
             )}
@@ -830,7 +833,7 @@ export const FileViewer = React.memo(function FileViewer({
               disabled={treeLoading}
               aria-label="Refresh files"
               title="Refresh files"
-              className="grid size-6 place-items-center rounded-full text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] disabled:opacity-40"
+              className="grid size-6 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             >
               <RefreshCwIcon className={cn("size-3.5", treeLoading && "animate-spin")} />
             </button>
@@ -840,7 +843,7 @@ export const FileViewer = React.memo(function FileViewer({
               title="Add file"
               disabled={uploading}
               onClick={() => uploadRef.current?.click()}
-              className="grid size-6 place-items-center rounded-full bg-[#222226] text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill-strong)] hover:text-[var(--ink)] active:bg-[var(--fill-active)] disabled:opacity-40"
+              className="grid size-6 cursor-pointer place-items-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             >
               {uploading ? (
                 <Spinner className="size-3" />
@@ -894,21 +897,21 @@ export const FileViewer = React.memo(function FileViewer({
         </div>
 
         <div className="relative mx-1 mb-1 flex shrink-0 items-center">
-          <SearchIcon className="pointer-events-none absolute left-3 size-3.5 text-[var(--ink-faint)]" />
+          <SearchIcon className="pointer-events-none absolute left-3 size-3.5 text-muted-foreground" />
           <input
             type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter files"
             aria-label="Filter files"
-            className="h-8 w-full rounded-full bg-[var(--surface)] pr-8 pl-8.5 text-[12px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] focus-visible:shadow-[0_0_0_1.5px_#9A9AA0]"
+            className="h-8 w-full rounded-full border border-input bg-muted/50 pr-8 pl-8.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear filter"
-              className="absolute right-2 grid size-5 place-items-center rounded-full text-[var(--ink-faint)] hover:text-[var(--ink)]"
+              className="absolute right-2 grid size-5 cursor-pointer place-items-center rounded-full text-muted-foreground hover:text-foreground"
             >
               <XIcon className="size-3" />
             </button>
@@ -918,17 +921,17 @@ export const FileViewer = React.memo(function FileViewer({
         <div className="min-h-0 overflow-y-auto">
           {treeLoading && entries.length === 0 ? (
             <div className="grid place-items-center p-6">
-              <Spinner className="text-[var(--ink-faint)]" />
+              <Spinner className="text-muted-foreground" />
             </div>
           ) : treeError ? (
             <div className="flex flex-col items-center gap-2 p-4 text-center">
-              <p className="text-[12px] text-[var(--down)]">{treeError}</p>
-              <button type="button" className="gh-btn" onClick={triggerTreeReload}>
+              <p className="text-[12px] text-destructive">{treeError}</p>
+              <button type="button" className={ACTION_BTN} onClick={triggerTreeReload}>
                 Retry
               </button>
             </div>
           ) : filteredEntries.length === 0 ? (
-            <p className="px-2.5 py-1.5 text-[12px] text-[var(--ink-faint)]">
+            <p className="px-2.5 py-1.5 text-[12px] text-muted-foreground">
               {isFiltering
                 ? `No files match "${query.trim()}".`
                 : "Workspace has no files."}
@@ -961,7 +964,7 @@ export const FileViewer = React.memo(function FileViewer({
                     <button
                       type="button"
                       onClick={() => setWorkspaceExpanded((value) => !value)}
-                      className="mx-auto mt-1 block h-8 px-1 text-[12px] text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                      className="mx-auto mt-1 block h-8 cursor-pointer px-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
                     >
                       {workspaceExpanded ? "Show less" : "Show more"}
                     </button>
@@ -986,7 +989,7 @@ export const FileViewer = React.memo(function FileViewer({
           showCloseButton={false}
           initialFocus={closeRef}
           aria-label={`Preview ${previewName}`}
-          className="flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[24px] bg-[#141416] p-0 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[920px]"
+          className="flex max-h-[84vh] w-[90vw] max-w-[920px] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-lg ring-0 sm:max-w-[920px]"
         >
           {activePreview && (
             <>
@@ -1002,14 +1005,14 @@ export const FileViewer = React.memo(function FileViewer({
                       return (
                         <React.Fragment key={`${segment}-${index}`}>
                           {index > 0 && (
-                            <span className="text-[var(--ink-faint)]">/</span>
+                            <span className="text-muted-foreground/60">/</span>
                           )}
                           <span
                             className={cn(
                               "truncate",
                               isLast
-                                ? "font-medium text-[var(--ink)]"
-                                : "text-[var(--ink-muted)]"
+                                ? "font-medium text-foreground"
+                                : "text-muted-foreground"
                             )}
                           >
                             {segment}
@@ -1018,7 +1021,7 @@ export const FileViewer = React.memo(function FileViewer({
                       )
                     })}
                   </nav>
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--ink-muted)] tabular-nums">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground tabular-nums">
                     {activePreview.kind === "thread" ? (
                       <>
                         <span className={PILL}>{activePreview.file.kind}</span>
@@ -1032,7 +1035,7 @@ export const FileViewer = React.memo(function FileViewer({
                         <span>{formatFileSize(file.size)}</span>
                         {!file.binary && (
                           <>
-                            <span className="text-[var(--ink-faint)]">·</span>
+                            <span className="text-muted-foreground">·</span>
                             <span>
                               {file.lineCount} {file.lineCount === 1 ? "line" : "lines"}
                             </span>
@@ -1051,10 +1054,10 @@ export const FileViewer = React.memo(function FileViewer({
                         type="button"
                         onClick={handleCopyContent}
                         aria-label="Copy file content"
-                        className="gh-btn"
+                        className={ACTION_BTN}
                       >
                         {copied ? (
-                          <CheckIcon className="size-3.5 text-ok" />
+                          <CheckIcon className="size-3.5 text-emerald-500" />
                         ) : (
                           <CopyIcon className="size-3.5" />
                         )}
@@ -1066,7 +1069,7 @@ export const FileViewer = React.memo(function FileViewer({
                       href={activePreview.file.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="gh-btn"
+                      className={ACTION_BTN}
                     >
                       <ExternalLinkIcon className="size-3.5" />
                       Open
@@ -1078,7 +1081,7 @@ export const FileViewer = React.memo(function FileViewer({
                     onClick={closePreview}
                     aria-label="Close file preview"
                     title="Close"
-                    className="gh-icon-btn gh-icon-btn-round size-8"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     <XIcon className="size-4" />
                   </button>
@@ -1093,7 +1096,7 @@ export const FileViewer = React.memo(function FileViewer({
                 file.truncated && (
                   <div
                     role="status"
-                    className="mx-5 mb-2 flex shrink-0 items-center gap-1.5 rounded-[12px] bg-betelgeuse-soft px-3.5 py-2 text-[12px] text-betelgeuse"
+                    className="mx-5 mb-2 flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-500"
                   >
                     <AlertTriangleIcon className="size-3.5 shrink-0" />
                     <span>
@@ -1104,7 +1107,7 @@ export const FileViewer = React.memo(function FileViewer({
                 )}
 
               {/* Body: picture, loading, error, binary notice, or line-numbered code */}
-              <div className="min-h-0 flex-1 overflow-auto border-t border-[#232326]">
+              <div className="min-h-0 flex-1 overflow-auto border-t border-border">
                 {activePreview.kind === "thread" ? (
                   activePreview.file.kind === "Picture" ? (
                     <div className="grid min-h-[240px] place-items-center p-6">
@@ -1112,27 +1115,27 @@ export const FileViewer = React.memo(function FileViewer({
                       <img
                         src={activePreview.file.url}
                         alt={activePreview.file.name}
-                        className="max-h-[68vh] max-w-full rounded-[12px] object-contain"
+                        className="max-h-[68vh] max-w-full rounded-xl object-contain"
                       />
                     </div>
                   ) : (
                     <div className="flex flex-col items-center gap-2 p-10 text-center">
-                      <FileTextIcon className="size-6 text-[var(--ink-muted)]" />
-                      <p className="text-[13px] text-[var(--ink-muted)]">
+                      <FileTextIcon className="size-6 text-muted-foreground" />
+                      <p className="text-[13px] text-muted-foreground">
                         This file opens in a new tab.
                       </p>
                     </div>
                   )
                 ) : fileLoading ? (
                   <div className="grid place-items-center p-10">
-                    <Spinner className="text-[var(--ink-faint)]" />
+                    <Spinner className="text-muted-foreground" />
                   </div>
                 ) : fileError ? (
                   <div className="flex flex-col items-center gap-2 p-8 text-center">
-                    <p className="text-[12.5px] text-[var(--down)]">{fileError}</p>
+                    <p className="text-[12.5px] text-destructive">{fileError}</p>
                     <button
                       type="button"
-                      className="gh-btn"
+                      className={ACTION_BTN}
                       onClick={() => void refreshFile()}
                     >
                       Retry
@@ -1143,16 +1146,16 @@ export const FileViewer = React.memo(function FileViewer({
                     role="status"
                     className="flex flex-col items-center gap-1.5 p-10 text-center"
                   >
-                    <BinaryIcon className="size-6 text-[var(--ink-muted)]" />
-                    <p className="text-[13px] font-medium text-[var(--ink)]">
+                    <BinaryIcon className="size-6 text-muted-foreground" />
+                    <p className="text-[13px] font-medium text-foreground">
                       Binary file cannot be previewed
                     </p>
-                    <p className="font-mono text-[12px] text-[var(--ink-muted)]">
+                    <p className="font-mono text-[12px] text-muted-foreground">
                       {formatFileSize(file.size)}
                     </p>
                   </div>
                 ) : file && codeLines.length === 0 ? (
-                  <div className="p-10 text-center font-mono text-[12px] text-[var(--ink-faint)]">
+                  <div className="p-10 text-center font-mono text-[12px] text-muted-foreground">
                     {"// empty file"}
                   </div>
                 ) : file ? (
@@ -1163,11 +1166,11 @@ export const FileViewer = React.memo(function FileViewer({
                         return (
                           <div
                             key={index}
-                            className="flex px-3 transition-colors duration-100 hover:bg-[#1c1c1f]"
+                            className="flex px-3 transition-colors duration-100 hover:bg-muted/50"
                           >
                             <span
                               aria-hidden="true"
-                              className="w-12 shrink-0 pr-4 text-right text-[12px] text-[var(--ink-faint)] select-none"
+                              className="w-12 shrink-0 pr-4 text-right text-[12px] text-muted-foreground select-none"
                             >
                               {index + 1}
                             </span>

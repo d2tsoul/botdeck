@@ -252,11 +252,11 @@ describe("ImageViewer chrome", () => {
     return match?.[1] ?? match?.[2] ?? ""
   }
 
-  it("gives the toolbar a solid surface with a hairline under it", () => {
+  it("gives the toolbar a solid surface with a border under it", () => {
     const toolbar = classNameAfter('role="toolbar"')
-    expect(toolbar).toContain("bg-[var(--surface)]")
+    expect(toolbar).toContain("bg-card")
     expect(toolbar).toContain("border-b")
-    expect(toolbar).toContain("border-[var(--line)]")
+    expect(toolbar).toContain("border-border")
     expect(toolbar).not.toMatch(/bg-transparent|backdrop-blur|opacity-|\/\d+/)
   })
 
@@ -275,9 +275,9 @@ describe("ImageViewer chrome", () => {
 
   it("styles tool buttons with theme tokens", () => {
     const toolButton = /const TOOL_BUTTON =\s*"([^"]*)"/.exec(source)?.[1] ?? ""
-    expect(toolButton).toContain("text-[var(--ink-2)]")
-    expect(toolButton).toContain("hover:bg-[var(--fill)]")
-    expect(toolButton).toContain("hover:text-[var(--ink)]")
+    expect(toolButton).toContain("text-muted-foreground")
+    expect(toolButton).toContain("hover:bg-accent")
+    expect(toolButton).toContain("hover:text-foreground")
     expect(toolButton).toContain("disabled:opacity-35")
     expect(toolButton).toContain("disabled:hover:bg-transparent")
   })

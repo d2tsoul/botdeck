@@ -138,6 +138,12 @@ describe("ElevenLabs Flash v2.5 client", () => {
       "Plan Buy milk See docs"
     )
   })
+
+  it("supports Ukrainian in VOICE_LANGUAGES and speechLocale", () => {
+    expect(voice.VOICE_LANGUAGES.map((lang) => lang.id)).toContain("uk")
+    expect(voice.speechLocale("uk")).toBe("uk-UA")
+    expect(voice.speechLocale("auto", "uk-UA")).toBe("uk-UA")
+  })
 })
 
 describe("isGoodbyePhrase", () => {
@@ -152,6 +158,8 @@ describe("isGoodbyePhrase", () => {
     "Спасибо, до свидания, хорошего дня",
     "Заверши звонок, пожалуйста",
     "конец звонка",
+    "До побачення",
+    "Заверши дзвінок, будь ласка",
   ])("ends the call on %j", (text) => {
     expect(voice.isGoodbyePhrase(text)).toBe(true)
   })
@@ -291,6 +299,33 @@ describe("POST /api/voice/turn", () => {
     expect(seen!.prompt).toContain("User just said: Какая погода?")
   })
 
+  it("instructs the bot to reply in Ukrainian when language is uk", async () => {
+    const { agent, thread } = seed()
+    current.harness = { harness: "claude" }
+    let seen: { prompt: string; systemPrompt?: string | null } | null = null
+    current.run = (input) => {
+      seen = input
+      return {
+        text: "Привіт! Сьогодні сонячно.",
+        sessionId: null,
+        exitCode: 0,
+        error: null,
+        images: [],
+      }
+    }
+    const response = await turn(
+      post({
+        agentId: agent.id,
+        threadId: thread.id,
+        text: "Яка сьогодні погода?",
+        history: [],
+        language: "uk",
+      })
+    )
+    expect(response.status).toBe(200)
+    expect(seen!.systemPrompt).toContain("Відповідай українською.")
+  })
+
   it("explains when no harness is available", async () => {
     const { agent } = seed()
     const response = await turn(post({ agentId: agent.id, text: "hi", history: [] }))
@@ -396,33 +431,33 @@ describe("VoiceCallBar", () => {
     const out = render("listening")
     expect(out).toContain("fixed top-3 left-1/2 z-50")
     expect(out).toContain("h-16")
-    expect(out).toContain("bg-[#1A1A1D]")
-    expect(out).toContain("shadow-[0_0_0_1px_#2B2B2E,0_12px_32px_rgba(0,0,0,0.5)]")
+    expect(out).toContain("bg-popover")
+    expect(out).toContain("border-border")
     expect(out).toContain(
-      "radial-gradient(circle_at_34%_28%,#FFFFFF_0%,#E6E6E8_38%,#9A9AA0_100%)"
+      "radial-gradient(circle_at_34%_28%,var(--foreground)_0%,var(--muted-foreground)_100%)"
     )
     const order = ["Call settings", "Show chat", '"Mute"', "End call"].map((label) =>
       out.indexOf(label)
     )
     expect(order.every((i) => i > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(out).toContain("bg-[#F2F2F3] text-[#0E0E10]")
+    expect(out).toContain("bg-primary text-primary-foreground")
     expect(out.match(/data-bar=""/g)).toHaveLength(LEVEL_BAR_COUNT)
   })
 
-  it("Speaking: light bars between 8 and 30px", () => {
+  it("Speaking: foreground bars between 8 and 30px", () => {
     const out = render("speaking", [0, 1, 0.5])
     expect(out).toContain('data-state="speaking"')
     expect(out).toContain("Mira is speaking")
-    expect(out).toContain("background:#F2F2F3")
+    expect(out).toContain("background:var(--foreground)")
     expect(levelBarHeights("speaking", [0, 1, 0.5]).slice(0, 3)).toEqual([8, 30, 19])
     expect(out).toContain('aria-pressed="false"')
   })
 
-  it("Listening: grey bars between 4 and 14px", () => {
+  it("Listening: muted-foreground bars between 4 and 14px", () => {
     const out = render("listening", [1])
     expect(out).toContain('data-state="listening"')
-    expect(out).toContain("background:#9A9AA0")
+    expect(out).toContain("background:var(--muted-foreground)")
     expect(levelBarHeights("listening", [1, 0])).toEqual([14, ...Array(15).fill(4)])
   })
 
@@ -430,11 +465,11 @@ describe("VoiceCallBar", () => {
     const out = render("muted", [1, 1, 1])
     expect(out).toContain('data-state="muted"')
     expect(out).toContain("You are muted")
-    expect(out).toContain("background:#3D3D3F")
+    expect(out).toContain("background:var(--border)")
     expect(out).toContain("opacity-50")
     expect(out).toContain('aria-pressed="true"')
     expect(out).toContain('aria-label="Unmute"')
-    expect(out).toContain("bg-[#3D3D3F]")
+    expect(out).toContain("bg-accent")
     expect(levelBarHeights("muted", [1, 1, 1])).toEqual(Array(16).fill(4))
   })
 })

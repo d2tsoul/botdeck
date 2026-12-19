@@ -391,14 +391,14 @@ function Owner({ routine }: { routine: RoutineView }) {
 function Status({ routine }: { routine: RoutineView }) {
   if (routine.lastStatus === "running") {
     return (
-      <span className="flex items-center gap-1.5 text-rigel">
-        <span className="size-1.5 animate-pulse-dot rounded-full bg-rigel text-rigel" />
+      <span className="flex items-center gap-1.5 text-primary">
+        <span className="size-1.5 animate-pulse-dot rounded-full bg-primary text-primary" />
         running
       </span>
     )
   }
   if (!routine.lastRunAt && routine.lastStatus !== "skipped") {
-    return <span className="text-faint">not run yet</span>
+    return <span className="text-muted-foreground">not run yet</span>
   }
   const when = routine.lastRunAt
     ? `${formatDistanceToNowStrict(new Date(routine.lastRunAt))} ago`
@@ -418,11 +418,11 @@ function Status({ routine }: { routine: RoutineView }) {
 type Run = RoutineView["history"][number]
 
 const tones: Record<Run["status"], string> = {
-  running: "text-rigel",
-  ok: "text-ok",
+  running: "text-primary",
+  ok: "text-emerald-500",
   failed: "text-destructive",
   stopped: "text-muted-foreground",
-  skipped: "text-warn",
+  skipped: "text-amber-500",
 }
 
 function formatDuration(ms: number) {
@@ -436,7 +436,7 @@ function formatDuration(ms: number) {
 
 function RunCost({ cost }: { cost: Run["cost"] }) {
   if (!cost) return null
-  if (cost.free) return <span className="text-ok">free</span>
+  if (cost.free) return <span className="text-emerald-500">free</span>
   if (cost.usd === null) return <span title="This model's price isn't known">—</span>
   return <span>{formatUsd(cost.usd)}</span>
 }
@@ -449,7 +449,7 @@ function History({ routine }: { routine: RoutineView }) {
         <span>
           {runs} {runs === 1 ? "run" : "runs"}
         </span>
-        {skipped > 0 && <span className="text-warn">{skipped} skipped</span>}
+        {skipped > 0 && <span className="text-amber-500">{skipped} skipped</span>}
         {runs > 0 && <span>{formatUsd(usd)} in all</span>}
       </span>
       <ol className="flex flex-col gap-1.5">
@@ -477,7 +477,9 @@ function History({ routine }: { routine: RoutineView }) {
         ))}
       </ol>
       {runs + skipped > routine.history.length && (
-        <span className="text-faint">the latest {routine.history.length} are shown</span>
+        <span className="text-muted-foreground">
+          the latest {routine.history.length} are shown
+        </span>
       )}
     </div>
   )
@@ -506,7 +508,7 @@ function RoutineCard({ routine }: { routine: RoutineView }) {
   return (
     <Card
       className={cn(
-        "gap-3 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0",
+        "gap-3 rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0",
         !routine.enabled && "opacity-70"
       )}
     >
@@ -514,7 +516,7 @@ function RoutineCard({ routine }: { routine: RoutineView }) {
         <AlarmClockIcon
           className={cn(
             "mt-0.5 size-4 shrink-0",
-            routine.enabled ? "text-rigel" : "text-muted-foreground"
+            routine.enabled ? "text-primary" : "text-muted-foreground"
           )}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -712,7 +714,7 @@ export function RoutinesView({ routines }: { routines: RoutineView[] }) {
                     onClick={() => fromTemplate(template)}
                   />
                 }
-                className="gap-1.5 rounded-xl border bg-surface/50 p-3.5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
+                className="gap-1.5 rounded-xl border bg-card p-3.5 text-left text-[13px] text-inherit ring-0 transition-colors hover:border-input hover:bg-accent/30 disabled:pointer-events-none disabled:opacity-50"
               >
                 <span className="flex items-center gap-2 text-[13.5px] font-medium">
                   {preset && (

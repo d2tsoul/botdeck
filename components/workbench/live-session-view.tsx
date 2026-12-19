@@ -18,6 +18,7 @@ import {
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Collapsible,
   CollapsibleContent,
@@ -130,25 +131,25 @@ function formatStepTime(iso: string | null): string {
 
 function WorkflowSummaryCard({ workflow }: { workflow: AgyWorkflowInfo }) {
   return (
-    <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)]/70 p-3">
+    <div className="rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Badge variant="secondary" className="h-5 rounded-full px-2 text-[11px]">
               Workflow
             </Badge>
-            <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+            <span className="font-mono text-[11px] text-muted-foreground">
               {workflow.taskId}
             </span>
           </div>
           {workflow.title && (
-            <p className="mt-1.5 text-[13px] font-medium text-[var(--ink)]">
+            <p className="mt-1.5 text-[13px] font-medium text-foreground">
               {workflow.title}
             </p>
           )}
         </div>
         {workflow.phase && (
-          <span className="rounded-full bg-[var(--fill-active)] px-2.5 py-0.5 text-[11.5px] text-[var(--ink-muted)]">
+          <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11.5px] text-muted-foreground">
             {workflow.phase}
           </span>
         )}
@@ -158,18 +159,18 @@ function WorkflowSummaryCard({ workflow }: { workflow: AgyWorkflowInfo }) {
           {workflow.agents.map((agent) => (
             <span
               key={agent.conversationId}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--line)] bg-background/60 px-2.5 py-0.5 text-[11.5px] text-[var(--ink-muted)]"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background/60 px-2.5 py-0.5 text-[11.5px] text-muted-foreground"
             >
               {agent.status === "running" ? (
                 <Spinner className="size-3 shrink-0" />
               ) : agent.status === "failed" ? (
-                <AlertCircleIcon className="size-3 shrink-0 text-[var(--down)]" />
+                <AlertCircleIcon className="size-3 shrink-0 text-destructive" />
               ) : (
-                <CheckIcon className="size-3 shrink-0 text-emerald-400" />
+                <CheckIcon className="size-3 shrink-0 text-emerald-500" />
               )}
               <span className="truncate">{agent.role}</span>
               {agent.model && (
-                <span className="shrink-0 text-[10.5px] text-[var(--ink-faint)]">
+                <span className="shrink-0 text-[10.5px] text-muted-foreground/80">
                   · {agent.model}
                 </span>
               )}
@@ -198,12 +199,12 @@ function ExpandableBlock({
 }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="group">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[12px] text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
         <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />
         <span className="shrink-0">{icon}</span>
         <span className="truncate font-medium">{label}</span>
         {meta && (
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+          <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
             {meta}
           </span>
         )}
@@ -211,7 +212,7 @@ function ExpandableBlock({
       <CollapsibleContent className="mt-1 px-2">
         <pre
           className={cn(
-            "max-h-72 overflow-auto rounded-[10px] border border-[var(--line)] bg-[var(--surface)]/60 p-2.5 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-[var(--ink-muted)]",
+            "max-h-72 overflow-auto rounded-lg border border-border bg-muted/50 p-2.5 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-muted-foreground",
             mono && "font-mono text-[11.5px]"
           )}
         >
@@ -249,14 +250,14 @@ function StepCard({ step }: { step: AgySessionStep }) {
     <div
       data-testid="live-session-step"
       data-step-index={step.stepIndex}
-      className="flex flex-col gap-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)]/40 px-3 py-2.5"
+      className="flex flex-col gap-1.5 rounded-xl border border-border bg-card/60 px-3 py-2.5"
     >
-      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-faint)]">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-mono tabular-nums">#{step.stepIndex}</span>
           {step.type && <span className="truncate">{step.type}</span>}
           {step.model && (
-            <span className="truncate text-[var(--ink-faint)]">· {step.model}</span>
+            <span className="truncate text-muted-foreground">· {step.model}</span>
           )}
           {step.exitCode !== null && (
             <Badge
@@ -284,14 +285,14 @@ function StepCard({ step }: { step: AgySessionStep }) {
           {step.toolCalls.map((call, idx) => (
             <div
               key={`${step.stepIndex}-${call.name}-${idx}`}
-              className="flex min-w-0 items-start gap-2 rounded-[8px] bg-background/50 px-2.5 py-1.5 text-[12px]"
+              className="flex min-w-0 items-start gap-2 rounded-lg bg-muted/60 px-2.5 py-1.5 text-[12px]"
             >
-              <WrenchIcon className="mt-0.5 size-3.5 shrink-0 text-[var(--ink-muted)]" />
-              <span className="shrink-0 font-medium text-[var(--ink)]">
+              <WrenchIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 font-medium text-foreground">
                 {humanizeAgyToolName(call.name)}
               </span>
               {call.summary && (
-                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--ink-muted)]">
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
                   {call.summary}
                 </span>
               )}
@@ -301,7 +302,7 @@ function StepCard({ step }: { step: AgySessionStep }) {
       )}
 
       {step.content && isResponse && (
-        <div className="text-[13px] leading-relaxed break-words whitespace-pre-wrap text-[var(--ink)]">
+        <div className="text-[13px] leading-relaxed break-words whitespace-pre-wrap text-foreground">
           {step.content}
         </div>
       )}
@@ -519,7 +520,7 @@ export function LiveSessionView({
 
   if (loading) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-[var(--ink-muted)]">
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
         <Spinner className="size-5" />
         <span>Connecting to live session…</span>
       </div>
@@ -533,14 +534,10 @@ export function LiveSessionView({
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </div>
-        <button
-          type="button"
-          onClick={onReturnToMain}
-          className="gh-btn inline-flex items-center gap-1.5"
-        >
+        <Button type="button" variant="secondary" onClick={onReturnToMain}>
           <ArrowLeftIcon className="size-3.5" />
           Return to chat
-        </button>
+        </Button>
       </div>
     )
   }
@@ -552,7 +549,7 @@ export function LiveSessionView({
           {workflow && <WorkflowSummaryCard workflow={workflow} />}
 
           {steps.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-[13px] text-[var(--ink-faint)]">
+            <div className="flex flex-col items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
               {status === "working" ? (
                 <>
                   <Spinner className="size-4" />
@@ -567,7 +564,7 @@ export function LiveSessionView({
           )}
 
           {status === "working" && (
-            <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-[var(--ink-faint)]">
+            <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-muted-foreground">
               <Spinner className="size-3.5" />
               <span>{phase ? `Running · ${phase}` : "Live updates active…"}</span>
             </div>
@@ -576,26 +573,27 @@ export function LiveSessionView({
           {status !== "working" && (
             <div
               data-testid="live-session-finished-banner"
-              className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-[13px]"
+              className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-[13px]"
             >
-              <span className="flex items-center gap-2 text-[var(--ink-muted)]">
+              <span className="flex items-center gap-2 text-muted-foreground">
                 {status === "failed" ? (
-                  <AlertCircleIcon className="size-4 text-[var(--down)]" />
+                  <AlertCircleIcon className="size-4 text-destructive" />
                 ) : (
-                  <CheckIcon className="size-4 text-emerald-400" />
+                  <CheckIcon className="size-4 text-emerald-500" />
                 )}
                 {status === "failed"
                   ? "This session ended with an error."
                   : "This session finished."}
               </span>
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={onReturnToMain}
-                className="gh-btn inline-flex items-center gap-1.5"
               >
                 <ArrowLeftIcon className="size-3.5" />
                 Return to chat
-              </button>
+              </Button>
             </div>
           )}
         </ConversationContent>

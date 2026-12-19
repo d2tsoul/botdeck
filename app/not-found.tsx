@@ -18,7 +18,7 @@ export default function NotFound() {
         </div>
         <Link
           href="/"
-          className="rounded-md border bg-surface px-3 py-1.5 font-mono text-[12px] transition-colors hover:border-input"
+          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-[12px] text-foreground transition-colors hover:bg-accent"
         >
           ← back to overview
         </Link>

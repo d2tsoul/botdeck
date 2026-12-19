@@ -239,7 +239,7 @@ function Details({ part }: { part: ToolPart }) {
       return (
         <div className="flex flex-col gap-2">
           <div className="flex items-start rounded-md border bg-background/70">
-            <span className="py-2 pl-3 font-mono text-[11.5px] leading-relaxed text-rigel select-none">
+            <span className="py-2 pl-3 font-mono text-[11.5px] leading-relaxed text-primary select-none">
               $
             </span>
             <ToolCode
@@ -268,7 +268,7 @@ function Details({ part }: { part: ToolPart }) {
               <div
                 className={cn(
                   "px-3 pb-2 font-mono text-[11.5px] leading-relaxed",
-                  output.exitCode === 0 ? "text-ok" : "text-destructive"
+                  output.exitCode === 0 ? "text-emerald-500" : "text-destructive"
                 )}
               >
                 exit {String(output.exitCode)}
@@ -290,7 +290,7 @@ function Details({ part }: { part: ToolPart }) {
           {(output.entries as { name: string; dir: boolean; size: number }[]).map(
             (entry) => (
               <div key={entry.name} className="flex gap-3">
-                <span className={entry.dir ? "text-rigel" : undefined}>
+                <span className={entry.dir ? "text-primary" : undefined}>
                   {entry.name}
                   {entry.dir ? "/" : ""}
                 </span>
@@ -345,7 +345,7 @@ function Details({ part }: { part: ToolPart }) {
                   href={result.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[13px] font-medium text-rigel hover:underline"
+                  className="text-[13px] font-medium text-primary hover:underline"
                 >
                   {result.title}
                 </a>
@@ -369,7 +369,7 @@ function Details({ part }: { part: ToolPart }) {
             href={str(output.url)}
             target="_blank"
             rel="noreferrer"
-            className="text-[13px] font-medium text-rigel hover:underline"
+            className="text-[13px] font-medium text-primary hover:underline"
           >
             {str(output.title) || str(output.url)}
           </a>
@@ -382,7 +382,7 @@ function Details({ part }: { part: ToolPart }) {
       return (
         <div className="flex flex-col gap-1.5 text-[13px]">
           {output && (
-            <span className="font-mono text-[11px] text-rigel">
+            <span className="font-mono text-[11px] text-primary">
               {str(output.when)}
               {output.nextRun ? ` · next ${str(output.nextRun)}` : ""}
             </span>
@@ -447,7 +447,7 @@ function Details({ part }: { part: ToolPart }) {
                 {str(issue.identifier)}
               </span>
               <span className="min-w-0 truncate">{str(issue.title)}</span>
-              <span className="ml-auto shrink-0 font-mono text-[11px] text-faint">
+              <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">
                 {str(issue.status)}
               </span>
             </li>
@@ -495,8 +495,8 @@ function TakeoverRequest({ part }: { part: ToolPart }) {
   const { available, active, start } = useTakeover()
   const reason = String((part.input as { reason?: string } | undefined)?.reason ?? "")
   return (
-    <div className="my-1 flex flex-col gap-2.5 rounded-lg border border-betelgeuse/30 bg-betelgeuse-soft p-3.5">
-      <span className="flex items-center gap-1.5 font-mono text-[11px] text-betelgeuse">
+    <div className="my-1 flex flex-col gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5">
+      <span className="flex items-center gap-1.5 font-mono text-[11px] text-amber-500">
         <HandIcon className="size-3.5" />
         needs you at the screen
       </span>
@@ -596,19 +596,19 @@ export function ToolCall({
       >
         <span className="grid size-4 shrink-0 place-items-center">
           {running ? (
-            <Loader size={12} className="size-3 text-rigel" />
+            <Loader size={12} className="size-3 text-primary" />
           ) : interrupted ? (
-            <CircleSlashIcon className="size-3.5 text-faint" />
+            <CircleSlashIcon className="size-3.5 text-muted-foreground" />
           ) : failed ? (
             <XIcon className="size-3.5 text-destructive" />
           ) : (
-            <CheckIcon className="size-3.5 text-ok" />
+            <CheckIcon className="size-3.5 text-emerald-500" />
           )}
         </span>
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className={cn("shrink-0", running && "shimmer-text")}>{meta.label}</span>
         <span className="min-w-0 truncate text-muted-foreground">{summary}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2 pl-2 text-faint">
+        <span className="ml-auto flex shrink-0 items-center gap-2 pl-2 text-muted-foreground">
           {interrupted ? "interrupted" : time}
           <ChevronRightIcon className="size-3.5 transition-transform group-data-open/tool:rotate-90" />
         </span>

@@ -13,7 +13,7 @@ export const WHISPER_SAMPLE_RATE = 16_000
 // Ten minutes of 16 kHz audio
 export const MAX_WHISPER_SAMPLES = 10 * 60 * WHISPER_SAMPLE_RATE
 
-export type WhisperLanguage = "auto" | "ru" | "en"
+export type WhisperLanguage = "auto" | "ru" | "uk" | "en"
 
 export type WhisperStatus = {
   state: "idle" | "downloading" | "loading" | "ready" | "error"
@@ -21,20 +21,22 @@ export type WhisperStatus = {
   file: string | null
   model: string
   error: string | null
+  provider?: "local" | "groq" | "openai"
 }
 
 const LANGUAGE_NAMES: Record<WhisperLanguage, string | undefined> = {
   auto: undefined,
   ru: "russian",
+  uk: "ukrainian",
   en: "english",
 }
 
 export function isWhisperLanguage(value: unknown): value is WhisperLanguage {
-  return value === "auto" || value === "ru" || value === "en"
+  return value === "auto" || value === "ru" || value === "uk" || value === "en"
 }
 
-// Whisper's own name for the language; undefined lets it detect Russian or
-// English by itself
+// Whisper's own name for the language; undefined lets it detect Ukrainian,
+// Russian or English by itself
 export function whisperLanguageParam(lang: WhisperLanguage): string | undefined {
   return LANGUAGE_NAMES[lang]
 }

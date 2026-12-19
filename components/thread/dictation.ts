@@ -4,10 +4,11 @@ import * as React from "react"
 
 import type { WhisperLanguage, WhisperStatus } from "@/lib/voice/whisper"
 
-// Voice typing through Ghost's own Whisper medium, running on this computer:
-// the microphone is recorded with WebAudio, resampled to 16 kHz mono PCM and
-// transcribed by /api/voice/whisper. No browser speech service is involved,
-// so it works the same in Electron, and in Russian as well as English.
+// Voice typing through Ghost's transcription backend (local Whisper medium
+// or configured Cloud STT): the microphone is recorded with WebAudio,
+// resampled to 16 kHz mono PCM and transcribed by /api/voice/whisper. No
+// browser speech service is involved, so it works the same in Electron, and
+// in Ukrainian, Russian and English.
 
 const WHISPER_RATE = 16_000
 const STATUS_POLL_MS = 2_000
@@ -105,16 +106,19 @@ export async function prepareWhisper({
   }
 }
 
-// Transcribes 16 kHz PCM locally. Throws a readable error while the model is
-// still downloading instead of waiting for it; a model that's only loading
-// from disk is awaited by the server.
+// Transcribes 16 kHz PCM via /api/voice/whisper (Cloud STT or local Whisper).
+// Throws a readable error while the local model is still downloading instead
+// of waiting for it; a model that's only loading from disk is awaited by the
+// server. When language is omitted, the server uses the saved Voice Settings
+// language (defaulting to auto).
 export async function transcribeWithWhisper(
   pcm: Float32Array,
-  language: WhisperLanguage = "auto"
+  language?: WhisperLanguage
 ): Promise<string> {
   const status = await fetchWhisperStatus()
   if (status?.state === "downloading") throw new Error(voiceReadyLabel(status))
-  const response = await fetch(`/api/voice/whisper?language=${language}`, {
+  const query = language ? `?language=${language}` : ""
+  const response = await fetch(`/api/voice/whisper${query}`, {
     method: "POST",
     headers: { "content-type": "application/octet-stream" },
     body: new Blob([pcm.buffer as ArrayBuffer]),
@@ -241,21 +245,23 @@ type Recording = {
 export function useDictation({
   onText,
   onProblem,
+  language,
 }: {
   // The transcribed text, and the words still being heard (always empty:
   // Whisper answers once recording stops)
   onText: (final: string, interim: string) => void
   onProblem: (message: string) => void
+  language?: WhisperLanguage
 }) {
   const [state, setState] = React.useState<DictationState>("idle")
   const [whisperStatus, setWhisperStatus] = React.useState<WhisperStatus | null>(null)
   const recording = React.useRef<Recording | null>(null)
   const prepareAbort = React.useRef<AbortController | null>(null)
   const startId = React.useRef(0)
-  const handlers = React.useRef({ onText, onProblem })
+  const handlers = React.useRef({ onText, onProblem, language })
   React.useEffect(() => {
-    handlers.current = { onText, onProblem }
-  }, [onText, onProblem])
+    handlers.current = { onText, onProblem, language }
+  }, [onText, onProblem, language])
 
   const release = React.useCallback(() => {
     const current = recording.current
@@ -354,7 +360,7 @@ export function useDictation({
     if (pcm.length === 0) return setState("idle")
     setState("transcribing")
     try {
-      const text = await transcribeWithWhisper(pcm, "auto")
+      const text = await transcribeWithWhisper(pcm, handlers.current.language)
       if (text) handlers.current.onText(text, "")
     } catch (error) {
       handlers.current.onProblem(

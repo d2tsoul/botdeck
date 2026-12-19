@@ -111,7 +111,7 @@ function SquadForm({ squad }: { squad?: NavSquad }) {
               <Field data-invalid={fieldState.invalid}>
                 <div className="flex items-baseline justify-between">
                   <FieldLabel>Members</FieldLabel>
-                  <span className="font-mono text-[10.5px] text-faint">
+                  <span className="font-mono text-[10.5px] text-muted-foreground">
                     {field.value.length} selected · order = who answers first
                   </span>
                 </div>
@@ -157,7 +157,7 @@ function SquadForm({ squad }: { squad?: NavSquad }) {
                             </span>
                           </span>
                           {checked && (
-                            <span className="font-mono text-[10.5px] text-rigel">
+                            <span className="font-mono text-[10.5px] text-primary">
                               #{position + 1}
                             </span>
                           )}

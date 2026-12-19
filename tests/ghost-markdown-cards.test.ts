@@ -96,8 +96,7 @@ describe("GhostTableCard", () => {
     )
     expect(TABLE_CARD_CLASS).toContain("max-w-[540px]")
     expect(out).toContain("tabular-nums")
-    expect(out).toContain("border-[#2B2B2E]")
-    expect(out).toContain("border-[#222226]")
+    expect(out).toContain("border-border")
     expect(out).toContain('aria-label="Copy table"')
     expect(out).toContain('aria-label="Download table"')
     expect(out).toContain('aria-label="Expand table"')
@@ -150,20 +149,20 @@ describe("GhostTableCard", () => {
 })
 
 describe("message text size", () => {
-  const TOKEN = "text-[length:var(--message-text)]"
+  const SIZE = "text-[15px]"
   const FIXED_SIZES = ["text-[12px]", "text-[13px]", "text-[14px]"]
 
-  it("sizes table cells and headers with the message text token", () => {
+  it("sizes table cells and headers with consistent 15px message text", () => {
     for (const cls of [TABLE_CLASS, TH_CLASS]) {
-      expect(cls).toContain(TOKEN)
+      expect(cls).toContain(SIZE)
       for (const size of FIXED_SIZES) expect(cls).not.toContain(size)
     }
     expect(TABLE_CLASS).toContain("tabular-nums")
-    expect(TH_CLASS).toContain("text-[#9A9AA0]")
+    expect(TH_CLASS).toContain("text-muted-foreground")
     expect(TH_CLASS).toContain("font-normal")
   })
 
-  it("renders table and code cards with no fixed text sizes", () => {
+  it("renders table and code cards with consistent message text sizing", () => {
     const table = md(PRICE_TABLE)
     const direct = html(
       React.createElement(
@@ -180,12 +179,10 @@ describe("message text size", () => {
       React.createElement(GhostCodeCard, { code: "x = 1", language: "ts" })
     )
     for (const out of [table, direct, code]) {
-      expect(out).toContain(TOKEN)
+      expect(out).toContain(SIZE)
       for (const size of FIXED_SIZES) expect(out).not.toContain(size)
     }
-    expect(code).toContain(
-      `font-mono ${TOKEN} leading-[var(--message-leading)] text-[#ADBAC7]`
-    )
+    expect(code).toContain(`font-mono ${SIZE} leading-[1.6] text-foreground`)
   })
 
   it("keeps every .prose-xiryn rule at the message text size, headings bold", () => {
@@ -201,12 +198,12 @@ describe("message text size", () => {
       expect(prose).not.toContain(size)
     }
     expect(css).toMatch(
-      /\.prose-xiryn \{\n {2}@apply text-\[length:var\(--message-text\)\] leading-\[var\(--message-leading\)\]/
+      /\.prose-xiryn \{\n {2}@apply text-\[15px\] leading-\[1\.6\] text-foreground;/
     )
     expect(css).toMatch(
       /\.prose-xiryn :where\(h1, h2, h3, h4\) \{\n {2}@apply font-semibold/
     )
-    expect(css).toMatch(/font-mono text-\[1em\]/)
+    expect(css).toMatch(/font-mono text-\[0\.92em\]/)
   })
 })
 
@@ -251,9 +248,7 @@ describe("GhostCodeCard", () => {
     expect(out).toContain('aria-label="Copy code"')
     expect(out).toContain('aria-label="Expand code"')
     expect(out).toContain("npm run build")
-    expect(out).toContain(
-      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
-    )
+    expect(out).toContain("text-[15px] leading-[1.6]")
     expect(out).not.toContain('data-streamdown="code-block"')
   })
 
@@ -263,10 +258,10 @@ describe("GhostCodeCard", () => {
     expect(out).toContain("x = 1")
   })
 
-  it("keeps inline code inline with Ghost styling", () => {
+  it("keeps inline code inline with shadcn muted styling", () => {
     const out = md("Use `npm test` here.")
     expect(out).not.toContain("data-ghost-card")
-    expect(out).toContain("bg-[#222226]")
+    expect(out).toContain("bg-muted")
     expect(out).toContain("npm test")
   })
 })
@@ -290,8 +285,8 @@ describe("MetricCard", () => {
     expect(out).not.toContain("rounded-[20px]")
     expect(out).not.toContain("bg-[#1A1A1D]")
     expect(out).toContain("tabular-nums")
-    expect(out).toContain("text-[#34D17A]")
-    expect(out).toContain("text-[#FF7A4D]")
+    expect(out).toContain("text-emerald-500")
+    expect(out).toContain("text-destructive")
     expect(out).toContain("$12.4k")
   })
 
@@ -364,29 +359,25 @@ describe("splitRichAssistantText", () => {
 })
 
 describe("bot prose bubble", () => {
-  it("shares the message bubble shape on --fill-strong", () => {
+  it("shares the message bubble shape on shadcn bg-card", () => {
     expect(BOT_MESSAGE_BUBBLE_CLASS).toContain(MESSAGE_BUBBLE_CLASS)
-    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("bg-[var(--fill-strong)]")
-    expect(BOT_MESSAGE_BUBBLE_CLASS).not.toMatch(/\bborder\b/)
+    expect(BOT_MESSAGE_BUBBLE_CLASS).toContain("bg-card")
     // The prose inside adds no second background or padding
-    expect(BOT_BUBBLE_CLASS).toContain("leading-[var(--message-leading)]")
-    expect(BOT_BUBBLE_CLASS).toContain("text-[#F2F2F3]")
+    expect(BOT_BUBBLE_CLASS).toContain("leading-[1.6]")
+    expect(BOT_BUBBLE_CLASS).toContain("text-foreground")
     expect(BOT_BUBBLE_CLASS).not.toMatch(/\bbg-|\bborder\b|rounded|px-4|py-3/)
   })
 
-  it("uses the message text tokens on price-card fallback with no fixed 15px text", () => {
+  it("uses consistent 15px message text on price-card fallback", () => {
     const priceCard = read("components/ghost/price-card.tsx")
-    expect(priceCard).not.toContain("text-[15px]")
-    expect(priceCard).toContain(
-      "text-[length:var(--message-text)] leading-[var(--message-leading)]"
-    )
+    expect(priceCard).toContain("text-[15px] leading-[1.6]")
   })
 
-  it("styles prose links, inline code and quotes without blue chrome", () => {
+  it("styles prose links, inline code and quotes with shadcn tokens and no blue chrome", () => {
     const css = read("app/globals.css")
-    expect(css).toContain("decoration-[#8F8F91]/60")
-    expect(css).toContain("rounded-[6px] bg-[#222226] px-[0.38em] py-[0.12em]")
-    expect(css).toContain("border-l-2 border-[#2B2B2E] pl-3.5 text-[#C8C8CC]")
+    expect(css).toContain("decoration-muted-foreground/60")
+    expect(css).toContain("rounded-md bg-muted px-[0.38em] py-[0.12em]")
+    expect(css).toContain("border-l-2 border-border pl-3.5 text-muted-foreground")
     expect(css).not.toContain("text-rigel underline")
   })
 })
@@ -417,7 +408,7 @@ describe("Ghost lists", () => {
   it("sets counter-reset from the start prop on ordered lists", () => {
     const out = md("3. third\n4. fourth")
     expect(out).toContain('start="3"')
-    expect(out).toContain("counter-reset:ghost-list 2")
+    expect(out).toContain("counter-reset:prose-list 2")
 
     const direct = html(
       React.createElement(
@@ -427,7 +418,7 @@ describe("Ghost lists", () => {
       )
     )
     expect(direct).toContain('start="5"')
-    expect(direct).toContain("counter-reset:ghost-list 4")
+    expect(direct).toContain("counter-reset:prose-list 4")
 
     const plainUl = html(
       React.createElement(GhostUl, null, React.createElement(GhostLi, null, "item"))
@@ -440,16 +431,16 @@ describe("Ghost lists", () => {
     expect(out).toContain("<li><strong>Lead:</strong> text</li>")
   })
 
-  it("scopes marker-free list, counter, muted number, hairline divider and nesting rules to .prose-xiryn", () => {
+  it("scopes marker-free list, counter, muted number, border divider and nesting rules to .prose-xiryn", () => {
     const css = read("app/globals.css")
     expect(css).toContain(".prose-xiryn :where(ul, ol)")
     expect(css).toContain("list-style: none;")
     expect(css).toContain("padding-left: 0;")
     expect(css).toContain(".prose-xiryn :where(li) + :where(li)")
-    expect(css).toContain("border-top: 1px solid var(--hairline);")
+    expect(css).toContain("border-top: 1px solid var(--border);")
     expect(css).toContain(".prose-xiryn :where(ol > li)::before")
-    expect(css).toContain("content: counter(ghost-list);")
-    expect(css).toContain("color: var(--ink-muted);")
+    expect(css).toContain("content: counter(prose-list);")
+    expect(css).toContain("color: var(--muted-foreground);")
     expect(css).toContain("font-variant-numeric: tabular-nums;")
     expect(css).toContain(".prose-xiryn :where(li) :where(ul, ol)")
     expect(css).toContain(".prose-xiryn :where(li > p)")

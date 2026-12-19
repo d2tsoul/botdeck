@@ -14,12 +14,12 @@ export function MobileNav() {
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 bg-[var(--sidebar)] px-3 md:hidden">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-sidebar-border bg-sidebar px-3 text-sidebar-foreground md:hidden">
         <button
           type="button"
           aria-label="Open navigation"
           onClick={() => setMobileNavOpen(true)}
-          className="-ml-1 grid size-8 place-items-center rounded-[var(--radius-sm)] text-[var(--ink-muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+          className="-ml-1 grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <MenuIcon className="size-4" />
         </button>

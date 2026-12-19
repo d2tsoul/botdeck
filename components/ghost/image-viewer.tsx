@@ -101,7 +101,7 @@ export function useImageViewer(images: readonly ViewerImage[]) {
 }
 
 const TOOL_BUTTON =
-  "grid h-8 min-w-8 place-items-center rounded-full px-2 text-[13px] text-[var(--ink-2)] hover:bg-[var(--fill)] hover:text-[var(--ink)] disabled:opacity-35 disabled:hover:bg-transparent"
+  "grid h-8 min-w-8 cursor-pointer place-items-center rounded-full px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-35 disabled:hover:bg-transparent"
 
 export function ImageViewer({
   images,
@@ -277,12 +277,12 @@ export function ImageViewer({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPortal>
-        <DialogOverlay className="bg-[var(--ground)] supports-backdrop-filter:backdrop-blur-none" />
+        <DialogOverlay className="bg-background supports-backdrop-filter:backdrop-blur-none" />
         <DialogPrimitive.Popup
           data-testid="image-viewer"
           finalFocus={finalFocus}
           onKeyDown={onKeyDown}
-          className="fixed inset-0 z-50 flex flex-col bg-[var(--ground)] outline-none"
+          className="fixed inset-0 z-50 flex flex-col bg-background text-foreground outline-none"
         >
           <DialogPrimitive.Title className="sr-only">
             {image.alt || image.name || "Picture"}
@@ -290,7 +290,7 @@ export function ImageViewer({
           <div
             role="toolbar"
             aria-label="Picture"
-            className="relative z-10 flex h-14 shrink-0 items-center justify-center gap-1 border-b border-[var(--line)] bg-[var(--surface)] px-3"
+            className="relative z-10 flex h-14 shrink-0 items-center justify-center gap-1 border-b border-border bg-card px-3"
           >
             {many && (
               <>
@@ -304,7 +304,7 @@ export function ImageViewer({
                 >
                   <ChevronLeftIcon className="size-4" />
                 </button>
-                <span className="px-1 text-[12px] text-[var(--ink-muted)] tabular-nums">
+                <span className="px-1 text-[12px] text-muted-foreground tabular-nums">
                   {index + 1} / {images.length}
                 </span>
                 <button
@@ -317,7 +317,7 @@ export function ImageViewer({
                 >
                   <ChevronRightIcon className="size-4" />
                 </button>
-                <span className="mx-1 h-5 w-px bg-[var(--track)]" />
+                <span className="mx-1 h-5 w-px bg-border" />
               </>
             )}
             <button
@@ -333,7 +333,7 @@ export function ImageViewer({
             <span
               data-testid="image-viewer-zoom"
               aria-live="polite"
-              className="w-12 text-center text-[12px] text-[var(--ink-2)] tabular-nums"
+              className="w-12 text-center text-[12px] text-foreground tabular-nums"
             >
               {view ? zoomPercent(view.scale) : ""}
             </span>
@@ -355,7 +355,7 @@ export function ImageViewer({
             >
               Fit
             </button>
-            <span className="mx-1 h-5 w-px bg-[var(--track)]" />
+            <span className="mx-1 h-5 w-px bg-border" />
             <button
               type="button"
               aria-label="Copy picture"

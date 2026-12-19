@@ -144,14 +144,14 @@ const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), "
 describe("sidebar Update button", () => {
   const sidebar = read("components/workspace/sidebar.tsx")
 
-  it("styles the expanded button as a prominent blue button that installs the update", () => {
+  it("styles the expanded button as a prominent primary button that installs the update", () => {
     const start = sidebar.indexOf('data-slot="sidebar-update"')
     expect(start).toBeGreaterThan(-1)
     const button = sidebar.slice(start, sidebar.indexOf("</button>", start))
-    expect(button).toContain("bg-[#2563EB]")
-    expect(button).toContain("text-white")
-    expect(button).toContain("hover:bg-[#1D4ED8]")
-    expect(button).toContain("active:bg-[#1E40AF]")
+    expect(button).toContain("bg-primary")
+    expect(button).toContain("text-primary-foreground")
+    expect(button).toContain("hover:bg-primary/90")
+    expect(button).toContain("active:bg-primary/80")
     expect(button).toContain("w-full")
     expect(button).toContain("updateButtonLabel(progress)")
     expect(sidebar).toContain(
@@ -160,13 +160,13 @@ describe("sidebar Update button", () => {
     expect(sidebar).toContain("update.releaseUrl ?? UPDATE_GUIDE_URL")
   })
 
-  it("shows a blue update button in the collapsed rail too", () => {
+  it("shows a primary update button in the collapsed rail too", () => {
     const start = sidebar.indexOf('data-slot="sidebar-update-rail"')
     expect(start).toBeGreaterThan(-1)
     const button = sidebar.slice(start, sidebar.indexOf("</button>", start))
-    expect(button).toContain("bg-[#2563EB]")
-    expect(button).toContain("text-white")
-    expect(button).toContain("hover:bg-[#1D4ED8]")
+    expect(button).toContain("bg-primary")
+    expect(button).toContain("text-primary-foreground")
+    expect(button).toContain("hover:bg-primary/90")
     expect(sidebar).toContain(
       "<UpdateButton update={update} installer={updateInstaller} rail />"
     )

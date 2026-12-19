@@ -51,6 +51,7 @@ const {
   GHOST_LANGUAGES,
   GHOST_SHORTCUTS,
   SETTINGS_SECTIONS,
+  STT_PROVIDER_OPTIONS,
   VOICE_OPTIONS,
 } = await import("@/components/settings/settings-form")
 
@@ -61,6 +62,8 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 const ISOLATED_ENV = [
   "OPENROUTER_API_KEY",
   "ELEVENLABS_API_KEY",
+  "GROQ_API_KEY",
+  "OPENAI_API_KEY",
   "SPOTIFY_CLIENT_ID",
 ] as const
 let savedEnv: Partial<Record<(typeof ISOLATED_ENV)[number], string>> = {}
@@ -113,8 +116,8 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("Compact the context automatically")
     expect(form).toContain("<CodingAgentsSection")
     expect(codingAgents).toContain("Coding agents")
-    expect(codingAgents).toContain("bg-[#2563EB]")
-    expect(codingAgents).toContain("hover:bg-[#1D4ED8]")
+    expect(codingAgents).toContain("bg-primary")
+    expect(codingAgents).toContain("hover:bg-primary/90")
     expect(form).toContain("Spotify")
     expect(form).toContain("Clear all threads")
     expect(form).toContain("clearAllThreads")
@@ -144,13 +147,13 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("OpenRouter API key")
   })
 
-  it("uses Ghost 232px #141416 left nav, 680px right column, and zero blue accents", () => {
+  it("uses shadcn 232px sidebar nav, 680px right column, and zero blue accents", () => {
     expect(form).toContain("w-[232px]")
-    expect(form).toContain("bg-[#141416]")
+    expect(form).toContain("bg-sidebar")
     expect(form).toContain("max-w-[680px]")
-    expect(form).toContain("rounded-[16px]")
-    expect(form).toContain("bg-[#1A1A1D]")
-    expect(form).toContain("h-[22px] w-[36px]")
+    expect(form).toContain("rounded-2xl")
+    expect(form).toContain("bg-card")
+    expect(form).toContain("<Switch")
     expect(form).not.toMatch(/sky-|blue-|indigo-|cyan-/)
   })
 
@@ -169,7 +172,13 @@ describe("Ghost Settings structure & design rules", () => {
       "Male · English",
       "Male · Russian",
     ])
-    expect(CALL_LANGUAGE_OPTIONS).toEqual(["Auto", "English", "Russian"])
+    expect(CALL_LANGUAGE_OPTIONS).toEqual(["Auto", "English", "Russian", "Ukrainian"])
+    expect(STT_PROVIDER_OPTIONS).toEqual([
+      "Local (Whisper Medium)",
+      "Groq (whisper-large-v3)",
+      "Groq Turbo (whisper-large-v3-turbo)",
+      "OpenAI (gpt-4o-transcribe)",
+    ])
     expect(GHOST_SHORTCUTS.length).toBeGreaterThanOrEqual(4)
   })
 })
@@ -190,6 +199,10 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
         defaultVoice: "Female · English",
         elevenLabsVoiceId: "",
         callLanguage: "Auto",
+        sttProvider: "local",
+        sttModel: "",
+        groqApiKey: { set: false, masked: null },
+        openaiApiKey: { set: false, masked: null },
       },
       music: {
         spotifyClientId: "",
@@ -241,6 +254,39 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     const cleared = await getGhostSettings()
     expect(cleared.voice.elevenLabsApiKey).toEqual({ set: false, masked: null })
     expect(cleared.voice.elevenLabsVoiceId).toBe("")
+  })
+
+  it("persists Cloud STT provider, model, masked API keys, and Ukrainian language", async () => {
+    const groqRaw = "gsk_supersecret_groq_key_1234"
+    const openaiRaw = "sk-proj-openai-secret-5678"
+    await saveSettings({
+      "ghost.stt_provider": "groq",
+      "ghost.stt_model": "whisper-large-v3-turbo",
+      groq_api_key: groqRaw,
+      openai_api_key: openaiRaw,
+      "ghost.call_language": "Ukrainian",
+    })
+
+    const loaded = await getGhostSettings()
+    expect(loaded.voice.sttProvider).toBe("groq")
+    expect(loaded.voice.sttModel).toBe("whisper-large-v3-turbo")
+    expect(loaded.voice.callLanguage).toBe("Ukrainian")
+    expect(loaded.voice.groqApiKey).toEqual({ set: true, masked: "gsk…1234" })
+    expect(loaded.voice.groqApiKey.masked).not.toContain(groqRaw)
+    expect(loaded.voice.openaiApiKey).toEqual({ set: true, masked: "sk-…5678" })
+    expect(loaded.voice.openaiApiKey.masked).not.toContain(openaiRaw)
+
+    await saveSettings({
+      "ghost.stt_provider": "local",
+      "ghost.stt_model": null,
+      groq_api_key: null,
+      openai_api_key: null,
+    })
+    const cleared = await getGhostSettings()
+    expect(cleared.voice.sttProvider).toBe("local")
+    expect(cleared.voice.sttModel).toBe("")
+    expect(cleared.voice.groqApiKey).toEqual({ set: false, masked: null })
+    expect(cleared.voice.openaiApiKey).toEqual({ set: false, masked: null })
   })
 
   it("persists Music Spotify Client ID and connection state", async () => {

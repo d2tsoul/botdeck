@@ -130,9 +130,9 @@ export function AddToChat() {
         top: floating.top,
         transform: "translateX(-50%)",
       }}
-      className="fixed z-50 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--line)] bg-[#232327] px-3 text-[12.5px] font-medium whitespace-nowrap text-[#F2F2F3] shadow-lg transition-colors hover:bg-[#2C2C31] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+      className="fixed z-50 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-[12.5px] font-medium whitespace-nowrap text-popover-foreground shadow-lg transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
-      <QuoteIcon aria-hidden="true" className="size-3.5 text-[#9A9AA0]" />
+      <QuoteIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
       Add to chat
     </button>
   )

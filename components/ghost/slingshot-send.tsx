@@ -61,10 +61,10 @@ export function SlingshotSend({
         aria-label="Stop the agent"
         onClick={onStop}
         whileTap={{ scale: 0.92 }}
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-[#303034] transition-colors hover:bg-[#3D3D3F]"
+        className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-secondary transition-colors hover:bg-accent"
       >
-        <span className="grid size-[30px] place-items-center rounded-full bg-[#F2F2F3]">
-          <span className="size-2.5 rounded-[2px] bg-[#0E0E10]" />
+        <span className="grid size-[30px] place-items-center rounded-full bg-primary">
+          <span className="size-2.5 rounded-[2px] bg-primary-foreground" />
         </span>
       </motion.button>
     )
@@ -86,7 +86,7 @@ export function SlingshotSend({
         }
         fling()
       }}
-      className="relative grid size-10 shrink-0 touch-none place-items-center rounded-full bg-[#303034] transition-colors hover:bg-[#3D3D3F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
+      className="relative grid size-10 shrink-0 cursor-pointer touch-none place-items-center rounded-full bg-secondary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40"
     >
       <motion.span
         aria-hidden="true"
@@ -101,14 +101,14 @@ export function SlingshotSend({
         onDragEnd={() => {
           if (slingshotShouldFire(x.get(), y.get())) fling()
         }}
-        whileTap={{ scale: 26 / 30, backgroundColor: "#C8C8CC" }}
+        whileTap={{ scale: 26 / 30 }}
         style={{ x, y }}
-        className="grid size-[30px] cursor-grab place-items-center rounded-full bg-[#F2F2F3] active:cursor-grabbing"
+        className="grid size-[30px] cursor-grab place-items-center rounded-full bg-primary text-primary-foreground active:cursor-grabbing"
       >
         <svg viewBox="0 0 16 16" className="size-4" fill="none">
           <path
             d="M4.5 11.5l7-7M5.5 4.5h6v6"
-            stroke="#0E0E10"
+            stroke="currentColor"
             strokeWidth={1.8}
             strokeLinecap="round"
             strokeLinejoin="round"

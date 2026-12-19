@@ -20,13 +20,13 @@ function Dots({ reduce }: { reduce: boolean }) {
         <motion.span
           key={i}
           data-dot=""
-          className="block size-[5px] rounded-[50%] bg-[#9A9AA0]"
+          className="block size-[5px] rounded-[50%] bg-muted-foreground"
           animate={
             reduce
               ? undefined
               : {
                   y: [0, -3, 0],
-                  backgroundColor: ["#9A9AA0", "#F2F2F3", "#9A9AA0"],
+                  opacity: [0.45, 1, 0.45],
                 }
           }
           transition={{
@@ -74,7 +74,7 @@ export function BotThinkingSticker({
     >
       <BotAvatar name={name} avatarUrl={avatarUrl} className="size-9 shrink-0" />
       <Dots reduce={reduce} />
-      <span data-slot="batch-label" className="text-[13px] text-[#9A9AA0]">
+      <span data-slot="batch-label" className="text-[13px] text-muted-foreground">
         {label}
       </span>
     </motion.div>

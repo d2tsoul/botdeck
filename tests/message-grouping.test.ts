@@ -245,13 +245,11 @@ describe("Transcript message grouping rendering", () => {
     expect(w2).toContain('data-testid="user-message-quote"')
     expect(w2).toContain("Earlier line")
 
-    // Single bot bubble has no joining-corner classes and keeps rounded-[22px]
-    expect(wa).toContain("rounded-[22px]")
+    // Single bot bubble has no joining-corner classes and keeps rounded-3xl
+    expect(wa).toContain("rounded-3xl")
     expect(wa).not.toContain("rounded-tl-[6px]")
     expect(wa).not.toContain("rounded-bl-[6px]")
-    expect(MESSAGE_BUBBLE_CLASS).toBe(
-      "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
-    )
+    expect(MESSAGE_BUBBLE_CLASS).toBe("rounded-3xl px-4 py-2.5 text-[15px]")
     expect(BOT_STACK_CLASS).toContain("gap-1")
   })
 

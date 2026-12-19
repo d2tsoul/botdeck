@@ -38,19 +38,19 @@ function Shell({
       className={cn(
         "my-1 flex flex-col gap-3 rounded-lg border p-3.5",
         tone === "attention"
-          ? "border-betelgeuse/30 bg-betelgeuse-soft"
+          ? "border-amber-500/30 bg-amber-500/10"
           : tone === "done"
-            ? "border-ok/25 bg-ok/5"
-            : "bg-surface/50"
+            ? "border-emerald-500/25 bg-emerald-500/5"
+            : "bg-card"
       )}
     >
       <span
         className={cn(
           "flex items-center gap-1.5 font-mono text-[11px]",
           tone === "attention"
-            ? "text-betelgeuse"
+            ? "text-amber-500"
             : tone === "done"
-              ? "text-ok"
+              ? "text-emerald-500"
               : "text-muted-foreground"
         )}
       >
@@ -171,7 +171,7 @@ export function PaymentApprovalCard({
 
       {payment.status === "approved" && payment.item && (
         <p className="flex items-center gap-1.5 font-mono text-[12px]">
-          <ShieldCheckIcon className="size-3.5 text-ok" />
+          <ShieldCheckIcon className="size-3.5 text-emerald-500" />
           paying with {payment.item.hint}
         </p>
       )}

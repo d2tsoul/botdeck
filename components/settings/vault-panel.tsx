@@ -69,9 +69,9 @@ export function VaultPanel() {
   const items: Item[] = overview?.ok ? overview.items : []
 
   return (
-    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
+    <Card className="gap-4 rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-start gap-3">
-        <LockIcon className="mt-0.5 size-4 shrink-0 text-rigel" />
+        <LockIcon className="mt-0.5 size-4 shrink-0 text-primary" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-[14px] font-semibold">Vault</span>
           <p className="text-[12.5px] leading-relaxed text-muted-foreground">
@@ -99,7 +99,7 @@ export function VaultPanel() {
             </Button>
           )
         })}
-        <span className="ml-auto font-mono text-[10.5px] text-faint">
+        <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">
           {overview?.ok && overview.source
             ? `AES-256-GCM · ${KEY_SOURCE[overview.source]}`
             : overview && !overview.ok
@@ -131,7 +131,7 @@ export function VaultPanel() {
                     {item.hint}
                   </span>
                 </div>
-                <span className="hidden font-mono text-[10.5px] text-faint sm:block">
+                <span className="hidden font-mono text-[10.5px] text-muted-foreground sm:block">
                   {ago(item.lastUsedAt)}
                 </span>
                 <Confirm

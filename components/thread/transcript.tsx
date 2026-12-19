@@ -134,7 +134,7 @@ export function voiceCallDuration(
 
 export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
   return (
-    <div className="flex items-center justify-center gap-1.5 py-1 text-[12px] text-[#9A9AA0] tabular-nums">
+    <div className="flex items-center justify-center gap-1.5 py-1 text-[12px] text-muted-foreground tabular-nums">
       <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none">
         {[2, 5, 8, 11, 14].map((x, i) => (
           <path
@@ -154,20 +154,18 @@ export function VoiceChatMarker({ durationMs }: { durationMs: number }) {
 /* ─────────────────────── Bubbles, dividers, files ─────────────────────── */
 
 // One bubble shape for both sides of the chat; only the shade differs
-export const MESSAGE_BUBBLE_CLASS =
-  "rounded-[22px] px-4 py-2.5 text-[length:var(--message-text)]"
-export const USER_BUBBLE_CLASS = `max-w-[70%] ${MESSAGE_BUBBLE_CLASS} bg-[#303034] leading-[var(--message-leading)] whitespace-pre-wrap text-[#F2F2F3]`
+export const MESSAGE_BUBBLE_CLASS = "rounded-3xl px-4 py-2.5 text-[15px]"
+export const USER_BUBBLE_CLASS = `max-w-[70%] ${MESSAGE_BUBBLE_CLASS} bg-secondary leading-[1.6] whitespace-pre-wrap text-secondary-foreground`
 // The one background every bot bubble uses
-export const BUBBLE_BG_CLASS = "bg-[var(--fill-strong)]"
+export const BUBBLE_BG_CLASS = "bg-card"
 // Each piece of a reply is its own left bubble: text runs at most 70% wide
-export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[70%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
+export const BOT_MESSAGE_BUBBLE_CLASS = `w-fit max-w-[70%] min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS} border border-border`
 // Cards (tables, code, to-dos, pictures, steps) may use the full width
-export const BOT_CARD_BUBBLE_CLASS = `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS}`
+export const BOT_CARD_BUBBLE_CLASS = `w-fit max-w-full min-w-0 self-start ${MESSAGE_BUBBLE_CLASS} ${BUBBLE_BG_CLASS} border border-border`
 // The bubbles of one reply stack in order
 export const BOT_STACK_CLASS = "flex w-full min-w-0 flex-col items-start gap-1"
 // Prose inside the bot bubble
-export const BOT_BUBBLE_CLASS =
-  "w-full min-w-0 leading-[var(--message-leading)] text-[#F2F2F3]"
+export const BOT_BUBBLE_CLASS = "w-full min-w-0 leading-[1.6] text-foreground"
 
 const TIME_DIVIDER_GAP_MS = 10 * 60 * 1000
 const MONTHS = [
@@ -240,7 +238,7 @@ export function timeDividers(
 
 export function TimeDivider({ date, now }: { date: Date; now?: Date }) {
   return (
-    <div className="py-2 text-center text-[12px] text-[#9A9AA0] select-none">
+    <div className="py-2 text-center text-[12px] text-muted-foreground select-none">
       {formatChatTimestamp(date, now)}
     </div>
   )
@@ -275,15 +273,15 @@ export function ThreadDivider({
   return (
     <div
       data-slot="thread-divider"
-      className="flex items-center gap-3 py-2 text-[12px] text-[#9A9AA0] select-none"
+      className="flex items-center gap-3 py-2 text-[12px] text-muted-foreground select-none"
     >
-      <span aria-hidden className="h-px flex-1 bg-[var(--line,#2A2A2E)]" />
+      <span aria-hidden className="h-px flex-1 bg-border" />
       <span className="truncate">
         {[startedAt && formatChatTimestamp(startedAt, now), title]
           .filter(Boolean)
           .join(" · ") || "Earlier chat"}
       </span>
-      <span aria-hidden className="h-px flex-1 bg-[var(--line,#2A2A2E)]" />
+      <span aria-hidden className="h-px flex-1 bg-border" />
     </div>
   )
 }
@@ -305,7 +303,7 @@ function LoadOlder({ onLoad }: { onLoad: () => Promise<unknown> }) {
     return () => observer.disconnect()
   }, [onLoad, loading])
   return (
-    <div ref={ref} className="py-2 text-center text-[12px] text-[#9A9AA0]">
+    <div ref={ref} className="py-2 text-center text-[12px] text-muted-foreground">
       {loading ? "Loading earlier messages…" : "\u00a0"}
     </div>
   )
@@ -345,16 +343,16 @@ export function ChatFileCard({
       href={url}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex max-w-[340px] min-w-[260px] items-center gap-3.5 rounded-[20px] bg-[#1A1A1D] px-4 py-3.5 text-left transition-colors hover:bg-[#222226]"
+      className="inline-flex max-w-[340px] min-w-[260px] items-center gap-3.5 rounded-2xl border border-border bg-card px-4 py-3.5 text-left transition-colors hover:bg-accent"
     >
-      <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-[#272729] text-[#9A9AA0]">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
         <FileTextIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-[14px] font-medium text-[#F2F2F3]">
+        <span className="truncate text-[14px] font-medium text-foreground">
           {filename || "Attachment"}
         </span>
-        <span className="text-[12px] text-[#9A9AA0]">
+        <span className="text-[12px] text-muted-foreground">
           {fileCardDetail({ filename, mediaType, size })}
         </span>
       </span>
@@ -954,7 +952,7 @@ function Parts({
           kind: "details",
           content: (
             <Collapsible className="group/steps">
-              <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-[var(--ink-faint)] hover:text-[var(--ink)]">
+              <CollapsibleTrigger className="flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
                 Details
                 <ChevronRightIcon className="size-3 transition-transform group-data-open/steps:rotate-90" />
               </CollapsibleTrigger>
@@ -1102,7 +1100,7 @@ function Parts({
         content: (
           <p
             data-side-reply="error"
-            className="text-[13px] leading-[var(--message-leading)] text-muted-foreground"
+            className="text-[13px] leading-[1.6] text-muted-foreground"
           >
             {sideReply.error}
           </p>
@@ -1122,7 +1120,7 @@ function Parts({
             data-testid="memory-saved-line"
             data-memory-id={memorySaved.memoryId}
             onClick={() => openMemoryInPanel(memorySaved.memoryId)}
-            className="max-w-full cursor-pointer truncate text-left text-[12px] text-[var(--ink-faint)] transition-colors hover:text-[var(--ink)]"
+            className="max-w-full cursor-pointer truncate text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground"
           >
             Remembered: {memorySaved.content}
           </button>
@@ -1206,12 +1204,12 @@ export const UserMessage = React.memo(function UserMessage({
     return (
       <div className="flex flex-col items-center gap-1.5">
         <div className="flex w-full items-center gap-3">
-          <span className="h-px flex-1 bg-betelgeuse/25" />
-          <span className="flex items-center gap-1.5 font-mono text-[11px] text-betelgeuse">
+          <span className="h-px flex-1 bg-amber-500/25" />
+          <span className="flex items-center gap-1.5 font-mono text-[11px] text-amber-500">
             <Undo2Icon className="size-3.5" />
             you handed the desktop back
           </span>
-          <span className="h-px flex-1 bg-betelgeuse/25" />
+          <span className="h-px flex-1 bg-amber-500/25" />
         </div>
         {handback.note && (
           <p className="max-w-[85%] text-center text-[13px] text-muted-foreground">
@@ -1233,17 +1231,17 @@ export const UserMessage = React.memo(function UserMessage({
     }[vault.action]
     return (
       <div className="flex w-full items-center gap-3">
-        <span className="h-px flex-1 bg-ok/25" />
+        <span className="h-px flex-1 bg-emerald-500/25" />
         <span
           className={cn(
             "flex items-center gap-1.5 font-mono text-[11px]",
-            vault.action === "declined" ? "text-muted-foreground" : "text-ok"
+            vault.action === "declined" ? "text-muted-foreground" : "text-emerald-500"
           )}
         >
           <ShieldCheckIcon className="size-3.5" />
           {said} · {vault.summary}
         </span>
-        <span className="h-px flex-1 bg-ok/25" />
+        <span className="h-px flex-1 bg-emerald-500/25" />
       </div>
     )
   }
@@ -1259,7 +1257,7 @@ export const UserMessage = React.memo(function UserMessage({
       <MessageContent
         data-testid="user-bubble"
         className={cn(
-          "block gap-0 overflow-visible group-[.is-user]:rounded-[22px] group-[.is-user]:bg-[#303034] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-[#F2F2F3]",
+          "block gap-0 overflow-visible group-[.is-user]:rounded-3xl group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-secondary-foreground",
           grouped && text && "group-[.is-user]:ml-0",
           USER_BUBBLE_CLASS,
           bubbleCorner
@@ -1269,7 +1267,7 @@ export const UserMessage = React.memo(function UserMessage({
           <div
             data-testid="user-message-quote"
             title={quote}
-            className="mb-1.5 max-w-full truncate border-l-2 border-[var(--ink-faint)] pl-2 text-[12.5px] leading-snug text-[#B4B4BA]"
+            className="mb-1.5 max-w-full truncate border-l-2 border-muted-foreground/60 pl-2 text-[12.5px] leading-snug text-muted-foreground"
           >
             {quote}
           </div>
@@ -1289,13 +1287,13 @@ export const UserMessage = React.memo(function UserMessage({
         message.metadata?.routine) && (
         <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
           {message.metadata?.routine && (
-            <span className="flex items-center gap-1 text-rigel">
+            <span className="flex items-center gap-1 text-primary">
               <AlarmClockIcon className="size-3" /> routine ·{" "}
               {message.metadata.routine.name}
             </span>
           )}
           {message.metadata?.via === "telegram" && (
-            <span className="flex items-center gap-1 text-rigel">
+            <span className="flex items-center gap-1 text-primary">
               <SendIcon className="size-3" /> via telegram
             </span>
           )}
@@ -1443,10 +1441,10 @@ export const AgentMessage = React.memo(function AgentMessage({
       {parts.map((segment, i) => (
         <React.Fragment key={i}>
           {segment.via && (
-            <div className="flex w-full items-center gap-2 font-mono text-[11px] text-betelgeuse">
+            <div className="flex w-full items-center gap-2 font-mono text-[11px] text-amber-500">
               <CornerDownRightIcon className="size-3.5" />
               {segment.via.name} delegated to {segment.author.name}
-              <span className="h-px flex-1 bg-betelgeuse/25" />
+              <span className="h-px flex-1 bg-amber-500/25" />
             </div>
           )}
           {showAuthor && (
@@ -1529,7 +1527,7 @@ function CopyReplyButton({ message }: { message: XirynMessage }) {
       aria-label={copied ? "Copied" : "Copy reply"}
       title="Copy reply"
       onClick={() => void copy()}
-      className="grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)]"
+      className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
     </button>
@@ -1634,7 +1632,7 @@ function MessageReactions({
           data-testid="message-reaction"
           aria-label={`Remove ${emoji} reaction`}
           onClick={() => void toggle(emoji as ReactionEmoji)}
-          className="inline-flex h-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--fill)] px-2 text-[13px] leading-none transition-colors hover:bg-[var(--fill-strong)]"
+          className="inline-flex h-6 items-center justify-center rounded-full border border-border bg-muted px-2 text-[13px] leading-none transition-colors hover:bg-accent"
         >
           {emoji}
         </button>
@@ -1652,7 +1650,7 @@ function MessageReactions({
         title="React"
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "grid size-7 place-items-center rounded-md text-[var(--ink-faint)] transition-all hover:bg-[var(--fill)] hover:text-[var(--ink)]",
+          "grid size-7 place-items-center rounded-md text-muted-foreground transition-all hover:bg-accent hover:text-foreground",
           open
             ? "opacity-100"
             : "opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
@@ -1665,7 +1663,7 @@ function MessageReactions({
           role="toolbar"
           aria-label="Choose a reaction"
           className={cn(
-            "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-[var(--line)] bg-[#232327] px-1.5 py-1 shadow-lg",
+            "absolute bottom-full z-20 mb-1 flex items-center gap-0.5 rounded-full border border-border bg-popover px-1.5 py-1 shadow-lg",
             align === "right" || compact ? "right-0" : "left-0"
           )}
         >
@@ -1902,7 +1900,7 @@ const TranscriptRow = React.memo(function TranscriptRow({
       className={cn(
         "scroll-mt-6 rounded-2xl transition-colors duration-700",
         (groupPosition === "middle" || groupPosition === "last") && "-mt-4",
-        highlighted && "bg-rigel/15 ring-1 ring-rigel/40"
+        highlighted && "bg-primary/10 ring-1 ring-primary/40"
       )}
     >
       {body}

@@ -24,6 +24,7 @@ import { resampleTo16k } from "@/components/thread/dictation"
 import {
   detectWhisperLanguage,
   isSilentPcm,
+  isWhisperLanguage,
   transcribePcm16k,
   WHISPER_CACHE_DIR,
   WHISPER_MODEL_ID,
@@ -37,7 +38,7 @@ const speech = (length = 16_000) =>
     (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 16_000)
   )
 
-const LANG_TO_ID = { "<|en|>": 50259, "<|ru|>": 50263 }
+const LANG_TO_ID = { "<|en|>": 50259, "<|ru|>": 50263, "<|uk|>": 50280 }
 
 // A pipeline shaped like transformers.js': callable, with processor + model
 function realisticPipeline(predictedId: number, text = "Привет") {
@@ -57,9 +58,19 @@ beforeEach(() => {
 })
 
 describe("whisperLanguageParam", () => {
-  it("maps ru and en to Whisper language names", () => {
+  it("maps ru, uk and en to Whisper language names", () => {
     expect(whisperLanguageParam("ru")).toBe("russian")
+    expect(whisperLanguageParam("uk")).toBe("ukrainian")
     expect(whisperLanguageParam("en")).toBe("english")
+  })
+
+  it("validates auto, ru, uk and en as Whisper languages", () => {
+    expect(isWhisperLanguage("auto")).toBe(true)
+    expect(isWhisperLanguage("ru")).toBe(true)
+    expect(isWhisperLanguage("uk")).toBe(true)
+    expect(isWhisperLanguage("en")).toBe(true)
+    expect(isWhisperLanguage("de")).toBe(false)
+    expect(isWhisperLanguage(null)).toBe(false)
   })
 
   it("leaves auto undefined so Whisper detects the language", () => {
@@ -127,9 +138,10 @@ describe("transcribePcm16k", () => {
 })
 
 describe("detectWhisperLanguage", () => {
-  it("maps the predicted token to en or ru", async () => {
+  it("maps the predicted token to en, ru or uk", async () => {
     expect(await detectWhisperLanguage(realisticPipeline(50259), speech())).toBe("en")
     expect(await detectWhisperLanguage(realisticPipeline(50263), speech())).toBe("ru")
+    expect(await detectWhisperLanguage(realisticPipeline(50280), speech())).toBe("uk")
   })
 
   it("returns null for plain mocks, unknown tokens and failures", async () => {
@@ -265,6 +277,19 @@ describe("POST /api/voice/whisper", () => {
     expect(transcriber).toHaveBeenCalledWith(
       expect.any(Float32Array),
       expect.objectContaining({ task: "transcribe", language: "russian" })
+    )
+  })
+
+  it("transcribes valid PCM with Ukrainian (uk)", async () => {
+    const transcriber = vi.fn().mockResolvedValue({ text: "  Привіт, світе  " })
+    transformers.pipeline.mockResolvedValue(transcriber)
+    const pcm = speech(160)
+    const response = await post(pcm.buffer, "application/octet-stream", "?language=uk")
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ text: "Привіт, світе", language: "uk" })
+    expect(transcriber).toHaveBeenCalledWith(
+      expect.any(Float32Array),
+      expect.objectContaining({ task: "transcribe", language: "ukrainian" })
     )
   })
 })

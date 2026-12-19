@@ -122,7 +122,7 @@ export function CommandPalette() {
                   {relayConnected && (
                     <span
                       aria-hidden
-                      className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--up)]"
+                      className="ml-auto size-1.5 shrink-0 rounded-full bg-emerald-500"
                     />
                   )}
                 </CommandItem>

@@ -27,11 +27,11 @@ const HARNESS_IDS: readonly HarnessId[] = ["claude", "agy"]
 const POLL_INTERVAL_MS = 2_000
 const POLL_TIMEOUT_MS = 5 * 60 * 1_000
 
-const PRIMARY_BLUE_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#2563EB] px-3 text-[12px] font-medium text-white shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
+const PRIMARY_BTN =
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 active:bg-primary/80 disabled:cursor-default disabled:opacity-75"
 
 const SECONDARY_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80 active:bg-accent disabled:cursor-default disabled:opacity-40"
 
 type RowUiState = {
   installing: boolean
@@ -341,10 +341,10 @@ export function CodingAgentsSection({
 
   return (
     <section aria-label="Coding agents" className="flex flex-col">
-      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
+      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-muted-foreground">
         Coding agents
       </h2>
-      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-[13px] text-inherit ring-0">
+      <Card className="gap-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card py-0 text-[13px] text-inherit ring-0">
         {HARNESS_IDS.map((id) => {
           const info = HARNESS_INSTALL_INFO[id]
           const entry = statuses[id]
@@ -371,17 +371,17 @@ export function CodingAgentsSection({
             <div
               key={id}
               data-testid={`coding-agent-row-${id}`}
-              className="flex min-h-[56px] items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px]"
+              className="flex min-h-[56px] items-center justify-between gap-4 bg-card px-4 py-[10px]"
             >
               <span className="flex min-w-0 flex-col">
-                <span className="text-[13px] font-medium text-[#F2F2F3]">
+                <span className="text-[13px] font-medium text-foreground">
                   {info.name}
                 </span>
                 <span
                   className={
                     rowUi.installError || rowUi.signInError
-                      ? "text-[12px] text-[#F2B8B5]"
-                      : "text-[12px] text-[#9A9AA0]"
+                      ? "text-[12px] text-destructive"
+                      : "text-[12px] text-muted-foreground"
                   }
                 >
                   {subtitle}
@@ -390,14 +390,14 @@ export function CodingAgentsSection({
 
               <div className="flex shrink-0 items-center gap-2">
                 {loading || !entry ? (
-                  <Spinner className="size-3.5 text-[#9A9AA0]" />
+                  <Spinner className="size-3.5 text-muted-foreground" />
                 ) : !entry.installed ? (
                   rowUi.installing ? (
                     <button
                       type="button"
                       disabled
                       aria-busy="true"
-                      className={PRIMARY_BLUE_BTN}
+                      className={PRIMARY_BTN}
                     >
                       <Spinner className="size-3" />
                       Installing&#x2026;
@@ -413,7 +413,7 @@ export function CodingAgentsSection({
                       </button>
                       <button
                         type="button"
-                        className={PRIMARY_BLUE_BTN}
+                        className={PRIMARY_BTN}
                         onClick={() => void handleInstall(id)}
                       >
                         Try again
@@ -422,7 +422,7 @@ export function CodingAgentsSection({
                   ) : (
                     <button
                       type="button"
-                      className={PRIMARY_BLUE_BTN}
+                      className={PRIMARY_BTN}
                       onClick={() => void handleInstall(id)}
                     >
                       Download
@@ -432,29 +432,33 @@ export function CodingAgentsSection({
                   <Badge
                     variant="ghost"
                     data-state="on"
-                    className="gh-status h-auto gap-[var(--space-2)] rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[var(--ink-muted)] hover:bg-transparent hover:text-[var(--ink-muted)] dark:hover:bg-transparent"
+                    className="h-auto gap-2 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-muted-foreground hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent"
                   >
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-emerald-500"
+                    />
                     Ready
                   </Badge>
                 ) : rowUi.signingIn ? (
-                  <Spinner className="size-3.5 text-[#9A9AA0]" />
+                  <Spinner className="size-3.5 text-muted-foreground" />
                 ) : id === "claude" ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger className={SECONDARY_BTN}>
                       {signInLabel}
                       <ChevronDownIcon
                         aria-hidden="true"
-                        className="size-3.5 text-[#9A9AA0]"
+                        className="size-3.5 text-muted-foreground"
                       />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="end"
-                      className="w-auto min-w-[240px] border border-[#2B2B2E] bg-[#1A1A1D] p-1 text-[#F2F2F3] ring-0"
+                      className="w-auto min-w-[240px] border border-border bg-popover p-1 text-popover-foreground ring-0"
                     >
                       {CLAUDE_LOGIN_OPTIONS.map((option) => (
                         <DropdownMenuItem
                           key={option.id}
-                          className="cursor-pointer rounded-[6px] px-2.5 py-1.5 text-[12px] text-[#F2F2F3] focus:bg-[#272729] focus:text-[#F2F2F3]"
+                          className="cursor-pointer rounded-md px-2.5 py-1.5 text-[12px]"
                           onClick={() => void handleSignIn("claude", option.id)}
                         >
                           {option.label}

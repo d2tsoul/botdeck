@@ -108,31 +108,35 @@ function ComputerMonitorPreview({ ready }: { ready: boolean }) {
       aria-hidden="true"
       className={cn(
         "relative flex h-11 w-[74px] shrink-0 flex-col justify-between overflow-hidden rounded-xl border p-1.5 shadow-inner transition-colors duration-200",
-        ready
-          ? "border-white/15 bg-[#0e121a]"
-          : "border-border/60 bg-[#12141a]/90 dark:bg-[#0c0e13]"
+        ready ? "border-border bg-background" : "border-border/60 bg-muted"
       )}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1">
-          <span className="size-1 rounded-full bg-white/30" />
-          <span className="size-1 rounded-full bg-white/20" />
-          <span className="size-1 rounded-full bg-white/20" />
+          <span className="size-1 rounded-full bg-foreground/30" />
+          <span className="size-1 rounded-full bg-foreground/20" />
+          <span className="size-1 rounded-full bg-foreground/20" />
         </div>
         <span
           className={cn(
             "size-1.5 rounded-full transition-colors duration-200",
-            ready ? "bg-ok shadow-[0_0_6px_var(--ok)]" : "bg-white/20"
+            ready ? "bg-emerald-500 shadow-xs" : "bg-muted-foreground/30"
           )}
         />
       </div>
       <div className="flex flex-col gap-1">
         <span
-          className={cn("h-1 w-9 rounded-full", ready ? "bg-rigel/70" : "bg-white/15")}
+          className={cn(
+            "h-1 w-9 rounded-full",
+            ready ? "bg-primary/70" : "bg-foreground/15"
+          )}
         />
-        <span className="h-1 w-6 rounded-full bg-white/20" />
+        <span className="h-1 w-6 rounded-full bg-foreground/20" />
         <span
-          className={cn("h-1 w-11 rounded-full", ready ? "bg-white/30" : "bg-white/10")}
+          className={cn(
+            "h-1 w-11 rounded-full",
+            ready ? "bg-foreground/30" : "bg-foreground/10"
+          )}
         />
       </div>
     </div>
@@ -182,7 +186,7 @@ export function BotInfoPanel({
   if (!agentId) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-1.5 p-8 text-center">
-        <span className="font-mono text-[11px] text-faint">{"// no bot"}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">{"// no bot"}</span>
         <p className="max-w-[220px] text-[12.5px] text-muted-foreground">
           Select a bot to see its role, model, memories and issues.
         </p>
@@ -204,7 +208,7 @@ export function BotInfoPanel({
         role="alert"
         className="flex h-full flex-col items-center justify-center gap-2.5 p-8 text-center"
       >
-        <span className="font-mono text-[11px] text-faint">{"// error"}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">{"// error"}</span>
         <p className="max-w-[240px] text-[12.5px] text-muted-foreground">
           Couldn&apos;t load this bot: {state.message}
         </p>
@@ -241,7 +245,7 @@ export function BotInfoPanel({
             aria-hidden="true"
             className={cn(
               "size-1.5 shrink-0 rounded-full",
-              workstationReady ? "bg-ok" : "bg-faint/70"
+              workstationReady ? "bg-emerald-500" : "bg-muted-foreground/70"
             )}
           />
           {workstationReady ? "Ready" : "Asleep"}
@@ -276,7 +280,7 @@ export function BotInfoPanel({
       {/* Issues Card */}
       <Card
         render={<section />}
-        className="gap-2.5 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-[13px] text-inherit ring-0"
+        className="gap-2.5 rounded-2xl border border-border/60 bg-card p-3.5 text-[13px] text-inherit ring-0"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[12.5px] font-medium text-foreground">Issues</h3>
@@ -289,13 +293,13 @@ export function BotInfoPanel({
             <Card
               key={row.status}
               render={<li />}
-              className="flex-row items-center justify-between gap-0 rounded-xl border border-border/50 bg-surface/65 px-2.5 py-1.5 text-[12px] text-inherit ring-0"
+              className="flex-row items-center justify-between gap-0 rounded-xl border border-border/50 bg-muted/50 px-2.5 py-1.5 text-[12px] text-inherit ring-0"
             >
               <span className="truncate text-muted-foreground">{row.label}</span>
               <span
                 className={cn(
                   "ml-2 shrink-0 font-mono text-[11.5px] tabular-nums",
-                  row.count > 0 ? "font-medium text-foreground" : "text-faint"
+                  row.count > 0 ? "font-medium text-foreground" : "text-muted-foreground"
                 )}
               >
                 {row.count}
@@ -321,12 +325,12 @@ export function BotInfoPanel({
       {onOpenComputer ? (
         <Card
           render={<button type="button" onClick={onOpenComputer} />}
-          className="group/computer w-full cursor-pointer flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-left text-[13px] text-inherit ring-0 transition-[background-color,border-color,transform,box-shadow] duration-180 hover:border-foreground/15 hover:bg-elevated active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="group/computer w-full cursor-pointer flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card p-3.5 text-left text-[13px] text-inherit ring-0 transition-[background-color,border-color,transform,box-shadow] duration-180 hover:border-foreground/15 hover:bg-accent active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
         >
           {computerContent}
         </Card>
       ) : (
-        <Card className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-[13px] text-inherit ring-0">
+        <Card className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card p-3.5 text-[13px] text-inherit ring-0">
           {computerContent}
         </Card>
       )}
@@ -334,7 +338,7 @@ export function BotInfoPanel({
       {/* Instructions & Memories Card */}
       <Card
         render={<section />}
-        className="gap-3 rounded-2xl border border-border/60 bg-elevated/70 p-3.5 text-[13px] text-inherit ring-0"
+        className="gap-3 rounded-2xl border border-border/60 bg-card p-3.5 text-[13px] text-inherit ring-0"
       >
         <div className="flex flex-col gap-1.5">
           <h3 className="text-[12.5px] font-medium text-foreground">Instructions</h3>
@@ -390,12 +394,12 @@ export function BotInfoPanel({
                 <Card
                   key={memory.id}
                   render={<li />}
-                  className="gap-0.5 rounded-xl bg-surface/55 px-2.5 py-2 text-[13px] text-inherit ring-0"
+                  className="gap-0.5 rounded-xl bg-muted/50 px-2.5 py-2 text-[13px] text-inherit ring-0"
                 >
                   <p className="text-[12px] leading-snug text-foreground/90">
                     {formatMemorySnippet(memory.content)}
                   </p>
-                  <span className="font-mono text-[10px] text-faint">
+                  <span className="font-mono text-[10px] text-muted-foreground">
                     {formatDistanceToNowStrict(new Date(memory.createdAt), {
                       addSuffix: true,
                     })}
@@ -410,7 +414,7 @@ export function BotInfoPanel({
       {/* Model Card */}
       <Card
         render={<section />}
-        className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-elevated/70 px-3.5 py-2.5 text-[13px] text-inherit ring-0"
+        className="flex-row items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card px-3.5 py-2.5 text-[13px] text-inherit ring-0"
       >
         <span className="shrink-0 text-[12.5px] font-medium text-muted-foreground">
           Model
@@ -419,7 +423,7 @@ export function BotInfoPanel({
           <span className="max-w-full truncate text-[12.5px] font-medium text-foreground">
             {formatModel(info.model)}
           </span>
-          <span className="font-mono text-[10.5px] text-faint tabular-nums">
+          <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
             {info.stats.threadCount} {threadLabel} · {info.stats.memoryCount}{" "}
             {memoryLabel}
           </span>

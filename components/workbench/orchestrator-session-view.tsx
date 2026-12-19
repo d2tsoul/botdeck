@@ -100,7 +100,7 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
   let body: React.ReactNode
   if (worker === null) {
     body = (
-      <p className="mt-16 text-center text-[14px] text-[var(--ink-muted)]">
+      <p className="mt-16 text-center text-[14px] text-muted-foreground">
         Session not found
       </p>
     )
@@ -108,7 +108,7 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
     body = workerQuery.error ? (
       <InlineError>Couldn&apos;t load this session.</InlineError>
     ) : (
-      <Spinner className="mx-auto mt-16 size-5 text-[var(--ink-muted)]" />
+      <Spinner className="mx-auto mt-16 size-5 text-muted-foreground" />
     )
   } else if (messagesQuery.data) {
     body = (
@@ -118,9 +118,7 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
         status="ready"
         isSquad={false}
         empty={
-          <p className="text-center text-[13px] text-[var(--ink-faint)]">
-            No messages yet
-          </p>
+          <p className="text-center text-[13px] text-muted-foreground">No messages yet</p>
         }
       />
     )
@@ -128,17 +126,17 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
     body = messagesQuery.error ? (
       <InlineError>Couldn&apos;t load the transcript.</InlineError>
     ) : (
-      <Spinner className="mx-auto mt-16 size-5 text-[var(--ink-muted)]" />
+      <Spinner className="mx-auto mt-16 size-5 text-muted-foreground" />
     )
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
         <button
           type="button"
           onClick={back}
-          className="flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <ArrowLeftIcon className="size-3.5" />
           Back
@@ -146,13 +144,13 @@ export function OrchestratorSessionView({ workerId }: { workerId: string }) {
         {worker && (
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <WorkerStatusIcon worker={worker} />
-            <span className="truncate text-[14px] font-medium text-[var(--ink)]">
+            <span className="truncate text-[14px] font-medium text-foreground">
               {sessionLabel(worker)}
             </span>
-            <span className="shrink-0 text-[13px] text-[var(--ink-muted)]">
+            <span className="shrink-0 text-[13px] text-muted-foreground">
               {orchestratorRoleLabel(worker.role)} · {statusLabel(worker)}
             </span>
-            <span className="ml-auto shrink-0 text-[12px] text-[var(--ink-faint)] tabular-nums">
+            <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular-nums">
               {sessionDuration(worker, now)}
             </span>
           </div>

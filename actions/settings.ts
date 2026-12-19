@@ -31,12 +31,21 @@ const GHOST_ENUM_VALUES: Record<string, readonly string[]> = {
     "Male · English",
     "Male · Russian",
   ],
-  "ghost.call_language": ["Auto", "English", "Russian"],
+  "ghost.call_language": ["Auto", "English", "Russian", "Ukrainian"],
+  "ghost.stt_provider": ["local", "groq", "openai"],
+  "ghost.stt_model": [
+    "whisper-large-v3",
+    "whisper-large-v3-turbo",
+    "gpt-4o-transcribe",
+    "whisper-1",
+  ],
 }
 
 const GHOST_STRING_KEYS = new Set([
   "elevenlabs_api_key",
   "elevenlabs_voice_id",
+  "groq_api_key",
+  "openai_api_key",
   "spotify_client_id",
   "openrouter_api_key",
 ])
@@ -75,7 +84,10 @@ export type SecretFieldView = {
 export type GhostLanguageOption = "English" | "Russian"
 export type GhostVoiceOption =
   "Female · English" | "Female · Russian" | "Male · English" | "Male · Russian"
-export type CallLanguageOption = "Auto" | "English" | "Russian"
+export type CallLanguageOption = "Auto" | "English" | "Russian" | "Ukrainian"
+export type SttProviderOption = "local" | "groq" | "openai"
+export type SttModelOption =
+  "" | "whisper-large-v3" | "whisper-large-v3-turbo" | "gpt-4o-transcribe" | "whisper-1"
 
 export type GhostSettings = {
   general: {
@@ -90,6 +102,10 @@ export type GhostSettings = {
     defaultVoice: GhostVoiceOption
     elevenLabsVoiceId: string
     callLanguage: CallLanguageOption
+    sttProvider: SttProviderOption
+    sttModel: SttModelOption
+    groqApiKey: SecretFieldView
+    openaiApiKey: SecretFieldView
   }
   music: {
     spotifyClientId: string
@@ -115,6 +131,8 @@ function readEnum<T extends string>(key: string, allowed: readonly T[], fallback
 // Secrets are always masked before leaving the server
 export async function getGhostSettings(): Promise<GhostSettings> {
   const elevenLabsRaw = readRawSetting("elevenlabs_api_key")
+  const groqRaw = readRawSetting("groq_api_key")
+  const openaiRaw = readRawSetting("openai_api_key")
   const openRouterRaw = readRawSetting("openrouter_api_key")
   const providerOpenRouter = describeSetting("provider.openrouter.apiKey")
 
@@ -144,9 +162,33 @@ export async function getGhostSettings(): Promise<GhostSettings> {
       elevenLabsVoiceId: readRawSetting("elevenlabs_voice_id") ?? "",
       callLanguage: readEnum(
         "ghost.call_language",
-        ["Auto", "English", "Russian"] as const,
+        ["Auto", "English", "Russian", "Ukrainian"] as const,
         "Auto"
       ),
+      sttProvider: readEnum(
+        "ghost.stt_provider",
+        ["local", "groq", "openai"] as const,
+        "local"
+      ),
+      sttModel: readEnum(
+        "ghost.stt_model",
+        [
+          "",
+          "whisper-large-v3",
+          "whisper-large-v3-turbo",
+          "gpt-4o-transcribe",
+          "whisper-1",
+        ] as const,
+        ""
+      ),
+      groqApiKey: {
+        set: Boolean(groqRaw),
+        masked: maskSecret(groqRaw),
+      },
+      openaiApiKey: {
+        set: Boolean(openaiRaw),
+        masked: maskSecret(openaiRaw),
+      },
     },
     music: {
       spotifyClientId: readRawSetting("spotify_client_id") ?? "",

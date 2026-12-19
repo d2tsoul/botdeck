@@ -36,16 +36,16 @@ const CHAT_RELAY_UPDATED_EVENT = "ghost:chat-relay-updated"
 type SetupMode = "bootstrap" | "join-invite" | "configure"
 
 const INPUT_CLASS =
-  "h-8 min-w-0 w-full rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] hover:bg-[#303034] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+  "h-8 min-w-0 w-full rounded-lg border border-input bg-background px-3 text-[12px] text-foreground outline-none placeholder:text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
 
 const SECONDARY_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80 active:bg-accent disabled:cursor-default disabled:opacity-40"
 
 const PRIMARY_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#F2F2F3] px-3 text-[12px] font-medium text-[#0E0E10] transition-colors hover:bg-white active:bg-[#C8C8CC] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 active:bg-primary/80 disabled:cursor-default disabled:opacity-40"
 
 const DESTRUCTIVE_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2B8B5] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-destructive/10 px-3 text-[12px] text-destructive transition-colors hover:bg-destructive/20 disabled:cursor-default disabled:opacity-40"
 
 function normalizeHandleInput(raw: string): string {
   return raw.trim().replace(/^@+/, "")
@@ -680,50 +680,50 @@ export function ChatRelayPanel() {
       data-testid="chat-relay-panel"
       className="flex flex-col"
     >
-      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
+      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-muted-foreground">
         Shared Chat (Relay)
       </h2>
-      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-[13px] text-inherit ring-0">
+      <Card className="gap-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card py-0 text-[13px] text-inherit ring-0">
         {/* Status header row */}
-        <div className="flex flex-col gap-3 bg-[#1A1A1D] px-4 py-3">
+        <div className="flex flex-col gap-3 bg-card px-4 py-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-medium text-[#F2F2F3]">
+                <span className="text-[13px] font-medium text-foreground">
                   Relay server
                 </span>
                 {loading ? (
-                  <Spinner className="size-3.5 text-[#9A9AA0]" />
+                  <Spinner className="size-3.5 text-muted-foreground" />
                 ) : connectionState === "connected" ? (
                   <Badge
                     variant="secondary"
                     data-testid="chat-relay-status-badge"
-                    className="gap-1.5 bg-[#222226] text-[11.5px] font-normal text-ok"
+                    className="gap-1.5 text-[11.5px] font-normal text-emerald-500"
                   >
-                    <span className="size-1.5 rounded-full bg-ok" />
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
                     Connected
                   </Badge>
                 ) : connectionState === "configured" ? (
                   <Badge
                     variant="secondary"
                     data-testid="chat-relay-status-badge"
-                    className="gap-1.5 bg-[#222226] text-[11.5px] font-normal text-betelgeuse"
+                    className="gap-1.5 text-[11.5px] font-normal text-amber-500"
                   >
-                    <span className="size-1.5 rounded-full bg-betelgeuse" />
+                    <span className="size-1.5 rounded-full bg-amber-500" />
                     Configured
                   </Badge>
                 ) : (
                   <Badge
                     variant="secondary"
                     data-testid="chat-relay-status-badge"
-                    className="gap-1.5 bg-[#222226] text-[11.5px] font-normal text-[#9A9AA0]"
+                    className="gap-1.5 text-[11.5px] font-normal text-muted-foreground"
                   >
-                    <span className="size-1.5 rounded-full border border-[#9A9AA0]" />
+                    <span className="size-1.5 rounded-full border border-muted-foreground" />
                     Not connected
                   </Badge>
                 )}
                 {healthNote?.healthy && (
-                  <span className="inline-flex items-center gap-1 text-[11.5px] text-ok">
+                  <span className="inline-flex items-center gap-1 text-[11.5px] text-emerald-500">
                     <CheckIcon className="size-3" />
                     {healthNote.message}
                   </span>
@@ -731,13 +731,15 @@ export function ChatRelayPanel() {
               </div>
 
               {loading ? (
-                <span className="text-[12px] text-[#9A9AA0]">Checking relay status…</span>
+                <span className="text-[12px] text-muted-foreground">
+                  Checking relay status…
+                </span>
               ) : relay?.configured ? (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[#9A9AA0]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
                   {relay.serverUrl && (
                     <span
                       title={relay.serverUrl}
-                      className="max-w-[340px] truncate font-mono text-[11.5px] text-[#C8C8CC]"
+                      className="max-w-[340px] truncate font-mono text-[11.5px] text-foreground/85"
                     >
                       {relay.serverUrl}
                     </span>
@@ -745,7 +747,7 @@ export function ChatRelayPanel() {
                   {me && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono text-[11.5px] text-[#F2F2F3]">
+                      <span className="font-mono text-[11.5px] text-foreground">
                         {formatHandle(me.handle)}
                       </span>
                       {me.displayName && me.displayName !== me.handle && (
@@ -763,14 +765,14 @@ export function ChatRelayPanel() {
                   )}
                 </div>
               ) : (
-                <span className="text-[12px] text-[#9A9AA0]">
+                <span className="text-[12px] text-muted-foreground">
                   Connect to a self-hosted relay to share rooms with people and local
                   bots.
                 </span>
               )}
 
               {activeError && (
-                <p className="m-0 pt-0.5 text-[12px] text-[#F2B8B5]">{activeError}</p>
+                <p className="m-0 pt-0.5 text-[12px] text-destructive">{activeError}</p>
               )}
             </div>
 
@@ -785,7 +787,7 @@ export function ChatRelayPanel() {
                   {checkingHealth ? (
                     <Spinner className="size-3" />
                   ) : (
-                    <RefreshCwIcon className="size-3.5 text-[#9A9AA0]" />
+                    <RefreshCwIcon className="size-3.5 text-muted-foreground" />
                   )}
                   Reconnect
                 </button>
@@ -796,9 +798,9 @@ export function ChatRelayPanel() {
                   onClick={() => setSetupOpen((open) => !open)}
                 >
                   {setupOpen ? (
-                    <ChevronUpIcon className="size-3.5 text-[#9A9AA0]" />
+                    <ChevronUpIcon className="size-3.5 text-muted-foreground" />
                   ) : (
-                    <ChevronDownIcon className="size-3.5 text-[#9A9AA0]" />
+                    <ChevronDownIcon className="size-3.5 text-muted-foreground" />
                   )}
                   {setupOpen ? "Hide setup" : "Configure"}
                 </button>
@@ -829,13 +831,13 @@ export function ChatRelayPanel() {
 
         {/* Local Bot Bridge controls & visibility when configured */}
         {relay?.configured && (
-          <div className="flex flex-col gap-3 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex flex-col gap-3 bg-card px-4 py-3">
             <div className="flex items-center justify-between gap-4">
               <div className="flex min-w-0 flex-col">
-                <span className="text-[13px] font-medium text-[#F2F2F3]">
+                <span className="text-[13px] font-medium text-foreground">
                   Local Bot Bridge
                 </span>
-                <span className="text-[12px] text-[#9A9AA0]">
+                <span className="text-[12px] text-muted-foreground">
                   {relay.enabled
                     ? relay.connected
                       ? "Your local bots are online and listening in bridged rooms."
@@ -846,25 +848,24 @@ export function ChatRelayPanel() {
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {togglingBridge && <Spinner className="size-3 text-[#9A9AA0]" />}
+                {togglingBridge && <Spinner className="size-3 text-muted-foreground" />}
                 <Switch
                   aria-label="Enable local bot bridge"
                   checked={relay.enabled}
                   disabled={togglingBridge}
                   onCheckedChange={(next) => void handleToggleBridge(next)}
-                  className="h-[22px] w-[36px] data-checked:bg-[#F2F2F3] data-unchecked:bg-[#303034] hover:data-unchecked:bg-[#3D3D3F] data-[size=default]:h-[22px] data-[size=default]:w-[36px] dark:data-unchecked:bg-[#303034]"
                 />
               </div>
             </div>
 
-            <div className="grid gap-3 border-t border-[#222226] pt-3 sm:grid-cols-2">
+            <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[#9A9AA0]">
+                <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                   <BotIcon className="size-3.5" />
                   Registered local bots
                 </span>
                 {registeredBots.length === 0 ? (
-                  <span className="text-[12px] text-[#8F8F91]">
+                  <span className="text-[12px] text-muted-foreground/80">
                     {relay.enabled
                       ? "No local bots registered yet."
                       : "Bridge is paused."}
@@ -876,7 +877,7 @@ export function ChatRelayPanel() {
                         key={bot.handle}
                         variant="secondary"
                         title={`${bot.displayName} (${bot.roomCount} ${bot.roomCount === 1 ? "room" : "rooms"})`}
-                        className="bg-[#222226] font-mono text-[11px] font-normal text-[#C8C8CC]"
+                        className="font-mono text-[11px] font-normal"
                       >
                         {formatHandle(bot.handle)}
                       </Badge>
@@ -886,12 +887,12 @@ export function ChatRelayPanel() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[#9A9AA0]">
+                <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                   <HashIcon className="size-3.5" />
                   Bridged rooms
                 </span>
                 {displayRooms.length === 0 ? (
-                  <span className="text-[12px] text-[#8F8F91]">
+                  <span className="text-[12px] text-muted-foreground/80">
                     No rooms bridged yet.
                   </span>
                 ) : (
@@ -909,10 +910,10 @@ export function ChatRelayPanel() {
                         }
                         onClick={() => void handleToggleRoomBridge(room.id)}
                         className={cn(
-                          "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-colors",
+                          "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-colors",
                           room.bridged
-                            ? "bg-[#272729] text-[#F2F2F3] hover:bg-[#303034]"
-                            : "bg-[#141416] text-[#8F8F91] hover:bg-[#222226] hover:text-[#C8C8CC]"
+                            ? "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+                            : "bg-muted/60 text-muted-foreground hover:bg-accent hover:text-foreground"
                         )}
                       >
                         {togglingRoomId === room.id ? (
@@ -921,7 +922,9 @@ export function ChatRelayPanel() {
                           <span
                             className={cn(
                               "size-1.5 rounded-full",
-                              room.bridged ? "bg-ok" : "border border-[#8F8F91]"
+                              room.bridged
+                                ? "bg-emerald-500"
+                                : "border border-muted-foreground"
                             )}
                           />
                         )}
@@ -937,10 +940,10 @@ export function ChatRelayPanel() {
 
         {/* Setup / Reconfigure modes */}
         {showSetup && (
-          <div className="flex flex-col gap-3.5 bg-[#1A1A1D] px-4 py-3.5">
+          <div className="flex flex-col gap-3.5 bg-card px-4 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
-                className="gh-switch bg-[#141416]"
+                className="inline-flex gap-0.5 rounded-full bg-muted p-0.5"
                 role="group"
                 aria-label="Relay setup mode"
               >
@@ -948,7 +951,7 @@ export function ChatRelayPanel() {
                   type="button"
                   aria-pressed={mode === "bootstrap"}
                   onClick={() => setMode("bootstrap")}
-                  className="inline-flex items-center gap-1.5 text-[12px]"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[pressed=true]:bg-background aria-[pressed=true]:font-medium aria-[pressed=true]:text-foreground aria-[pressed=true]:shadow-xs"
                 >
                   <UserPlusIcon className="size-3.5" />
                   Create owner
@@ -957,7 +960,7 @@ export function ChatRelayPanel() {
                   type="button"
                   aria-pressed={mode === "join-invite"}
                   onClick={() => setMode("join-invite")}
-                  className="inline-flex items-center gap-1.5 text-[12px]"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[pressed=true]:bg-background aria-[pressed=true]:font-medium aria-[pressed=true]:text-foreground aria-[pressed=true]:shadow-xs"
                 >
                   <Link2Icon className="size-3.5" />
                   Join invite
@@ -966,7 +969,7 @@ export function ChatRelayPanel() {
                   type="button"
                   aria-pressed={mode === "configure"}
                   onClick={() => setMode("configure")}
-                  className="inline-flex items-center gap-1.5 text-[12px]"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[pressed=true]:bg-background aria-[pressed=true]:font-medium aria-[pressed=true]:text-foreground aria-[pressed=true]:shadow-xs"
                 >
                   <KeyRoundIcon className="size-3.5" />
                   Existing token
@@ -976,15 +979,17 @@ export function ChatRelayPanel() {
 
             {mode === "bootstrap" && (
               <form onSubmit={handleBootstrap} className="flex flex-col gap-2.5">
-                <p className="m-0 text-[12px] text-[#9A9AA0]">
+                <p className="m-0 text-[12px] text-muted-foreground">
                   First time on a fresh relay? Create the owner account and store your
                   token locally on this Mac.
                 </p>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] text-[#9A9AA0]">Relay server URL</span>
+                  <span className="text-[11.5px] text-muted-foreground">
+                    Relay server URL
+                  </span>
                   <div className="relative">
-                    <ServerIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[#8F8F91]" />
+                    <ServerIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input
                       type="url"
                       required
@@ -1000,7 +1005,9 @@ export function ChatRelayPanel() {
 
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11.5px] text-[#9A9AA0]">Your @handle</span>
+                    <span className="text-[11.5px] text-muted-foreground">
+                      Your @handle
+                    </span>
                     <input
                       type="text"
                       required
@@ -1013,7 +1020,7 @@ export function ChatRelayPanel() {
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11.5px] text-[#9A9AA0]">
+                    <span className="text-[11.5px] text-muted-foreground">
                       Display name (optional)
                     </span>
                     <input
@@ -1028,7 +1035,7 @@ export function ChatRelayPanel() {
                 </div>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] text-[#9A9AA0]">
+                  <span className="text-[11.5px] text-muted-foreground">
                     Bootstrap secret (optional)
                   </span>
                   <input
@@ -1061,16 +1068,16 @@ export function ChatRelayPanel() {
 
             {mode === "join-invite" && (
               <form onSubmit={handleJoinInvite} className="flex flex-col gap-2.5">
-                <p className="m-0 text-[12px] text-[#9A9AA0]">
+                <p className="m-0 text-[12px] text-muted-foreground">
                   Paste a full invite link or an invite code to join a shared room.
                 </p>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] text-[#9A9AA0]">
+                  <span className="text-[11.5px] text-muted-foreground">
                     Invite link or code
                   </span>
                   <div className="relative">
-                    <Link2Icon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[#8F8F91]" />
+                    <Link2Icon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input
                       type="text"
                       required
@@ -1085,16 +1092,18 @@ export function ChatRelayPanel() {
                 </label>
 
                 {inviteInput.trim() && (parsedInvite.code || parsedInvite.serverUrl) && (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[8px] bg-[#141416] px-2.5 py-1.5 font-mono text-[11px] text-[#9A9AA0]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
                     {parsedInvite.serverUrl && (
                       <span className="truncate">
                         server{" "}
-                        <span className="text-[#C8C8CC]">{parsedInvite.serverUrl}</span>
+                        <span className="text-foreground/85">
+                          {parsedInvite.serverUrl}
+                        </span>
                       </span>
                     )}
                     {parsedInvite.code && (
                       <span>
-                        code <span className="text-[#F2F2F3]">{parsedInvite.code}</span>
+                        code <span className="text-foreground">{parsedInvite.code}</span>
                       </span>
                     )}
                   </div>
@@ -1102,7 +1111,7 @@ export function ChatRelayPanel() {
 
                 {(!parsedInvite.serverUrl || inviteServerUrl.trim().length > 0) && (
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11.5px] text-[#9A9AA0]">
+                    <span className="text-[11.5px] text-muted-foreground">
                       Relay server URL{" "}
                       {parsedInvite.serverUrl ? "(optional override)" : ""}
                     </span>
@@ -1121,7 +1130,7 @@ export function ChatRelayPanel() {
 
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11.5px] text-[#9A9AA0]">
+                    <span className="text-[11.5px] text-muted-foreground">
                       Handle {me ? "(optional)" : ""}
                     </span>
                     <input
@@ -1135,7 +1144,7 @@ export function ChatRelayPanel() {
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11.5px] text-[#9A9AA0]">
+                    <span className="text-[11.5px] text-muted-foreground">
                       Display name (optional)
                     </span>
                     <input
@@ -1168,14 +1177,16 @@ export function ChatRelayPanel() {
 
             {mode === "configure" && (
               <form onSubmit={handleConfigure} className="flex flex-col gap-2.5">
-                <p className="m-0 text-[12px] text-[#9A9AA0]">
+                <p className="m-0 text-[12px] text-muted-foreground">
                   Connect with an existing relay server URL and bearer token.
                 </p>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11.5px] text-[#9A9AA0]">Relay server URL</span>
+                  <span className="text-[11.5px] text-muted-foreground">
+                    Relay server URL
+                  </span>
                   <div className="relative">
-                    <ServerIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[#8F8F91]" />
+                    <ServerIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input
                       type="url"
                       required
@@ -1191,15 +1202,17 @@ export function ChatRelayPanel() {
 
                 <label className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11.5px] text-[#9A9AA0]">Bearer token</span>
+                    <span className="text-[11.5px] text-muted-foreground">
+                      Bearer token
+                    </span>
                     {relay?.token.set && relay.token.value && (
-                      <span className="font-mono text-[11px] text-[#8F8F91]">
+                      <span className="font-mono text-[11px] text-muted-foreground">
                         Saved ({relay.token.value})
                       </span>
                     )}
                   </div>
                   <div className="relative">
-                    <KeyRoundIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[#8F8F91]" />
+                    <KeyRoundIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input
                       type="password"
                       required={!relay?.token.set}
@@ -1237,8 +1250,8 @@ export function ChatRelayPanel() {
         )}
 
         {/* Privacy callout */}
-        <div className="flex items-center gap-2.5 bg-[#1A1A1D] px-4 py-2.5 text-[12px] text-[#9A9AA0]">
-          <ShieldCheckIcon className="size-3.5 shrink-0 text-[#9A9AA0]" />
+        <div className="flex items-center gap-2.5 bg-card px-4 py-2.5 text-[12px] text-muted-foreground">
+          <ShieldCheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <span>
             Only room messages cross your relay server. Your bots, API keys, and memory
             stay on this Mac.

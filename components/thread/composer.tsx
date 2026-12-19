@@ -80,7 +80,7 @@ async function uploadPicture(file: File): Promise<FileUIPart> {
 }
 
 const ROUND_BUTTON =
-  "grid size-10 shrink-0 place-items-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--ink)] active:bg-[var(--fill-strong)] disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+  "grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 
 function WaveIcon() {
   return (
@@ -147,7 +147,7 @@ export function composerModelGroups(
 }
 
 const TOOLBAR_PILL =
-  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#222226] px-2.5 text-[12px] transition-colors hover:bg-[#272729]"
+  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary px-2.5 text-[12px] transition-colors hover:bg-secondary/80"
 
 function ModelSelect({
   selectedModel,
@@ -166,16 +166,16 @@ function ModelSelect({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Select model"
-        className={cn(TOOLBAR_PILL, "max-w-48 text-[#F2F2F3]")}
+        className={cn(TOOLBAR_PILL, "max-w-48 text-foreground")}
       >
         <span className="truncate">{labelForModelSpec(selectedModel) || "Model"}</span>
-        <ChevronDownIcon className="size-3 shrink-0 text-[#9A9AA0]" />
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
         side="top"
         sideOffset={8}
-        className="max-h-80 w-64 border-[#2B2B2E] bg-[#1A1A1D]"
+        className="max-h-80 w-64 border border-border bg-popover"
       >
         {groups.map((group, index) => (
           <React.Fragment key={group.label}>
@@ -195,7 +195,7 @@ function ModelSelect({
                   />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   {item.install && (
-                    <span className="shrink-0 rounded-full bg-[#222226] px-2 py-0.5 text-[10.5px] text-[#9A9AA0]">
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">
                       Install
                     </span>
                   )}
@@ -222,7 +222,7 @@ function EffortSelect({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Select effort"
-        className={cn(TOOLBAR_PILL, "text-[#9A9AA0] hover:text-[#F2F2F3]")}
+        className={cn(TOOLBAR_PILL, "text-muted-foreground hover:text-foreground")}
       >
         <span>Effort: {current.label}</span>
         <ChevronDownIcon className="size-3 shrink-0" />
@@ -231,7 +231,7 @@ function EffortSelect({
         align="start"
         side="top"
         sideOffset={8}
-        className="w-36 border-[#2B2B2E] bg-[#1A1A1D]"
+        className="w-36 border border-border bg-popover"
       >
         {EFFORT_OPTIONS.map((option) => (
           <DropdownMenuItem key={option.id} onClick={() => onEffortChange(option.id)}>
@@ -523,21 +523,21 @@ export function Composer({
           event.preventDefault()
           addPictures(Array.from(event.dataTransfer.files))
         }}
-        className="relative flex w-full flex-col gap-1.5 rounded-[24px] bg-[#1A1A1D] py-2 pr-2 pl-4 transition-shadow focus-within:shadow-[0_0_0_1px_var(--ring)]"
+        className="relative flex w-full flex-col gap-1.5 rounded-3xl border border-border bg-card py-2 pr-2 pl-4 transition-shadow focus-within:ring-1 focus-within:ring-ring"
       >
         {busy && (
-          <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-[var(--ink-faint)] to-transparent" />
+          <div className="absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-muted-foreground to-transparent" />
         )}
         {quote && (
           <div className="flex w-full pt-1">
             <div
               data-testid="composer-quote"
               title={quote}
-              className="flex max-w-full min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[#222226] py-1.5 pr-1.5 pl-2.5 text-[12.5px] text-[#D4D4D8]"
+              className="flex max-w-full min-w-0 items-center gap-2 rounded-xl border border-border bg-muted py-1.5 pr-1.5 pl-2.5 text-[12.5px] text-foreground"
             >
               <CornerDownRightIcon
                 aria-hidden="true"
-                className="size-3.5 shrink-0 text-[#9A9AA0]"
+                className="size-3.5 shrink-0 text-muted-foreground"
               />
               <span className="min-w-0 truncate">{shortenQuote(quote)}</span>
               <button
@@ -545,7 +545,7 @@ export function Composer({
                 aria-label="Remove quote"
                 title="Remove quote"
                 onClick={() => setQuote(null)}
-                className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#9A9AA0] transition-colors hover:bg-[var(--fill-strong)] hover:text-[#F2F2F3]"
+                className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 <XIcon className="size-3" />
               </button>
@@ -560,7 +560,7 @@ export function Composer({
                   type="button"
                   aria-label={`Open ${picture.file.name || "pasted picture"}`}
                   onClick={(event) => openPicture(index, event.currentTarget)}
-                  className="block size-16 cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                  className="block size-16 cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
                   <img
@@ -576,7 +576,7 @@ export function Composer({
                   title="Remove picture"
                   disabled={uploading}
                   onClick={() => removePicture(picture.id)}
-                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-[var(--fill-strong)] text-[var(--ink)] hover:bg-[var(--ink-faint)] disabled:opacity-40"
+                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-secondary text-secondary-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -586,7 +586,7 @@ export function Composer({
         )}
         {pictureViewer}
         {pictureNote && (
-          <span role="status" className="text-[12px] text-[var(--ink-muted)]">
+          <span role="status" className="text-[12px] text-muted-foreground">
             {pictureNote}
           </span>
         )}
@@ -626,7 +626,7 @@ export function Composer({
             autoFocus={autoFocus}
             placeholder={placeholder}
             disabled={disabled}
-            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[length:var(--message-text)] leading-[var(--message-leading)] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] disabled:opacity-40"
+            className="block [field-sizing:content] max-h-64 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[15px] leading-[1.6] text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-40"
           />
         </div>
         <div className="flex w-full items-center gap-1">
@@ -677,11 +677,11 @@ export function Composer({
               className={cn(
                 ROUND_BUTTON,
                 "relative",
-                (listening || preparing) && "bg-[var(--fill)] text-[var(--ink)]"
+                (listening || preparing) && "bg-accent text-foreground"
               )}
             >
               {listening && (
-                <span className="absolute inset-0 animate-ping rounded-full border border-[var(--ink-faint)]/40" />
+                <span className="absolute inset-0 animate-ping rounded-full border border-muted-foreground/40" />
               )}
               <MicIcon className="size-4" />
             </button>
@@ -694,7 +694,7 @@ export function Composer({
           />
         </div>
       </form>
-      <span className="text-[12px] text-[var(--ink-faint)]">
+      <span className="text-[12px] text-muted-foreground">
         {listening
           ? dictation.state === "starting"
             ? "Starting dictation…"

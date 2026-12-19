@@ -168,7 +168,7 @@ function BlockedMark() {
       role="img"
       aria-label="Blocked"
       title="Blocked by an unfinished issue"
-      className="h-[20px] rounded-[6px] border-0 bg-[#3A2224] px-1.5 py-0 text-[11px] font-normal text-[#F2B8B5] dark:bg-[#3A2224]"
+      className="h-[20px] rounded-md px-1.5 py-0 text-[11px] font-normal"
     >
       Blocked
     </Badge>
@@ -226,7 +226,7 @@ export function IssueStatusMark({ state }: { state: GhostIssueGroupKey }) {
       <span
         aria-hidden="true"
         data-status-mark="done"
-        className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[#303034] text-[#C8C8CC]"
+        className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground"
       >
         <svg
           width="12"
@@ -256,8 +256,12 @@ export function IssueStatusMark({ state }: { state: GhostIssueGroupKey }) {
         strokeWidth="1.5"
         className="shrink-0"
       >
-        <circle cx="9" cy="9" r="6.5" stroke="#3D3D3F" />
-        <path d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5" stroke="#F2F2F3" strokeLinecap="round" />
+        <circle cx="9" cy="9" r="6.5" stroke="var(--border)" />
+        <path
+          d="M9 2.5a6.5 6.5 0 0 1 6.5 6.5"
+          stroke="var(--foreground)"
+          strokeLinecap="round"
+        />
       </svg>
     )
   }
@@ -273,7 +277,7 @@ export function IssueStatusMark({ state }: { state: GhostIssueGroupKey }) {
       strokeWidth="1.5"
       className="shrink-0"
     >
-      <circle cx="9" cy="9" r="6.5" stroke="#3D3D3F" />
+      <circle cx="9" cy="9" r="6.5" stroke="var(--border)" />
     </svg>
   )
 }
@@ -292,7 +296,7 @@ function WorkerBadge({
     <>
       <span
         aria-hidden="true"
-        className="flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-[#272729] text-[11px] font-medium text-[#C8C8CC] tabular-nums"
+        className="flex size-5 shrink-0 items-center justify-center rounded-md bg-secondary text-[11px] font-medium text-secondary-foreground tabular-nums"
       >
         {number}
       </span>
@@ -314,7 +318,7 @@ function WorkerBadge({
             }}
           />
         }
-        className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] transition-colors hover:bg-transparent hover:text-[#F2F2F3] focus-visible:border-transparent focus-visible:ring-0 dark:hover:bg-transparent"
+        className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground focus-visible:border-transparent focus-visible:ring-0 dark:hover:bg-transparent"
       >
         {inner}
       </Badge>
@@ -324,7 +328,7 @@ function WorkerBadge({
   return (
     <Badge
       variant="ghost"
-      className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-[#9A9AA0] hover:bg-transparent hover:text-[#9A9AA0] dark:hover:bg-transparent"
+      className="h-auto gap-1.5 rounded-none border-0 bg-transparent px-0 py-0 text-[12px] font-normal text-muted-foreground hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent"
     >
       {inner}
     </Badge>
@@ -572,11 +576,11 @@ export const IssueView = React.memo(function IssueView({
   const headerBar = (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="flex shrink-0 items-baseline gap-3">
-        <h1 className="m-0 flex shrink-0 items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#F2F2F3]">
+        <h1 className="m-0 flex shrink-0 items-baseline gap-2 text-[20px] font-medium tracking-[-0.01em] whitespace-nowrap text-foreground">
           Issues
           <Badge
             variant="ghost"
-            className="h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[13px] font-normal tracking-normal whitespace-nowrap text-[#9A9AA0] tabular-nums hover:bg-transparent hover:text-[#9A9AA0] dark:hover:bg-transparent"
+            className="h-auto rounded-none border-0 bg-transparent px-0 py-0 text-[13px] font-normal tracking-normal whitespace-nowrap text-muted-foreground tabular-nums hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent"
           >
             {openCount} open
           </Badge>
@@ -586,14 +590,12 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-pressed={scope === "all"}
             onClick={() => setScope((current) => (current === "bot" ? "all" : "bot"))}
-            className="shrink-0 text-[12px] whitespace-nowrap text-[#9A9AA0] transition-colors hover:text-[#F2F2F3]"
+            className="shrink-0 cursor-pointer text-[12px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground"
           >
             {scope === "bot" ? "This bot" : "All bots"}
           </button>
         )}
       </div>
-      {/* Search stays a quiet, unfilled icon so the header reads as
-          Issues · N open on the left, [List | Board] + New issue on the right */}
       <div className="ml-auto flex min-w-0 items-center gap-2">
         {searchOpen ? (
           <input
@@ -612,14 +614,14 @@ export const IssueView = React.memo(function IssueView({
             onBlur={() => {
               if (!search.trim()) setSearchOpen(false)
             }}
-            className="h-8 w-40 min-w-0 shrink rounded-[8px] bg-[#1A1A1D] px-2.5 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+            className="h-8 w-40 min-w-0 shrink rounded-lg border border-input bg-card px-2.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
           />
         ) : (
           <button
             type="button"
             aria-label="Filter issues"
             onClick={() => setSearchOpen(true)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-transparent text-[#9A9AA0] transition-colors hover:bg-[#222226] hover:text-[#F2F2F3] active:bg-[#272729]"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <svg
               aria-hidden="true"
@@ -640,7 +642,7 @@ export const IssueView = React.memo(function IssueView({
             sits over a visible label that truncates with "…" */}
         <div
           data-testid="milestone-filter"
-          className="relative flex h-8 max-w-44 min-w-28 shrink items-center gap-1 rounded-[8px] bg-[#1A1A1D] pr-2 pl-2.5 text-[12px] text-[#F2F2F3] has-[select:focus-visible]:shadow-[0_0_0_1.5px_#9A9AA0]"
+          className="relative flex h-8 max-w-44 min-w-28 shrink items-center gap-1 rounded-lg border border-input bg-card pr-2 pl-2.5 text-[12px] text-foreground has-[select:focus-visible]:ring-2 has-[select:focus-visible]:ring-ring/50"
         >
           <span
             aria-hidden="true"
@@ -659,7 +661,7 @@ export const IssueView = React.memo(function IssueView({
             strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="shrink-0 text-[#9A9AA0]"
+            className="shrink-0 text-muted-foreground"
           >
             <path d="M2.5 4 5 6.5 7.5 4" />
           </svg>
@@ -679,7 +681,7 @@ export const IssueView = React.memo(function IssueView({
           </select>
         </div>
         <div
-          className="gh-switch shrink-0 whitespace-nowrap [&>button]:px-3"
+          className="inline-flex shrink-0 gap-0.5 rounded-full bg-muted p-0.5 whitespace-nowrap"
           role="group"
           aria-label="Group"
         >
@@ -687,6 +689,7 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-current={grouping === "status" ? "true" : undefined}
             onClick={() => setGrouping("status")}
+            className="h-7 cursor-pointer rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
           >
             Status
           </button>
@@ -694,12 +697,13 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-current={grouping === "milestone" ? "true" : undefined}
             onClick={() => setGrouping("milestone")}
+            className="h-7 cursor-pointer rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
           >
             Milestone
           </button>
         </div>
         <div
-          className="gh-switch shrink-0 whitespace-nowrap [&>button]:px-3"
+          className="inline-flex shrink-0 gap-0.5 rounded-full bg-muted p-0.5 whitespace-nowrap"
           role="group"
           aria-label="Layout"
         >
@@ -707,6 +711,7 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-current={layout === "list" ? "true" : undefined}
             onClick={() => setLayout("list")}
+            className="h-7 cursor-pointer rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
           >
             List
           </button>
@@ -714,6 +719,7 @@ export const IssueView = React.memo(function IssueView({
             type="button"
             aria-current={layout === "board" ? "true" : undefined}
             onClick={() => setLayout("board")}
+            className="h-7 cursor-pointer rounded-full px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground aria-[current]:bg-background aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:shadow-xs"
           >
             Board
           </button>
@@ -722,7 +728,7 @@ export const IssueView = React.memo(function IssueView({
           type="button"
           data-testid="issue-new"
           onClick={() => setDialog({ issue: null })}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[#222226] pr-3 pl-2 text-[12px] whitespace-nowrap text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary pr-3 pl-2 text-[12px] whitespace-nowrap text-secondary-foreground transition-colors hover:bg-secondary/80"
         >
           <svg
             aria-hidden="true"
@@ -767,24 +773,24 @@ export const IssueView = React.memo(function IssueView({
               openIssue(issue)
             }
           }}
-          className="group/row flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-[10px] px-[10px] text-left transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          className="group/row flex h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-[10px] text-left transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <button
             type="button"
             aria-label={`Change status for ${issue.identifier}`}
             disabled={updatingId === issue.id}
             onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
-            className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+            className="flex shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <IssueStatusMark state={groupKey} />
           </button>
-          <span className="w-[44px] shrink-0 text-[12px] text-[#9A9AA0] tabular-nums">
+          <span className="w-[44px] shrink-0 text-[12px] text-muted-foreground tabular-nums">
             {issue.identifier}
           </span>
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-[14px]",
-              isDone ? "text-[#8F8F91] line-through" : "text-[#F2F2F3]"
+              isDone ? "text-muted-foreground line-through" : "text-foreground"
             )}
           >
             {issue.title}
@@ -798,7 +804,7 @@ export const IssueView = React.memo(function IssueView({
               type="button"
               disabled={isSpawning}
               onClick={(event) => void handleSpawnWorker(event, issue)}
-              className="hidden h-[28px] shrink-0 items-center gap-1.5 rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/row:inline-flex group-hover/row:inline-flex hover:bg-[#3D3D3F]"
+              className="hidden h-[28px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary px-[10px] text-[12px] text-secondary-foreground transition-colors group-focus-within/row:inline-flex group-hover/row:inline-flex hover:bg-accent"
             >
               {isSpawning && <Spinner className="size-3" />}
               Spawn worker
@@ -806,7 +812,7 @@ export const IssueView = React.memo(function IssueView({
           )}
           <span
             className={cn(
-              "w-[64px] shrink-0 text-right text-[12px] text-[#9A9AA0] tabular-nums",
+              "w-[64px] shrink-0 text-right text-[12px] text-muted-foreground tabular-nums",
               canSpawn && "group-focus-within/row:hidden group-hover/row:hidden"
             )}
           >
@@ -840,7 +846,7 @@ export const IssueView = React.memo(function IssueView({
               openIssue(issue)
             }
           }}
-          className="group/issue-card w-full cursor-pointer gap-[10px] rounded-[12px] bg-[#1A1A1D] p-[12px] text-left text-[13px] text-inherit ring-0 transition-colors hover:bg-[#222226] focus-visible:bg-[#222226] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+          className="group/issue-card w-full cursor-pointer gap-[10px] rounded-xl border border-border bg-card p-[12px] text-left text-[13px] text-inherit ring-0 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <span className="flex items-center gap-2">
             <button
@@ -848,20 +854,22 @@ export const IssueView = React.memo(function IssueView({
               aria-label={`Change status for ${issue.identifier}`}
               disabled={updatingId === issue.id}
               onClick={(event) => void handleCycleStatus(event, issue, groupKey)}
-              className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2F2F3]"
+              className="flex shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <IssueStatusMark state={groupKey} />
             </button>
-            <span className="flex-1 text-[12px] text-[#9A9AA0] tabular-nums">
+            <span className="flex-1 text-[12px] text-muted-foreground tabular-nums">
               {issue.identifier}
             </span>
             {blocked && <BlockedMark />}
-            <span className="text-[12px] text-[#9A9AA0] tabular-nums">{timeLabel}</span>
+            <span className="text-[12px] text-muted-foreground tabular-nums">
+              {timeLabel}
+            </span>
           </span>
           <span
             className={cn(
               "text-[14px] leading-[1.35]",
-              isDone ? "text-[#8F8F91] line-through" : "text-[#F2F2F3]"
+              isDone ? "text-muted-foreground line-through" : "text-foreground"
             )}
           >
             {issue.title}
@@ -873,7 +881,7 @@ export const IssueView = React.memo(function IssueView({
               type="button"
               disabled={isSpawning}
               onClick={(event) => void handleSpawnWorker(event, issue)}
-              className="hidden h-[28px] items-center gap-1.5 self-start rounded-[8px] bg-[#303034] px-[10px] text-[12px] text-[#F2F2F3] transition-colors group-focus-within/issue-card:inline-flex group-hover/issue-card:inline-flex hover:bg-[#3D3D3F]"
+              className="hidden h-[28px] cursor-pointer items-center gap-1.5 self-start rounded-lg bg-secondary px-[10px] text-[12px] text-secondary-foreground transition-colors group-focus-within/issue-card:inline-flex group-hover/issue-card:inline-flex hover:bg-accent"
             >
               {isSpawning && <Spinner className="size-3" />}
               Spawn worker
@@ -885,11 +893,15 @@ export const IssueView = React.memo(function IssueView({
   }
 
   return (
-    <div className="gh flex h-full min-h-0 flex-col bg-[#0E0E10] text-[#F2F2F3]">
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
       {error ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-[13px] text-[#9A9AA0]">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-[13px] text-muted-foreground">
           <p role="alert">{error}</p>
-          <button type="button" className="gh-btn" onClick={load}>
+          <button
+            type="button"
+            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg bg-secondary px-3 text-[12px] text-secondary-foreground hover:bg-secondary/80"
+            onClick={load}
+          >
             Retry
           </button>
         </div>
@@ -903,12 +915,12 @@ export const IssueView = React.memo(function IssueView({
             {headerBar}
             {groups.map((group) => (
               <section key={group.key} aria-label={group.label} className="flex flex-col">
-                <h2 className="m-0 flex min-h-[32px] items-center gap-2 text-[12px] font-normal text-[#9A9AA0]">
+                <h2 className="m-0 flex min-h-[32px] items-center gap-2 text-[12px] font-normal text-muted-foreground">
                   {group.label}
                   <span className="tabular-nums">{group.issues.length}</span>
                 </h2>
                 {group.issues.length === 0 ? (
-                  <p className="py-2 text-[12px] text-[#8F8F91]">No issues.</p>
+                  <p className="py-2 text-[12px] text-muted-foreground">No issues.</p>
                 ) : (
                   <ul className="m-0 -mx-[10px] flex list-none flex-col gap-[2px] p-0">
                     {group.issues.map(renderListRow)}
@@ -927,14 +939,16 @@ export const IssueView = React.memo(function IssueView({
                 key={group.key}
                 render={<section />}
                 aria-label={group.label}
-                className="min-w-0 flex-1 gap-0 rounded-[20px] bg-[#141416] px-2 py-0 pt-1 pb-2 text-[13px] text-inherit ring-0"
+                className="min-w-0 flex-1 gap-0 rounded-2xl border border-border bg-muted/40 px-2 py-0 pt-1 pb-2 text-[13px] text-inherit ring-0"
               >
-                <h2 className="m-0 flex min-h-[36px] items-center gap-2 px-[6px] text-[12px] font-normal text-[#9A9AA0]">
+                <h2 className="m-0 flex min-h-[36px] items-center gap-2 px-[6px] text-[12px] font-normal text-muted-foreground">
                   {group.label}
                   <span className="tabular-nums">{group.issues.length}</span>
                 </h2>
                 {group.issues.length === 0 ? (
-                  <p className="px-[6px] py-2 text-[12px] text-[#8F8F91]">No issues.</p>
+                  <p className="px-[6px] py-2 text-[12px] text-muted-foreground">
+                    No issues.
+                  </p>
                 ) : (
                   <ul className="m-0 flex list-none flex-col gap-[8px] p-0">
                     {group.issues.map(renderBoardCard)}

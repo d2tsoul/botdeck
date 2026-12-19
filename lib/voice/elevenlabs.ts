@@ -26,18 +26,23 @@ export const ELEVENLABS_PRESET_VOICES: Record<VoicePreset, string> = {
 }
 export const DEFAULT_VOICE_PRESET: VoicePreset = "Female · English"
 
-export type VoiceLanguage = "auto" | "en" | "ru"
+export type VoiceLanguage = "auto" | "en" | "ru" | "uk"
 export const VOICE_LANGUAGES: { id: VoiceLanguage; label: string }[] = [
   { id: "auto", label: "Auto" },
   { id: "en", label: "English" },
   { id: "ru", label: "Russian" },
+  { id: "uk", label: "Ukrainian" },
 ]
 
 // The BCP 47 tag for speech recognition and browser speech synthesis
 export function speechLocale(language: VoiceLanguage, fallback = "en-US"): string {
   if (language === "ru") return "ru-RU"
+  if (language === "uk") return "uk-UA"
   if (language === "en") return "en-US"
-  return fallback.toLowerCase().startsWith("ru") ? "ru-RU" : "en-US"
+  const lower = fallback.toLowerCase()
+  if (lower.startsWith("uk")) return "uk-UA"
+  if (lower.startsWith("ru")) return "ru-RU"
+  return "en-US"
 }
 
 export function isVoicePreset(value: unknown): value is VoicePreset {
@@ -108,6 +113,9 @@ const GOODBYE_ANYWHERE = [
   "до свидания",
   "заверши звонок",
   "конец звонка",
+  "до побачення",
+  "заверши дзвінок",
+  "кінець дзвінка",
 ]
 // Short words that also mean other things ("пока" is also "while"):
 // only when they close the utterance

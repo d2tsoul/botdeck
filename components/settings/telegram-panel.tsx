@@ -47,9 +47,9 @@ function Step({
         className={cn(
           "relative grid size-7 shrink-0 place-items-center rounded-full border font-mono text-[11px]",
           done
-            ? "border-ok/40 bg-ok/10 text-ok"
+            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
             : active
-              ? "border-rigel/50 bg-rigel-soft text-rigel"
+              ? "border-primary/50 bg-primary/10 text-primary"
               : "bg-background text-muted-foreground"
         )}
       >
@@ -129,7 +129,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
   }
 
   return (
-    <Card className="grid gap-6 rounded-xl border bg-surface/50 p-5 text-[13px] text-inherit ring-0 xl:grid-cols-[1fr_220px]">
+    <Card className="grid gap-6 rounded-xl border bg-card p-5 text-[13px] text-inherit ring-0 xl:grid-cols-[1fr_220px]">
       <ol className="flex flex-col">
         <Step
           n={1}
@@ -144,7 +144,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
                 href="https://t.me/BotFather"
                 target="_blank"
                 rel="noreferrer"
-                className="text-rigel hover:underline"
+                className="text-primary hover:underline"
               >
                 @BotFather
               </a>{" "}
@@ -181,7 +181,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
             className="flex flex-col gap-2 sm:flex-row"
           >
             <div className="relative flex-1">
-              <KeyRoundIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <KeyRoundIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="password"
                 value={token}
@@ -193,7 +193,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
                     ? "Token saved — paste a new one to replace it"
                     : "123456789:AAH…"
                 }
-                className="h-8 w-full rounded-lg border border-input bg-transparent pr-2.5 pl-8 font-mono text-[12px] outline-none placeholder:text-faint focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
+                className="h-8 w-full rounded-lg border border-input bg-transparent pr-2.5 pl-8 font-mono text-[12px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
               />
             </div>
             <Button type="submit" size="sm" disabled={saving || !token.trim()}>
@@ -203,17 +203,17 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
           </form>
           <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px]">
             {connected ? (
-              <span className="flex items-center gap-1.5 text-ok">
-                <span className="size-1.5 rounded-full bg-ok" />
+              <span className="flex items-center gap-1.5 text-emerald-500">
+                <span className="size-1.5 rounded-full bg-emerald-500" />
                 polling as @{panel.bot!.username}
               </span>
             ) : panel.configured ? (
-              <span className="flex items-center gap-1.5 text-betelgeuse">
-                <span className="size-1.5 rounded-full bg-betelgeuse" />
+              <span className="flex items-center gap-1.5 text-amber-500">
+                <span className="size-1.5 rounded-full bg-amber-500" />
                 {panel.error ?? "connecting…"}
               </span>
             ) : (
-              <span className="text-faint">
+              <span className="text-muted-foreground">
                 or set TELEGRAM_BOT_TOKEN in .env and restart
               </span>
             )}
@@ -235,7 +235,7 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
             )}
           </div>
           {connected && panel.error && (
-            <p className="font-mono text-[11.5px] text-betelgeuse">{panel.error}</p>
+            <p className="font-mono text-[11.5px] text-amber-500">{panel.error}</p>
           )}
         </Step>
 
@@ -344,10 +344,10 @@ export function TelegramPanelView({ initial }: { initial: TelegramPanel }) {
           </>
         ) : (
           <div className="grid size-[180px] place-items-center rounded-lg border border-dashed text-center">
-            <span className="flex flex-col items-center gap-2 px-4 font-mono text-[11px] text-faint">
+            <span className="flex flex-col items-center gap-2 px-4 font-mono text-[11px] text-muted-foreground">
               {paired ? (
                 <>
-                  <CheckIcon className="size-5 text-ok" />
+                  <CheckIcon className="size-5 text-emerald-500" />
                   remote access on
                 </>
               ) : (

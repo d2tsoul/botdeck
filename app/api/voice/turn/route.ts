@@ -14,9 +14,10 @@ import {
 } from "@/lib/voice/elevenlabs"
 
 const LANGUAGE_RULE: Record<VoiceLanguage, string> = {
-  auto: "Answer in the language the user speaks (Russian or English).",
+  auto: "Answer in the language the user speaks (Ukrainian, Russian, or English).",
   en: "Answer in English.",
   ru: "Отвечай по-русски.",
+  uk: "Відповідай українською.",
 }
 
 function voiceSystemPrompt(agent: Agent, language: VoiceLanguage) {
@@ -49,7 +50,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "agentId and text are required." }, { status: 400 })
   }
   const language: VoiceLanguage =
-    body?.language === "en" || body?.language === "ru" ? body.language : "auto"
+    body?.language === "en" || body?.language === "ru" || body?.language === "uk"
+      ? body.language
+      : "auto"
 
   const agent = db.select().from(agents).where(eq(agents.id, agentId)).get()
   if (!agent) return Response.json({ error: "Bot not found." }, { status: 404 })

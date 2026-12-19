@@ -198,7 +198,7 @@ describe("AI Elements transcript migration", () => {
         live: false,
       })
     )
-    expect(done).toContain("text-ok")
+    expect(done).toContain("text-emerald-500")
     expect(done).toContain("120ms")
   })
 
@@ -219,8 +219,10 @@ describe("AI Elements transcript migration", () => {
       toolCallSrc.indexOf('case "shell":'),
       toolCallSrc.indexOf('case "fs_read":')
     )
-    expect(shellBlock).toContain("text-rigel select-none")
-    expect(shellBlock).toContain('output.exitCode === 0 ? "text-ok" : "text-destructive"')
+    expect(shellBlock).toContain("text-primary select-none")
+    expect(shellBlock).toContain(
+      'output.exitCode === 0 ? "text-emerald-500" : "text-destructive"'
+    )
     expect(shellBlock).toContain("<ToolCode")
 
     const fsListBlock = toolCallSrc.slice(
@@ -228,6 +230,6 @@ describe("AI Elements transcript migration", () => {
       toolCallSrc.indexOf('case "screen_capture":')
     )
     expect(fsListBlock).toContain("<CodeBlockContainer")
-    expect(fsListBlock).toContain('entry.dir ? "text-rigel" : undefined')
+    expect(fsListBlock).toContain('entry.dir ? "text-primary" : undefined')
   })
 })

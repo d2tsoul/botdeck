@@ -136,7 +136,7 @@ describe("parseRightPanelRoute", () => {
     ])
     const panel = code("components/workbench/persistent-right-panel.tsx")
     expect(panel).toContain("React.memo(function PersistentRightPanel")
-    expect(panel).toContain("border-l border-[var(--line)]")
+    expect(panel).toContain("border-l border-border")
     expect(panel).toContain('aria-label="Close panel"')
     expect(panel).toContain("usePathname()")
     expect(panel).toContain("useSearchParams()")

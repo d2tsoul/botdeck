@@ -22,14 +22,16 @@ export default function WorkspaceError({
   return (
     <div className="grid flex-1 place-items-center p-6">
       <div className="flex max-w-md flex-col items-center gap-4 text-center">
-        <TriangleAlertIcon className="size-6 text-betelgeuse" />
+        <TriangleAlertIcon className="size-6 text-amber-500" />
         <div className="flex flex-col gap-1.5">
           <span className="label-mono">{"// runtime error"}</span>
           <h1 className="text-lg font-semibold">Something broke on this screen.</h1>
           <p className="font-mono text-[12px] break-words text-muted-foreground">
             <span data-testid="error-message">{message}</span>
             {error.digest && (
-              <span className="block text-faint">digest {error.digest}</span>
+              <span className="block text-muted-foreground/80">
+                digest {error.digest}
+              </span>
             )}
           </p>
         </div>

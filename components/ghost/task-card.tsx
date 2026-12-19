@@ -74,11 +74,11 @@ function StatusDot({ status }: { status?: string }) {
       aria-hidden
       data-status={status ?? "backlog"}
       className={cn(
-        "mt-[5px] size-2.5 shrink-0 rounded-full border border-white/45",
+        "mt-[5px] size-2.5 shrink-0 rounded-full border border-muted-foreground/60",
         status === "triage" && "border-dashed",
         (status === "in_progress" || status === "in_review") &&
-          "bg-[conic-gradient(rgba(255,255,255,0.7)_0_50%,transparent_50%)]",
-        status === "done" && "border-white/80 bg-white/80"
+          "bg-[conic-gradient(var(--foreground)_0_50%,transparent_50%)]",
+        status === "done" && "border-foreground bg-foreground"
       )}
     />
   )
@@ -89,9 +89,9 @@ export function TaskCard({ items }: { items: TaskCardItem[] }) {
   return (
     <div
       data-slot="task-card"
-      className="flex w-full max-w-[440px] flex-col gap-3 text-white"
+      className="flex w-full max-w-[440px] flex-col gap-3 text-foreground"
     >
-      <span className="font-mono text-[11px] text-white/45">
+      <span className="font-mono text-[11px] text-muted-foreground">
         {items.length === 1
           ? "Task added to Issues"
           : `${items.length} tasks added to Issues`}
@@ -103,15 +103,15 @@ export function TaskCard({ items }: { items: TaskCardItem[] }) {
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex min-w-0 items-baseline gap-2">
                 {item.identifier && (
-                  <span className="shrink-0 rounded-md bg-white/[0.07] px-1.5 py-px font-mono text-[10.5px] text-white/70">
+                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
                     {item.identifier}
                   </span>
                 )}
-                <span className="min-w-0 truncate text-[13.5px] leading-snug text-white/90">
+                <span className="min-w-0 truncate text-[13.5px] leading-snug text-foreground">
                   {item.title}
                 </span>
               </div>
-              <span className="font-mono text-[10.5px] text-white/40">
+              <span className="font-mono text-[10.5px] text-muted-foreground">
                 {[
                   STATUS_LABEL[item.status ?? "backlog"] ?? item.status,
                   item.priority && item.priority !== "none"
@@ -129,7 +129,7 @@ export function TaskCard({ items }: { items: TaskCardItem[] }) {
       <button
         type="button"
         onClick={() => openIssuesTab()}
-        className="w-fit font-mono text-[11px] text-white/55 transition-colors hover:text-white"
+        className="w-fit cursor-pointer font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground"
       >
         Open in Issues →
       </button>

@@ -8,6 +8,7 @@ import { nanoid } from "nanoid"
 import { createAgent, deleteAgent, updateAgent } from "@/actions/agents"
 import { Confirm } from "@/components/confirm"
 import { botAvatarSource, BotProfileAvatar } from "@/components/glyph"
+import { RoomIconPicker } from "@/components/rooms/room-icon"
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import {
   Select,
@@ -104,10 +105,13 @@ async function uploadPicture(file: File): Promise<string> {
 
 /* ───────────────────────────── pieces ───────────────────────────── */
 
-// Ghost Dropdown field: 40px, #1A1A1D, 10px corners, chevron-down
-const DROPDOWN = "gh-field gh-dropdown h-10 data-[size=default]:h-10 w-full border-0"
+const DROPDOWN =
+  "flex h-10 data-[size=default]:h-10 w-full items-center justify-between rounded-lg border border-input bg-background px-3 text-left text-[14px] text-foreground transition-colors hover:bg-accent/50"
+const FIELD_INPUT =
+  "h-10 w-full rounded-lg border border-input bg-background px-3 text-[14px] text-foreground outline-none placeholder:text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+const FIELD_LABEL = "text-[12px] text-muted-foreground"
 const PILL =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-[var(--radius-full)] px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40"
 
 function PicturePicker({
   name,
@@ -150,10 +154,10 @@ function PicturePicker({
         disabled={uploading}
         onClick={() => inputRef.current?.click()}
         className={cn(
-          "relative grid size-16 place-items-center rounded-[16px] text-[var(--ink-muted)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]",
+          "relative grid size-16 cursor-pointer place-items-center rounded-2xl text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           source
-            ? "bg-[var(--fill-active)] text-[var(--ink)]"
-            : "bg-[var(--surface)] shadow-[inset_0_0_0_1.5px_var(--fill-active)] hover:bg-[var(--raised)]"
+            ? "bg-secondary text-foreground"
+            : "border border-border bg-muted/60 hover:bg-accent"
         )}
       >
         {uploading ? (
@@ -163,13 +167,13 @@ function PicturePicker({
             name={name}
             glyph={glyph}
             avatarUrl={avatarUrl}
-            className="size-full rounded-[16px] bg-transparent text-[24px] text-[var(--ink)]"
+            className="size-full rounded-2xl bg-transparent text-[24px] text-foreground"
           />
         ) : (
           <PlusIcon aria-hidden className="size-4" />
         )}
         {source && !uploading && (
-          <span className="absolute -right-1.5 -bottom-1.5 grid size-[22px] place-items-center rounded-full bg-[var(--ring)] text-[var(--ink)] ring-2 ring-[var(--sidebar)]">
+          <span className="absolute -right-1.5 -bottom-1.5 grid size-[22px] place-items-center rounded-full bg-secondary text-foreground ring-2 ring-card">
             <PlusIcon aria-hidden className="size-3" />
           </span>
         )}
@@ -181,7 +185,8 @@ function PicturePicker({
         hidden
         onChange={(event) => void onFile(event.target.files?.[0])}
       />
-      <span className="gh-label">PNG or JPG</span>
+      <span className={FIELD_LABEL}>PNG or JPG · or preset</span>
+      <RoomIconPicker value={avatarUrl ?? ""} onChange={onChange} size="sm" />
     </div>
   )
 }
@@ -238,12 +243,15 @@ function BotForm({ agent }: { agent?: NavAgent }) {
     : [draft.voice, ...BOT_VOICES]
 
   return (
-    <form onSubmit={onSubmit} className="gh flex flex-col gap-4">
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <DialogTitle className="text-[20px] leading-[26px] font-medium tracking-[-0.01em]">
           {agent ? "Edit bot" : "New bot"}
         </DialogTitle>
-        <DialogClose aria-label="Close" className="gh-icon-btn gh-icon-btn-round">
+        <DialogClose
+          aria-label="Close"
+          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
           <XIcon aria-hidden className="size-4" />
         </DialogClose>
       </div>
@@ -256,7 +264,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
       />
 
       <label className="flex w-[240px] max-w-full flex-col gap-1.5 self-center">
-        <span className="gh-label text-center">Name</span>
+        <span className={cn(FIELD_LABEL, "text-center")}>Name</span>
         <input
           aria-label="Name"
           value={draft.name}
@@ -265,14 +273,14 @@ function BotForm({ agent }: { agent?: NavAgent }) {
           autoComplete="off"
           autoFocus={!agent}
           onChange={(event) => set("name", event.target.value)}
-          className="gh-field text-center"
+          className={cn(FIELD_INPUT, "text-center")}
         />
       </label>
 
-      {/* Model and Voice: matching Ghost Dropdown fields, side by side */}
+      {/* Model and Voice: matching Dropdown fields, side by side */}
       <div className="grid grid-cols-2 gap-3">
         <label className="flex min-w-0 flex-col gap-1.5">
-          <span className="gh-label">Model</span>
+          <span className={FIELD_LABEL}>Model</span>
           <Select
             value={draft.model}
             items={BOT_MODEL_OPTIONS.map((option) => ({
@@ -297,7 +305,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
         </label>
 
         <label className="flex min-w-0 flex-col gap-1.5">
-          <span className="gh-label">Voice</span>
+          <span className={FIELD_LABEL}>Voice</span>
           <Select
             value={draft.voice}
             items={voices.map((voice) => ({ value: voice, label: voice }))}
@@ -321,7 +329,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
 
       {draft.model === "claude" && (
         <label className="flex min-w-0 flex-col gap-1.5">
-          <span className="gh-label">Permissions</span>
+          <span className={FIELD_LABEL}>Permissions</span>
           <Select
             value={draft.permissionMode}
             items={BOT_PERMISSION_OPTIONS.map((option) => ({
@@ -350,7 +358,10 @@ function BotForm({ agent }: { agent?: NavAgent }) {
         {agent ? (
           <Confirm
             trigger={
-              <button type="button" className="gh-btn-text inline-flex items-center">
+              <button
+                type="button"
+                className="inline-flex h-9 cursor-pointer items-center px-1 text-[13px] text-muted-foreground transition-colors hover:text-destructive"
+              >
                 Delete bot
               </button>
             }
@@ -381,7 +392,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
             type="button"
             className={cn(
               PILL,
-              "bg-[var(--fill)] text-[var(--ink)] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-active)]"
+              "bg-secondary text-secondary-foreground hover:bg-secondary/80"
             )}
           >
             Cancel
@@ -392,7 +403,7 @@ function BotForm({ agent }: { agent?: NavAgent }) {
             aria-disabled={!valid || saving}
             className={cn(
               PILL,
-              "bg-[var(--ink)] font-medium text-[var(--on-ink)] hover:bg-white active:bg-[var(--ink-2)]"
+              "bg-primary font-medium text-primary-foreground hover:bg-primary/90"
             )}
           >
             {saving && <Spinner className="size-3.5" />}
@@ -412,7 +423,7 @@ export function AgentDialog() {
     <Dialog open={!!state} onOpenChange={(open) => !open && closeDialog()}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[min(92svh,800px)] gap-0 overflow-y-auto rounded-[var(--radius-xl)] bg-[var(--sidebar)] p-6 shadow-[var(--shadow-pop)] ring-0 sm:max-w-[520px]"
+        className="max-h-[min(92svh,800px)] gap-0 overflow-y-auto rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-lg ring-0 sm:max-w-[520px]"
       >
         {state && <BotForm key={state.agent?.id ?? "new"} agent={state.agent} />}
       </DialogContent>

@@ -56,7 +56,7 @@ function PullProgress({ pull }: { pull: LocalModelsPanel["pulls"][number] }) {
     <div className="flex flex-col gap-1">
       <div className="h-1 overflow-hidden rounded-full bg-muted">
         <div
-          className="h-full rounded-full bg-rigel transition-[width] duration-500"
+          className="h-full rounded-full bg-primary transition-[width] duration-500"
           style={{ width: `${percent}%` }}
         />
       </div>
@@ -154,18 +154,18 @@ export function LocalModelsCard() {
   const pullFor = (model: string) => panel?.pulls.find((p) => same(p.model, model))
 
   return (
-    <Card className="gap-4 rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
+    <Card className="gap-4 rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0">
       <div className="flex items-start gap-3">
         <span
           className={cn(
             "mt-1.5 size-1.5 shrink-0 rounded-full",
             !panel
-              ? "bg-faint/50"
+              ? "bg-muted-foreground/50"
               : panel.running
                 ? panel.connected
-                  ? "bg-ok"
-                  : "bg-warn"
-                : "bg-faint/50"
+                  ? "bg-emerald-500"
+                  : "bg-amber-500"
+                : "bg-muted-foreground/50"
           )}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -215,7 +215,9 @@ export function LocalModelsCard() {
             </Button>
           )}
           {panel?.running && panel.connected && (
-            <span className="ml-auto font-mono text-[10.5px] text-ok">connected</span>
+            <span className="ml-auto font-mono text-[10.5px] text-emerald-500">
+              connected
+            </span>
           )}
           {panel && !panel.running && panel.installed && (
             <Button
@@ -269,15 +271,15 @@ export function LocalModelsCard() {
             key={model.name}
             className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2"
           >
-            <CheckIcon className="size-3.5 text-ok" />
+            <CheckIcon className="size-3.5 text-emerald-500" />
             <span className="font-mono text-[12px]">{model.name}</span>
-            <span className="font-mono text-[10.5px] text-faint">
+            <span className="font-mono text-[10.5px] text-muted-foreground">
               {[model.parameters, size(model.size)].filter(Boolean).join(" · ")}
             </span>
             {isDefault(model.name) ? (
               <Badge
                 variant="outline"
-                className="ml-auto h-auto rounded-sm border-rigel/30 px-1.5 py-px font-mono text-[10px] font-normal text-rigel"
+                className="ml-auto h-auto rounded-sm border-primary/30 px-1.5 py-px font-mono text-[10px] font-normal text-primary"
               >
                 default
               </Badge>
@@ -314,19 +316,19 @@ export function LocalModelsCard() {
                 <div key={model.model} className="flex flex-col gap-1.5 px-3 py-2.5">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <span className="font-mono text-[12px]">{model.model}</span>
-                    <span className="font-mono text-[10.5px] text-faint">
+                    <span className="font-mono text-[10.5px] text-muted-foreground">
                       {model.size}
                     </span>
                     {model.model === panel.best && (
                       <Badge
                         variant="outline"
-                        className="h-auto rounded-sm border-ok/30 px-1.5 py-px font-mono text-[10px] font-normal text-ok"
+                        className="h-auto rounded-sm border-emerald-500/30 px-1.5 py-px font-mono text-[10px] font-normal text-emerald-500"
                       >
                         best for this computer
                       </Badge>
                     )}
                     {!fits && (
-                      <span className="font-mono text-[10px] text-warn">
+                      <span className="font-mono text-[10px] text-amber-500">
                         needs {model.minMemory} GB+
                       </span>
                     )}
@@ -371,7 +373,7 @@ export function LocalModelsCard() {
               onChange={(event) => setCustom(event.target.value)}
               placeholder="any model from ollama.com/library, e.g. gemma4:12b"
               spellCheck={false}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2.5 font-mono text-[12px] outline-none placeholder:text-faint focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
+              className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2.5 font-mono text-[12px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40 dark:bg-input/30"
             />
             <Button
               size="sm"
@@ -392,7 +394,7 @@ export function LocalModelsCard() {
                 <PullProgress pull={pull} />
               </div>
             ))}
-          <p className="text-[11.5px] text-faint">
+          <p className="text-[11.5px] text-muted-foreground">
             Agents need a model that can call tools. These can, and they can see
             screenshots of their desktop too. Xiryn asks Ollama for a{" "}
             {Math.round(panel.context / 1024)}K context with every request, so an

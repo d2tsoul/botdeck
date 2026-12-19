@@ -125,9 +125,9 @@ describe("FirstRunSetup component", () => {
     expect(SETUP_CHOICES[1]).toMatchObject({ title: "Gemini", subtitle: "Antigravity" })
   })
 
-  it("installs missing harnesses via /api/harnesses/install with the #2563EB button and plain-language errors", () => {
+  it("installs missing harnesses via /api/harnesses/install with the primary button and plain-language errors", () => {
     expect(source).toContain("/api/harnesses/install")
-    expect(source).toContain("bg-[#2563EB]")
+    expect(source).toContain("bg-primary")
     expect(source).toContain("this can take a few minutes.")
     expect(source).toContain("Try again")
     expect(source).toContain("Back")

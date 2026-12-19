@@ -24,6 +24,8 @@ import {
   type GhostLanguageOption,
   type GhostSettings,
   type GhostVoiceOption,
+  type SttModelOption,
+  type SttProviderOption,
 } from "@/actions/settings"
 import { clearAllThreads } from "@/actions/threads"
 import { Confirm } from "@/components/confirm"
@@ -45,6 +47,12 @@ import { useWorkspace } from "@/components/workspace/context"
 import { useMacElectron } from "@/components/workspace/sidebar"
 import type { HarnessSimulationMode } from "@/lib/harnesses/models"
 import { cn } from "@/lib/utils"
+import {
+  STT_OPTION_LABELS,
+  sttOptionLabel,
+  sttPresetFromLabel,
+  type SttOptionLabel,
+} from "@/lib/voice/cloud-stt"
 import type { SettingsData } from "@/queries/workspace"
 
 /* ──────────────────────────── constants ─────────────────────────── */
@@ -72,7 +80,9 @@ export const CALL_LANGUAGE_OPTIONS: readonly CallLanguageOption[] = [
   "Auto",
   "English",
   "Russian",
+  "Ukrainian",
 ]
+export const STT_PROVIDER_OPTIONS: readonly SttOptionLabel[] = STT_OPTION_LABELS
 
 export const GHOST_SHORTCUTS: ReadonlyArray<{
   label: string
@@ -120,10 +130,13 @@ type MemoryRow = {
 /* ─────────────────────────── primitives ─────────────────────────── */
 
 const ACTION_BTN =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] transition-colors hover:bg-[#303034] active:bg-[#3D3D3F] disabled:cursor-default disabled:opacity-40"
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 text-[12px] text-secondary-foreground transition-colors hover:bg-secondary/80 active:bg-accent disabled:cursor-default disabled:opacity-40"
 
 const INPUT_CLASS =
-  "h-8 min-w-0 flex-1 rounded-[8px] bg-[#272729] px-3 text-[12px] text-[#F2F2F3] outline-none placeholder:text-[#9A9AA0] hover:bg-[#303034] focus:shadow-[0_0_0_1.5px_#9A9AA0]"
+  "h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-[12px] text-foreground outline-none placeholder:text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+
+const ICON_BTN =
+  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 
 function SettingsGroup({
   title,
@@ -134,10 +147,10 @@ function SettingsGroup({
 }) {
   return (
     <section aria-label={title} className="flex flex-col">
-      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-[#9A9AA0]">
+      <h2 className="m-0 flex min-h-[32px] items-center text-[12px] font-normal text-muted-foreground">
         {title}
       </h2>
-      <Card className="gap-[2px] rounded-[16px] bg-transparent py-0 text-[13px] text-inherit ring-0">
+      <Card className="gap-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card py-0 text-[13px] text-inherit ring-0">
         {children}
       </Card>
     </section>
@@ -154,10 +167,12 @@ function SettingsRow({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-[56px] items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px]">
+    <div className="flex min-h-[56px] items-center justify-between gap-4 bg-card px-4 py-[10px]">
       <span className="flex min-w-0 flex-col">
-        <span className="text-[13px] font-medium text-[#F2F2F3]">{title}</span>
-        {subtitle && <span className="text-[12px] text-[#9A9AA0]">{subtitle}</span>}
+        <span className="text-[13px] font-medium text-foreground">{title}</span>
+        {subtitle && (
+          <span className="text-[12px] text-muted-foreground">{subtitle}</span>
+        )}
       </span>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
@@ -181,7 +196,6 @@ function SettingsToggle({
       checked={checked}
       disabled={disabled}
       onCheckedChange={onChange}
-      className="h-[22px] w-[36px] data-checked:bg-[#F2F2F3] data-unchecked:bg-[#303034] hover:data-unchecked:bg-[#3D3D3F] data-[size=default]:h-[22px] data-[size=default]:w-[36px] dark:data-unchecked:bg-[#303034]"
     />
   )
 }
@@ -210,7 +224,7 @@ function SettingsDropdown<T extends string>({
     >
       <SelectTrigger
         aria-label={`${label}: ${value}`}
-        className="h-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-[#272729] px-3 text-[12px] text-[#F2F2F3] hover:bg-[#303034] dark:bg-[#272729] dark:hover:bg-[#303034]"
+        className="h-8 shrink-0 cursor-pointer rounded-lg border border-input bg-secondary px-3 text-[12px] text-secondary-foreground hover:bg-secondary/80"
       >
         <SelectValue />
       </SelectTrigger>
@@ -274,7 +288,7 @@ function LocalApiTokenRow({ initial }: { initial: LocalApiTokenView }) {
     <SettingsRow title="Local API token" subtitle={view.path}>
       <code
         aria-label="Local API token (masked)"
-        className="font-mono text-[12px] text-[#9A9AA0]"
+        className="font-mono text-[12px] text-muted-foreground"
       >
         {view.masked}
       </code>
@@ -552,7 +566,7 @@ function BotsSection() {
                     openAgentDialog({ agent })
                   }
                 }}
-                className="flex min-h-[56px] cursor-pointer items-center justify-between gap-4 bg-[#1A1A1D] px-4 py-[10px] transition-colors hover:bg-[#222226]"
+                className="flex min-h-[56px] cursor-pointer items-center justify-between gap-4 bg-card px-4 py-[10px] transition-colors hover:bg-accent/50"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <BotProfileAvatar
@@ -561,15 +575,15 @@ function BotsSection() {
                     avatarUrl={agent.avatarUrl}
                   />
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-[13px] font-medium text-[#F2F2F3]">
+                    <span className="truncate text-[13px] font-medium text-foreground">
                       {agent.name}
                     </span>
-                    <span className="truncate text-[12px] text-[#9A9AA0]">
+                    <span className="truncate text-[12px] text-muted-foreground">
                       {agent.role || "Personal assistant"} · {agent.voice}
                     </span>
                   </span>
                 </span>
-                <span className="text-[12px] text-[#9A9AA0]">Edit</span>
+                <span className="text-[12px] text-muted-foreground">Edit</span>
               </div>
             ))}
             <SettingsRow title="Create another bot">
@@ -586,8 +600,8 @@ function BotsSection() {
       </SettingsGroup>
 
       <SettingsGroup title="Ghost-shared memory">
-        <div className="flex flex-col gap-3 bg-[#1A1A1D] px-4 py-3">
-          <p className="m-0 text-[12px] text-[#9A9AA0]">
+        <div className="flex flex-col gap-3 bg-card px-4 py-3">
+          <p className="m-0 text-[12px] text-muted-foreground">
             Shared notes seen by every bot in Ghost.
           </p>
           <form onSubmit={handleAddShared} className="flex items-center gap-2">
@@ -609,26 +623,26 @@ function BotsSection() {
           </form>
         </div>
         {loadingMemory ? (
-          <div className="flex min-h-[56px] items-center justify-center bg-[#1A1A1D] px-4">
+          <div className="flex min-h-[56px] items-center justify-center bg-card px-4">
             <Spinner className="size-4" />
           </div>
         ) : sharedMemories.length === 0 ? (
-          <div className="flex min-h-[56px] items-center bg-[#1A1A1D] px-4 text-[12px] text-[#9A9AA0]">
+          <div className="flex min-h-[56px] items-center bg-card px-4 text-[12px] text-muted-foreground">
             No shared memories yet.
           </div>
         ) : (
           sharedMemories.map((item) => (
             <div
               key={item.id}
-              className="flex min-h-[48px] items-center justify-between gap-3 bg-[#1A1A1D] px-4 py-2"
+              className="flex min-h-[48px] items-center justify-between gap-3 bg-card px-4 py-2"
             >
-              <span className="min-w-0 flex-1 text-[13px] text-[#F2F2F3]">
+              <span className="min-w-0 flex-1 text-[13px] text-foreground">
                 {item.content}
               </span>
               <button
                 type="button"
                 aria-label="Delete shared memory"
-                className="gh-icon-btn"
+                className={ICON_BTN}
                 onClick={async () => {
                   try {
                     const updated = await deleteSharedMemory(item.id)
@@ -664,7 +678,7 @@ function BotsSection() {
             >
               <SelectTrigger
                 aria-label="Select bot for private memory"
-                className="h-8 shrink-0 cursor-pointer rounded-[8px] border-0 bg-[#272729] px-3 text-[12px] text-[#F2F2F3] hover:bg-[#303034] dark:bg-[#272729] dark:hover:bg-[#303034]"
+                className="h-8 shrink-0 cursor-pointer rounded-lg border border-input bg-secondary px-3 text-[12px] text-secondary-foreground hover:bg-secondary/80"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -677,12 +691,12 @@ function BotsSection() {
               </SelectContent>
             </Select>
           ) : (
-            <span className="text-[12px] text-[#9A9AA0]">No bots</span>
+            <span className="text-[12px] text-muted-foreground">No bots</span>
           )}
         </SettingsRow>
         {activeBotId && (
           <>
-            <div className="bg-[#1A1A1D] px-4 py-3">
+            <div className="bg-card px-4 py-3">
               <form onSubmit={handleAddBot} className="flex items-center gap-2">
                 <input
                   value={botDraft}
@@ -702,22 +716,22 @@ function BotsSection() {
               </form>
             </div>
             {displayedBotMemories.length === 0 ? (
-              <div className="flex min-h-[56px] items-center bg-[#1A1A1D] px-4 text-[12px] text-[#9A9AA0]">
+              <div className="flex min-h-[56px] items-center bg-card px-4 text-[12px] text-muted-foreground">
                 No private memories for this bot yet.
               </div>
             ) : (
               displayedBotMemories.map((item) => (
                 <div
                   key={item.id}
-                  className="flex min-h-[48px] items-center justify-between gap-3 bg-[#1A1A1D] px-4 py-2"
+                  className="flex min-h-[48px] items-center justify-between gap-3 bg-card px-4 py-2"
                 >
-                  <span className="min-w-0 flex-1 text-[13px] text-[#F2F2F3]">
+                  <span className="min-w-0 flex-1 text-[13px] text-foreground">
                     {item.content}
                   </span>
                   <button
                     type="button"
                     aria-label="Delete bot memory"
-                    className="gh-icon-btn"
+                    className={ICON_BTN}
                     onClick={async () => {
                       try {
                         const updated = await deleteMemory(activeBotId, item.id)
@@ -754,16 +768,194 @@ function VoiceSection({
 }) {
   const [apiKey, setApiKey] = React.useState("")
   const [voiceId, setVoiceId] = React.useState(ghost.voice.elevenLabsVoiceId)
+  const [groqApiKey, setGroqApiKey] = React.useState("")
+  const [openaiApiKey, setOpenaiApiKey] = React.useState("")
+
+  const selectedStt = sttOptionLabel(ghost.voice.sttProvider, ghost.voice.sttModel)
 
   return (
     <div className="flex flex-col gap-4">
+      <SettingsGroup title="Speech-to-text">
+        <SettingsRow
+          title="Transcription provider"
+          subtitle={
+            ghost.voice.sttProvider === "local"
+              ? "Runs Whisper Medium locally on this computer."
+              : "Sends recorded speech to your chosen cloud provider."
+          }
+        >
+          <SettingsDropdown
+            label="Transcription provider"
+            value={selectedStt}
+            options={STT_PROVIDER_OPTIONS}
+            disabled={savingKey === "ghost.stt_provider"}
+            onChange={(next) => {
+              const preset = sttPresetFromLabel(next)
+              void onUpdate(
+                {
+                  "ghost.stt_provider": preset.provider,
+                  "ghost.stt_model": preset.model,
+                },
+                "Transcription provider updated"
+              )
+            }}
+          />
+        </SettingsRow>
+
+        {ghost.voice.sttProvider === "groq" && (
+          <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-[13px] font-medium text-foreground">
+                  Groq API key
+                </span>
+                <span className="text-[12px] text-muted-foreground">
+                  Used for Groq cloud transcription. Falls back to local Whisper if unset.
+                </span>
+              </div>
+              <span className="text-[12px] text-muted-foreground">
+                {ghost.voice.groqApiKey.set
+                  ? `Saved (${ghost.voice.groqApiKey.masked})`
+                  : "Not set"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Groq API key"
+                value={groqApiKey}
+                onChange={(e) => setGroqApiKey(e.target.value)}
+                placeholder={
+                  ghost.voice.groqApiKey.masked
+                    ? `${ghost.voice.groqApiKey.masked} (leave empty to keep)`
+                    : "gsk_..."
+                }
+                className={INPUT_CLASS}
+              />
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={!groqApiKey.trim() || savingKey === "groq_api_key"}
+                onClick={async () => {
+                  if (
+                    await onUpdate(
+                      { groq_api_key: groqApiKey.trim() },
+                      "Groq API key saved"
+                    )
+                  ) {
+                    setGroqApiKey("")
+                  }
+                }}
+              >
+                Save
+              </button>
+              {ghost.voice.groqApiKey.set && (
+                <button
+                  type="button"
+                  className={ACTION_BTN}
+                  disabled={savingKey === "groq_api_key"}
+                  onClick={() =>
+                    void onUpdate({ groq_api_key: null }, "Groq API key cleared")
+                  }
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {ghost.voice.sttProvider === "openai" && (
+          <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-[13px] font-medium text-foreground">
+                  OpenAI API key
+                </span>
+                <span className="text-[12px] text-muted-foreground">
+                  Used for OpenAI cloud transcription. Falls back to local Whisper if
+                  unset.
+                </span>
+              </div>
+              <span className="text-[12px] text-muted-foreground">
+                {ghost.voice.openaiApiKey.set
+                  ? `Saved (${ghost.voice.openaiApiKey.masked})`
+                  : "Not set"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="OpenAI API key"
+                value={openaiApiKey}
+                onChange={(e) => setOpenaiApiKey(e.target.value)}
+                placeholder={
+                  ghost.voice.openaiApiKey.masked
+                    ? `${ghost.voice.openaiApiKey.masked} (leave empty to keep)`
+                    : "sk-..."
+                }
+                className={INPUT_CLASS}
+              />
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={!openaiApiKey.trim() || savingKey === "openai_api_key"}
+                onClick={async () => {
+                  if (
+                    await onUpdate(
+                      { openai_api_key: openaiApiKey.trim() },
+                      "OpenAI API key saved"
+                    )
+                  ) {
+                    setOpenaiApiKey("")
+                  }
+                }}
+              >
+                Save
+              </button>
+              {ghost.voice.openaiApiKey.set && (
+                <button
+                  type="button"
+                  className={ACTION_BTN}
+                  disabled={savingKey === "openai_api_key"}
+                  onClick={() =>
+                    void onUpdate({ openai_api_key: null }, "OpenAI API key cleared")
+                  }
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <SettingsRow
+          title="Call language"
+          subtitle="Language used for dictation and live voice calls."
+        >
+          <SettingsDropdown
+            label="Call language"
+            value={ghost.voice.callLanguage}
+            options={CALL_LANGUAGE_OPTIONS}
+            disabled={savingKey === "ghost.call_language"}
+            onChange={(next) =>
+              void onUpdate({ "ghost.call_language": next }, "Call language updated")
+            }
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
       <SettingsGroup title="ElevenLabs">
-        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+        <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[#F2F2F3]">
+            <span className="text-[13px] font-medium text-foreground">
               ElevenLabs API key
             </span>
-            <span className="text-[12px] text-[#9A9AA0]">
+            <span className="text-[12px] text-muted-foreground">
               {ghost.voice.elevenLabsApiKey.set
                 ? `Saved (${ghost.voice.elevenLabsApiKey.masked})`
                 : "Not set"}
@@ -831,12 +1023,12 @@ function VoiceSection({
           />
         </SettingsRow>
 
-        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+        <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
           <div className="flex flex-col">
-            <span className="text-[13px] font-medium text-[#F2F2F3]">
+            <span className="text-[13px] font-medium text-foreground">
               Custom ElevenLabs voice ID
             </span>
-            <span className="text-[12px] text-[#9A9AA0]">
+            <span className="text-[12px] text-muted-foreground">
               Optional override for your own cloned or library voice.
             </span>
           </div>
@@ -866,18 +1058,6 @@ function VoiceSection({
             </button>
           </div>
         </div>
-
-        <SettingsRow title="Call language">
-          <SettingsDropdown
-            label="Call language"
-            value={ghost.voice.callLanguage}
-            options={CALL_LANGUAGE_OPTIONS}
-            disabled={savingKey === "ghost.call_language"}
-            onChange={(next) =>
-              void onUpdate({ "ghost.call_language": next }, "Call language updated")
-            }
-          />
-        </SettingsRow>
       </SettingsGroup>
     </div>
   )
@@ -976,12 +1156,12 @@ function MusicSection({
   return (
     <div className="flex flex-col gap-4">
       <SettingsGroup title="Spotify">
-        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+        <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
           <div className="flex flex-col">
-            <span className="text-[13px] font-medium text-[#F2F2F3]">
+            <span className="text-[13px] font-medium text-foreground">
               Spotify Client ID
             </span>
-            <span className="text-[12px] text-[#9A9AA0]">
+            <span className="text-[12px] text-muted-foreground">
               Used for PKCE OAuth with the Ghost sidebar player.
             </span>
           </div>
@@ -1035,12 +1215,12 @@ function UsageSection({
   return (
     <div className="flex flex-col gap-4">
       <SettingsGroup title="OpenRouter">
-        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+        <div className="flex flex-col gap-2.5 bg-card px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[#F2F2F3]">
+            <span className="text-[13px] font-medium text-foreground">
               OpenRouter API key
             </span>
-            <span className="text-[12px] text-[#9A9AA0]">
+            <span className="text-[12px] text-muted-foreground">
               {ghost.usage.openRouterApiKey.set
                 ? `Saved (${ghost.usage.openRouterApiKey.masked})`
                 : "Not set"}
@@ -1121,7 +1301,7 @@ function ShortcutsSection() {
             title={shortcut.label}
             subtitle={shortcut.description}
           >
-            <kbd className="inline-flex h-7 items-center rounded-[6px] bg-[#272729] px-2.5 font-sans text-[12px] text-[#C8C8CC]">
+            <kbd className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 font-sans text-[12px] text-muted-foreground">
               {shortcut.keys}
             </kbd>
           </SettingsRow>
@@ -1138,7 +1318,7 @@ function AboutSection({ data }: { data: SettingsData }) {
     <div className="flex flex-col gap-4">
       <SettingsGroup title="Ghost">
         <SettingsRow title="Version" subtitle="Desktop app for talking to AI bots.">
-          <span className="text-[12px] text-[#9A9AA0] tabular-nums">
+          <span className="text-[12px] text-muted-foreground tabular-nums">
             v{status.version}
           </span>
         </SettingsRow>
@@ -1146,15 +1326,12 @@ function AboutSection({ data }: { data: SettingsData }) {
           title="Local database"
           subtitle="All threads, issues, and memories live on this computer."
         >
-          <span className="max-w-[280px] truncate font-mono text-[11px] text-[#9A9AA0]">
+          <span className="max-w-[280px] truncate font-mono text-[11px] text-muted-foreground">
             {data.dbPath}
           </span>
         </SettingsRow>
-        <SettingsRow
-          title="Design"
-          subtitle="A · Quiet — dark neutral grey, zero blue, local-first."
-        >
-          <span className="text-[12px] text-[#9A9AA0]">Helvetica Neue</span>
+        <SettingsRow title="Design" subtitle="shadcn/ui neutral theme, local-first.">
+          <span className="text-[12px] text-muted-foreground">Inter</span>
         </SettingsRow>
       </SettingsGroup>
     </div>
@@ -1210,6 +1387,10 @@ export function SettingsForm({
         else if (key === "elevenlabs_voice_id") next.voice.elevenLabsVoiceId = value ?? ""
         else if (key === "ghost.call_language" && value)
           next.voice.callLanguage = value as CallLanguageOption
+        else if (key === "ghost.stt_provider" && value)
+          next.voice.sttProvider = value as SttProviderOption
+        else if (key === "ghost.stt_model")
+          next.voice.sttModel = (value ?? "") as SttModelOption
         else if (key === "spotify_client_id") next.music.spotifyClientId = value ?? ""
         else if (key === "ghost.spotify_connected")
           next.music.spotifyConnected = value === "on"
@@ -1240,23 +1421,23 @@ export function SettingsForm({
     SETTINGS_SECTIONS.find((item) => item.id === section)?.label ?? "General"
 
   return (
-    <div className="gh fixed inset-0 z-30 flex bg-[#0E0E10] text-[#F2F2F3]">
+    <div className="fixed inset-0 z-30 flex bg-background text-foreground">
       <nav
         aria-label="Settings"
-        className="flex w-[232px] shrink-0 flex-col gap-6 bg-[#141416] p-3"
+        className="flex w-[232px] shrink-0 flex-col gap-6 border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground"
       >
         {/* hiddenInset chrome: drag strip, and on macOS Electron clear the
             native traffic lights so they never overlap Back */}
         <div
           className={cn(
-            "gh-drag flex h-8 items-center gap-[10px]",
+            "window-drag flex h-8 items-center gap-[10px]",
             macElectron && "box-content pt-10"
           )}
         >
           <Link
             href="/"
             aria-label="Back to chat"
-            className="flex size-8 items-center justify-center rounded-full bg-[#222226] text-[#F2F2F3] transition-colors hover:bg-[#272729] active:bg-[#303034]"
+            className="flex size-8 items-center justify-center rounded-full bg-secondary text-secondary-foreground transition-colors hover:bg-accent"
           >
             <svg
               aria-hidden="true"
@@ -1272,7 +1453,9 @@ export function SettingsForm({
               <path d="M13 8H3M7 4L3 8l4 4" />
             </svg>
           </Link>
-          <span className="text-[15px] font-medium text-[#F2F2F3]">Settings</span>
+          <span className="text-[15px] font-medium text-sidebar-foreground">
+            Settings
+          </span>
         </div>
 
         <div className="flex flex-col gap-[2px]">
@@ -1285,10 +1468,10 @@ export function SettingsForm({
                 aria-current={active ? "page" : undefined}
                 onClick={() => setSection(item.id)}
                 className={cn(
-                  "flex h-[36px] items-center rounded-[8px] px-[10px] text-left text-[13px] transition-colors",
+                  "flex h-[36px] cursor-pointer items-center rounded-lg px-[10px] text-left text-[13px] transition-colors",
                   active
-                    ? "bg-[#222226] font-medium text-[#F2F2F3]"
-                    : "text-[#C8C8CC] hover:bg-[#1A1A1D] hover:text-[#F2F2F3]"
+                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                    : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
                 )}
               >
                 {item.label}
@@ -1298,7 +1481,19 @@ export function SettingsForm({
         </div>
 
         <div className="mt-auto px-2 pb-1">
-          <span className="gh-status" data-state={status.ready ? "on" : "off"}>
+          <span
+            data-state={status.ready ? "on" : "off"}
+            className="inline-flex items-center gap-2 text-[12px] text-muted-foreground"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "size-1.5 rounded-full",
+                status.ready
+                  ? "bg-emerald-500"
+                  : "ring-[1.5px] ring-muted-foreground ring-inset"
+              )}
+            />
             {status.ready ? "Connected" : "Not connected"}
           </span>
         </div>
@@ -1307,7 +1502,7 @@ export function SettingsForm({
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <header className="flex h-[56px] shrink-0 items-center px-6">
           <div className="mx-auto w-full max-w-[680px]">
-            <h1 className="m-0 text-[20px] font-medium tracking-[-0.01em] text-[#F2F2F3]">
+            <h1 className="m-0 text-[20px] font-medium tracking-[-0.01em] text-foreground">
               {activeLabel}
             </h1>
           </div>

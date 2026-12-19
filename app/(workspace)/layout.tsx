@@ -21,13 +21,12 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   return (
     <WorkspaceProvider nav={nav} status={status}>
       <NotificationsProvider>
-        <div className="gh relative flex h-svh overflow-hidden bg-[var(--ground)]">
-          {/* Electron hiddenInset: a quiet drag strip over the top chrome. The
-              macOS traffic lights sit inside the sidebar's #141416 header. */}
+        <div className="relative flex h-svh overflow-hidden bg-background text-foreground">
+          {/* Electron hiddenInset: a quiet drag strip over the top chrome. */}
           <div
             aria-hidden
             data-slot="window-drag-region"
-            className="gh-drag pointer-events-none absolute inset-x-0 top-0 z-0 h-3"
+            className="window-drag pointer-events-none absolute inset-x-0 top-0 z-0 h-3"
           />
           <div className="hidden shrink-0 md:flex">
             <Sidebar />

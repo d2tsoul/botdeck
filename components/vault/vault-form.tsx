@@ -192,7 +192,7 @@ export function VaultForm({
             <span className="label-mono">
               {field.label}
               {field.optional && (
-                <span className="ml-1 text-faint normal-case">optional</span>
+                <span className="ml-1 text-muted-foreground normal-case">optional</span>
               )}
             </span>
             <Input
@@ -213,7 +213,8 @@ export function VaultForm({
         {withLabel && kind !== "code" && (
           <label className={cn("flex flex-col gap-1", !compact && "sm:col-span-2")}>
             <span className="label-mono">
-              Label<span className="ml-1 text-faint normal-case">optional</span>
+              Label
+              <span className="ml-1 text-muted-foreground normal-case">optional</span>
             </span>
             <Input
               value={label}
@@ -247,7 +248,7 @@ export function VaultForm({
             Cancel
           </Button>
         )}
-        <span className="ml-auto flex items-center gap-1 font-mono text-[10px] text-faint">
+        <span className="ml-auto flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
           <LockIcon className="size-3" />
           encrypted on this computer · agents see a masked hint only
         </span>

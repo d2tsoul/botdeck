@@ -11,6 +11,7 @@ import { ContextMeter } from "@/components/ghost/context-meter"
 import { NowPlaying } from "@/components/ghost/now-playing"
 import { SearchButton } from "@/components/ghost/search-button"
 import { BotProfileAvatar } from "@/components/glyph"
+import { RoomChatIcon } from "@/components/rooms/room-icon"
 import { useWorkspace } from "@/components/workspace/context"
 import { MessageSearchResults } from "@/components/workspace/message-search-results"
 import { toast } from "@/components/ui/toast"
@@ -189,6 +190,15 @@ export function useMacElectron() {
 
 /* ───────────────────────────── pieces ───────────────────────────── */
 
+const SIDEBAR_ROW_CLASS =
+  "flex w-full cursor-pointer items-center gap-2.5 rounded-lg p-2 text-left text-sidebar-foreground transition-colors duration-150 hover:bg-sidebar-accent/70 active:bg-sidebar-accent aria-[current]:bg-sidebar-accent motion-reduce:transition-none"
+const SIDEBAR_ICON_BTN_CLASS =
+  "inline-flex size-8 flex-none cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground active:bg-sidebar-accent/80"
+const SIDEBAR_AVATAR_CLASS =
+  "flex size-8 flex-none items-center justify-center overflow-hidden rounded-md bg-muted font-medium text-muted-foreground"
+const SIDEBAR_SECTION_TITLE_CLASS =
+  "m-0 px-2 pb-1.5 text-[12px] font-normal text-muted-foreground"
+
 // Memoized: with a stabilized nav, unchanged bots keep their props and skip re-rendering
 const BotRow = React.memo(function BotRow({
   agent,
@@ -220,16 +230,18 @@ const BotRow = React.memo(function BotRow({
       onFocus={prefetch}
       aria-current={active ? "page" : undefined}
       data-testid="bot-item"
-      className="gh-row transition-colors duration-150 motion-reduce:transition-none"
+      className={SIDEBAR_ROW_CLASS}
     >
       <BotProfileAvatar
         name={agent.name}
         glyph={agent.glyph}
         avatarUrl={agent.avatarUrl}
       />
-      <span className="gh-row-text flex-1">
-        <span className="gh-row-title truncate">{agent.name}</span>
-        <span className="gh-row-sub truncate">{botSubtitle(agent)}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{agent.name}</span>
+        <span className="truncate text-[12px] text-muted-foreground">
+          {botSubtitle(agent)}
+        </span>
       </span>
       {(agent.busy || agent.workingCount > 0) && (
         <span
@@ -238,7 +250,7 @@ const BotRow = React.memo(function BotRow({
               ? `${agent.workingCount} active worker${agent.workingCount === 1 ? "" : "s"}`
               : "Working"
           }
-          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-[var(--ink-icon)] text-[var(--ink-icon)]"
+          className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-muted-foreground text-muted-foreground"
         />
       )}
     </Link>
@@ -270,8 +282,8 @@ const RailBot = React.memo(function RailBot({
       title={agent.name}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-150 hover:bg-[#222226] motion-reduce:transition-none",
-        active && "bg-[#222226]"
+        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors duration-150 hover:bg-sidebar-accent motion-reduce:transition-none",
+        active && "bg-sidebar-accent"
       )}
     >
       <BotProfileAvatar
@@ -282,7 +294,7 @@ const RailBot = React.memo(function RailBot({
       {busy && (
         <span
           aria-hidden
-          className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-[var(--ink-icon)] text-[var(--ink-icon)]"
+          className="absolute top-1 right-1 size-1.5 animate-pulse-dot rounded-full bg-muted-foreground text-muted-foreground"
         />
       )}
     </Link>
@@ -312,20 +324,22 @@ const RoomRow = React.memo(function RoomRow({
       onFocus={prefetch}
       aria-current={active ? "page" : undefined}
       data-testid="room-item"
-      className="gh-row transition-colors duration-150 motion-reduce:transition-none"
+      className={SIDEBAR_ROW_CLASS}
     >
-      <span className="gh-avatar" aria-hidden>
-        <HashIcon className="size-4 text-[var(--ink-icon)]" />
+      <span className={cn(SIDEBAR_AVATAR_CLASS, "p-0")} aria-hidden>
+        <RoomChatIcon roomId={room.id} />
       </span>
-      <span className="gh-row-text flex-1">
-        <span className="gh-row-title truncate">{room.name}</span>
-        <span className="gh-row-sub truncate">{roomSubtitle(room)}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{room.name}</span>
+        <span className="truncate text-[12px] text-muted-foreground">
+          {roomSubtitle(room)}
+        </span>
       </span>
       {live && (
         <span
           title="Relay connected"
           aria-label="Relay connected"
-          className="size-1.5 shrink-0 rounded-full bg-[var(--up)]"
+          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
         />
       )}
     </Link>
@@ -346,7 +360,6 @@ const RailRoom = React.memo(function RailRoom({
   const router = useRouter()
   const href = roomHref(room.id)
   const prefetch = () => router.prefetch(href)
-  const initial = room.name.trim().charAt(0).toUpperCase()
   return (
     <Link
       href={href}
@@ -359,24 +372,17 @@ const RailRoom = React.memo(function RailRoom({
       aria-current={active ? "page" : undefined}
       data-testid="rail-room-item"
       className={cn(
-        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-150 hover:bg-[#222226] motion-reduce:transition-none",
-        active && "bg-[#222226]"
+        "relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors duration-150 hover:bg-sidebar-accent motion-reduce:transition-none",
+        active && "bg-sidebar-accent"
       )}
     >
-      <span className="gh-avatar text-[12px]" aria-hidden>
-        {initial ? (
-          <span className="flex items-center gap-0.5">
-            <HashIcon className="size-3 text-[var(--ink-muted)]" />
-            <span>{initial}</span>
-          </span>
-        ) : (
-          <HashIcon className="size-4 text-[var(--ink-icon)]" />
-        )}
+      <span className={cn(SIDEBAR_AVATAR_CLASS, "p-0")} aria-hidden>
+        <RoomChatIcon roomId={room.id} />
       </span>
       {live && (
         <span
           aria-hidden
-          className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--up)]"
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-emerald-500"
         />
       )}
     </Link>
@@ -405,7 +411,7 @@ function ResizeHandle({
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 right-0 w-[2px] bg-transparent transition-colors duration-150 group-hover:bg-[#2B2B2E] group-data-[dragging]:bg-[#2B2B2E] motion-reduce:transition-none"
+        className="pointer-events-none absolute inset-y-0 right-0 w-[2px] bg-transparent transition-colors duration-150 group-hover:bg-border group-data-[dragging]:bg-border motion-reduce:transition-none"
       />
     </div>
   )
@@ -533,7 +539,7 @@ function UpdateButton({
         aria-busy={busy || undefined}
         disabled={busy}
         onClick={install}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
+        className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 active:bg-primary/80 disabled:cursor-default disabled:opacity-75"
       >
         <ArrowUpCircleIcon
           aria-hidden
@@ -551,12 +557,12 @@ function UpdateButton({
       aria-busy={busy || undefined}
       disabled={busy}
       onClick={install}
-      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[#2563EB] px-3 text-[12px] font-medium text-white tabular-nums shadow-sm transition-colors hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:cursor-default disabled:opacity-75"
+      className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tabular-nums shadow-sm transition-colors hover:bg-primary/90 active:bg-primary/80 disabled:cursor-default disabled:opacity-75"
     >
       <ArrowUpCircleIcon aria-hidden className="size-4 shrink-0" />
       <span>{updateButtonLabel(progress)}</span>
       {update.latestVersion && !busy && (
-        <span className="rounded-full bg-white/20 px-1.5 text-[10px] leading-4">
+        <span className="rounded-full bg-primary-foreground/15 px-1.5 text-[10px] leading-4">
           v{update.latestVersion}
         </span>
       )}
@@ -712,17 +718,20 @@ export const Sidebar = React.memo(function Sidebar({
         data-slot="ghost-sidebar"
         data-collapsed=""
         style={{ width }}
-        className="gh relative flex h-full flex-col items-center gap-4 overflow-hidden bg-[var(--sidebar)] px-0 py-3"
+        className="relative flex h-full flex-col items-center gap-4 overflow-hidden border-r border-sidebar-border bg-sidebar px-0 py-3 text-sidebar-foreground"
       >
         <div
-          className={cn("gh-drag flex shrink-0 justify-center", macElectron && "pt-7")}
+          className={cn(
+            "window-drag flex shrink-0 justify-center",
+            macElectron && "pt-7"
+          )}
         >
           <button
             type="button"
             aria-label="New bot"
             title="New bot"
             onClick={() => openAgentDialog()}
-            className="gh-icon-btn"
+            className={SIDEBAR_ICON_BTN_CLASS}
           >
             <PlusIcon aria-hidden className="size-4" />
           </button>
@@ -739,7 +748,7 @@ export const Sidebar = React.memo(function Sidebar({
               onSelect={handleSelectAgent}
             />
           ))}
-          <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
+          <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" />
           {relayRooms.length > 0 ? (
             relayRooms.map((room) => (
               <RailRoom
@@ -756,9 +765,9 @@ export const Sidebar = React.memo(function Sidebar({
               aria-label="Create or join room"
               title="Create or join room"
               onClick={handleOpenRoomDialog}
-              className="mx-auto flex size-11 shrink-0 items-center justify-center rounded-[12px] text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[#222226] hover:text-[var(--ink)] motion-reduce:transition-none"
+              className="mx-auto flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-foreground motion-reduce:transition-none"
             >
-              <span className="gh-avatar text-[var(--ink-muted)]" aria-hidden>
+              <span className={SIDEBAR_AVATAR_CLASS} aria-hidden>
                 <HashIcon className="size-4" />
               </span>
             </button>
@@ -770,7 +779,7 @@ export const Sidebar = React.memo(function Sidebar({
           data-testid="settings-link"
           aria-label="Settings"
           title="Settings"
-          className="gh-icon-btn size-8 shrink-0"
+          className={cn(SIDEBAR_ICON_BTN_CLASS, "size-8 shrink-0")}
         >
           <SettingsIcon aria-hidden className="size-4" />
         </Link>
@@ -785,17 +794,17 @@ export const Sidebar = React.memo(function Sidebar({
       data-slot="ghost-sidebar"
       style={inSheet ? undefined : { width }}
       className={cn(
-        "gh relative flex h-full flex-col gap-6 overflow-hidden bg-[var(--sidebar)] p-3",
-        inSheet && "w-full"
+        "relative flex h-full flex-col gap-6 overflow-hidden border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground",
+        inSheet && "w-full border-r-0"
       )}
     >
       {/* Top chrome: drags the window; clears the macOS traffic lights */}
-      <div className={cn("gh-drag shrink-0", macElectron && "pt-7")}>
+      <div className={cn("window-drag shrink-0", macElectron && "pt-7")}>
         <div ref={headerRef} className="flex h-8 items-center justify-between gap-1 px-2">
           {!searchOpen && <Wordmark />}
           <div
             className={cn(
-              "flex items-center gap-1 text-[var(--ink-muted)]",
+              "flex items-center gap-1 text-muted-foreground",
               searchOpen && "flex-1 justify-end"
             )}
           >
@@ -813,7 +822,7 @@ export const Sidebar = React.memo(function Sidebar({
                 aria-label="New bot"
                 title="New bot"
                 onClick={() => openAgentDialog()}
-                className="gh-icon-btn"
+                className={SIDEBAR_ICON_BTN_CLASS}
               >
                 <PlusIcon aria-hidden className="size-4" />
               </button>
@@ -826,13 +835,13 @@ export const Sidebar = React.memo(function Sidebar({
         aria-label="Bots"
         className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto"
       >
-        <div className="gh-rows">
-          <h2 className="gh-section-title">Bots</h2>
+        <div className="flex flex-col gap-0.5">
+          <h2 className={SIDEBAR_SECTION_TITLE_CLASS}>Bots</h2>
           {nav.agents.length === 0 ? (
             <button
               type="button"
               onClick={() => openAgentDialog()}
-              className="gh-row text-[var(--ink-muted)]"
+              className={cn(SIDEBAR_ROW_CLASS, "text-muted-foreground")}
             >
               <BotProfileAvatar
                 name=""
@@ -841,7 +850,7 @@ export const Sidebar = React.memo(function Sidebar({
               New bot
             </button>
           ) : results.agents.length === 0 ? (
-            <p className="gh-row-sub px-2">No bots match.</p>
+            <p className="px-2 text-[12px] text-muted-foreground">No bots match.</p>
           ) : (
             results.agents.map((agent) => (
               <BotRow
@@ -854,15 +863,15 @@ export const Sidebar = React.memo(function Sidebar({
             ))
           )}
         </div>
-        <div className="gh-rows" data-testid="sidebar-rooms">
+        <div className="flex flex-col gap-0.5" data-testid="sidebar-rooms">
           <div className="mb-0.5 flex items-center justify-between gap-1 pr-1">
-            <h2 className="gh-section-title pb-0">Rooms</h2>
+            <h2 className={cn(SIDEBAR_SECTION_TITLE_CLASS, "pb-0")}>Rooms</h2>
             <button
               type="button"
               aria-label="Create or join room"
               title="Create or join room"
               onClick={handleOpenRoomDialog}
-              className="gh-icon-btn size-6"
+              className={cn(SIDEBAR_ICON_BTN_CLASS, "size-6")}
             >
               <PlusIcon aria-hidden className="size-3.5" />
             </button>
@@ -871,15 +880,15 @@ export const Sidebar = React.memo(function Sidebar({
             <button
               type="button"
               onClick={handleOpenRoomDialog}
-              className="gh-row text-[var(--ink-muted)] transition-colors duration-150 motion-reduce:transition-none"
+              className={cn(SIDEBAR_ROW_CLASS, "text-muted-foreground")}
             >
-              <span className="gh-avatar" aria-hidden>
+              <span className={SIDEBAR_AVATAR_CLASS} aria-hidden>
                 <PlusIcon className="size-4" />
               </span>
               <span className="truncate">Create or join room</span>
             </button>
           ) : filteredRooms.length === 0 ? (
-            <p className="gh-row-sub px-2">No rooms match.</p>
+            <p className="px-2 text-[12px] text-muted-foreground">No rooms match.</p>
           ) : (
             filteredRooms.map((room) => (
               <RoomRow
@@ -915,7 +924,19 @@ export const Sidebar = React.memo(function Sidebar({
         )}
 
         <div className="flex items-center justify-between gap-2 px-2">
-          <span className="gh-status" data-state={status.ready ? "on" : "off"}>
+          <span
+            data-state={status.ready ? "on" : "off"}
+            className="inline-flex items-center gap-2 text-[12px] text-muted-foreground"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "size-1.5 rounded-full",
+                status.ready
+                  ? "bg-emerald-500"
+                  : "ring-[1.5px] ring-muted-foreground ring-inset"
+              )}
+            />
             {status.ready ? "Connected" : "Not connected"}
           </span>
           <div className="flex items-center gap-1">
@@ -931,7 +952,7 @@ export const Sidebar = React.memo(function Sidebar({
               aria-label="Settings"
               title="Settings"
               onClick={onNavigate}
-              className="gh-icon-btn size-7"
+              className={cn(SIDEBAR_ICON_BTN_CLASS, "size-7")}
             >
               <SettingsIcon aria-hidden className="size-4" />
             </Link>

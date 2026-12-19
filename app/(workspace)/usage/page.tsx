@@ -26,12 +26,14 @@ const compact = new Intl.NumberFormat("en-US", {
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="flex flex-col gap-1 bg-surface/60 px-4 py-3.5">
+    <div className="flex flex-col gap-1 bg-card px-4 py-3.5">
       <span className="label-mono">{label}</span>
       <span className="font-mono text-2xl font-medium tracking-tight tabular-nums">
         {value}
       </span>
-      {hint && <span className="font-mono text-[10.5px] text-faint">{hint}</span>}
+      {hint && (
+        <span className="font-mono text-[10.5px] text-muted-foreground">{hint}</span>
+      )}
     </div>
   )
 }
@@ -116,7 +118,7 @@ export default function Page() {
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">tokens per day</h2>
-          <Card className="gap-0 overflow-visible rounded-xl border bg-surface/50 p-4 text-[13px] text-inherit ring-0">
+          <Card className="gap-0 overflow-visible rounded-xl border bg-card p-4 text-[13px] text-inherit ring-0">
             <div className="flex h-40 items-end gap-[3px]">
               {days.map((day) => (
                 <div
@@ -126,7 +128,7 @@ export default function Page() {
                   <div
                     className={cn(
                       "w-full rounded-t-[2px] transition-colors",
-                      day.tokens ? "bg-rigel/70 group-hover:bg-rigel" : "bg-border"
+                      day.tokens ? "bg-primary/70 group-hover:bg-primary" : "bg-border"
                     )}
                     style={{
                       height: day.tokens
@@ -141,7 +143,7 @@ export default function Page() {
                 </div>
               ))}
             </div>
-            <div className="mt-2 flex justify-between font-mono text-[10px] text-faint">
+            <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground">
               <span>{format(days[0].date, "MMM d")}</span>
               <span>today</span>
             </div>
@@ -151,7 +153,7 @@ export default function Page() {
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="flex flex-col gap-3">
             <h2 className="label-mono">by model</h2>
-            <Card className="gap-0 divide-y rounded-xl border bg-surface/50 py-0 font-mono text-[12px] text-inherit ring-0">
+            <Card className="gap-0 divide-y rounded-xl border bg-card py-0 font-mono text-[12px] text-inherit ring-0">
               {usage.byModel.length === 0 && (
                 <p className="px-4 py-3 text-muted-foreground">No turns yet.</p>
               )}
@@ -164,7 +166,7 @@ export default function Page() {
                   </span>
                   <span className="flex w-20 items-baseline justify-end gap-1.5 tabular-nums">
                     {row.local ? (
-                      <span className="text-ok">free</span>
+                      <span className="text-emerald-500">free</span>
                     ) : row.cost === null ? (
                       <PriceButton spec={row.model} hasCustom={false} unknown />
                     ) : (
@@ -184,7 +186,7 @@ export default function Page() {
           </section>
           <section className="flex flex-col gap-3">
             <h2 className="label-mono">by agent</h2>
-            <Card className="gap-0 divide-y rounded-xl border bg-surface/50 py-0 text-[12px] text-inherit ring-0">
+            <Card className="gap-0 divide-y rounded-xl border bg-card py-0 text-[12px] text-inherit ring-0">
               {usage.byAgent.length === 0 && (
                 <p className="px-4 py-3 font-mono text-muted-foreground">No turns yet.</p>
               )}
@@ -211,7 +213,7 @@ export default function Page() {
 
         <section className="flex flex-col gap-3">
           <h2 className="label-mono">recent turns</h2>
-          <Card className="gap-0 rounded-xl border bg-surface/50 py-0 text-[13px] text-inherit ring-0">
+          <Card className="gap-0 rounded-xl border bg-card py-0 text-[13px] text-inherit ring-0">
             <Table className="font-mono text-[11.5px]">
               <TableHeader>
                 <TableRow className="text-left text-muted-foreground hover:bg-transparent">
@@ -270,10 +272,10 @@ export default function Page() {
                       <span
                         className={cn(
                           turn.status === "completed"
-                            ? "text-ok"
+                            ? "text-emerald-500"
                             : turn.status === "failed"
                               ? "text-destructive"
-                              : "text-warn"
+                              : "text-amber-500"
                         )}
                       >
                         {turn.status}
@@ -297,7 +299,7 @@ export default function Page() {
               </TableBody>
             </Table>
           </Card>
-          <p className="font-mono text-[10.5px] text-faint">
+          <p className="font-mono text-[10.5px] text-muted-foreground">
             Costs use each provider&apos;s published prices as of {usage.pricesAsOf}, or
             the prices you set. Your provider&apos;s bill is the final word.{" "}
             <Link href="/settings#providers" className="hover:text-foreground">

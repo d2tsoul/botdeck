@@ -129,13 +129,12 @@ describe("home page wiring", () => {
     ).toBe(false)
   })
 
-  it("renders the Ghost A · Quiet empty state with a + New bot pill", () => {
+  it("renders the shadcn empty state with a + New bot pill", () => {
     const empty = read("components/workspace/empty-workspace.tsx")
-    expect(empty).toContain("A · Quiet")
-    expect(empty).toContain("bg-[#0E0E10]")
-    expect(empty).toContain("bg-[#1A1A1D]")
-    expect(empty).toContain("rounded-[20px]")
-    expect(empty).toContain("Helvetica_Neue")
+    expect(empty).toContain('data-slot="empty-workspace"')
+    expect(empty).toContain("bg-background")
+    expect(empty).toContain("bg-card")
+    expect(empty).toContain("rounded-2xl")
     expect(empty).toContain("Create your first bot")
     expect(empty).toContain("New bot")
     expect(empty).toContain("openAgentDialog()")

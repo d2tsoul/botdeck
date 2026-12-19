@@ -460,7 +460,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
     >
       <form
         onSubmit={(event) => void handleAdd(event)}
-        className="flex shrink-0 flex-col gap-2 border-b border-[var(--line)] p-3"
+        className="flex shrink-0 flex-col gap-2 border-b border-border p-3"
       >
         <div className="flex gap-1.5">
           <input
@@ -472,7 +472,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
             placeholder="Remember something…"
             aria-label="Remember something"
             data-testid="memory-add-input"
-            className="h-8 min-w-0 flex-1 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-[12.5px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] focus-visible:border-ring"
+            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring"
           />
           <Button
             type="submit"
@@ -490,7 +490,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
           <div
             role="group"
             aria-label="Memory scope"
-            className="inline-flex rounded-md border border-[var(--line)] p-0.5 text-[11px]"
+            className="inline-flex rounded-md border border-border p-0.5 text-[11px]"
           >
             {(
               [
@@ -505,17 +505,17 @@ export const MemoryPanel = React.memo(function MemoryPanel({
                 data-testid={`memory-scope-${option.id}`}
                 onClick={() => setDraftScope(option.id)}
                 className={cn(
-                  "rounded-[4px] px-2 py-0.5 transition-colors",
+                  "cursor-pointer rounded-[4px] px-2 py-0.5 transition-colors",
                   draftScope === option.id
-                    ? "bg-[var(--fill-strong)] font-medium text-[var(--ink)]"
-                    : "text-[var(--ink-faint)] hover:text-[var(--ink)]"
+                    ? "bg-secondary font-medium text-secondary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 {option.label}
               </button>
             ))}
           </div>
-          <span className="text-[11px] text-[var(--ink-faint)]">Saved locally</span>
+          <span className="text-[11px] text-muted-foreground">Saved locally</span>
         </div>
 
         {draftError && (
@@ -535,7 +535,7 @@ export const MemoryPanel = React.memo(function MemoryPanel({
             <Spinner className="text-muted-foreground" />
           </div>
         ) : (
-          <div className="flex flex-col divide-y divide-[var(--line)]">
+          <div className="flex flex-col divide-y divide-border">
             <MemoryGroup
               title="This bot"
               testId="memory-group-bot"
@@ -611,16 +611,16 @@ function MemoryGroup({
   return (
     <section aria-label={title} data-testid={testId} className="flex flex-col">
       <div className="flex items-center justify-between px-3 pt-3 pb-1.5">
-        <h3 className="text-[11px] font-medium tracking-wide text-[var(--ink-faint)] uppercase">
+        <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           {title}
         </h3>
-        <span className="font-mono text-[10.5px] text-[var(--ink-faint)]">
+        <span className="font-mono text-[10.5px] text-muted-foreground">
           {items.length}
         </span>
       </div>
 
       {items.length === 0 ? (
-        <p className="px-3 pb-3 text-[12px] text-[var(--ink-faint)]">{emptyText}</p>
+        <p className="px-3 pb-3 text-[12px] text-muted-foreground">{emptyText}</p>
       ) : (
         <ul className="flex flex-col">
           {items.map((note) => {
@@ -635,9 +635,9 @@ function MemoryGroup({
                 data-memory-id={note.id}
                 data-highlighted={highlightedId === note.id ? "true" : undefined}
                 className={cn(
-                  "group/note flex flex-col gap-1 px-3 py-2 transition-colors duration-700 hover:bg-[var(--fill)]",
+                  "group/note flex flex-col gap-1 px-3 py-2 transition-colors duration-700 hover:bg-accent/50",
                   highlightedId === note.id &&
-                    "bg-rigel/15 ring-1 ring-rigel/40 ring-inset"
+                    "bg-primary/10 ring-1 ring-primary/40 ring-inset"
                 )}
               >
                 {isEditing ? (
@@ -659,7 +659,7 @@ function MemoryGroup({
                           onCommitEdit(note)
                         }
                       }}
-                      className="w-full resize-none rounded-md border border-ring bg-transparent px-2 py-1.5 text-[12.5px] leading-snug text-[var(--ink)] outline-none"
+                      className="w-full resize-none rounded-md border border-ring bg-transparent px-2 py-1.5 text-[12.5px] leading-snug text-foreground outline-none"
                     />
                     {editError && (
                       <p
@@ -679,11 +679,11 @@ function MemoryGroup({
                     >
                       <p
                         data-testid="memory-content"
-                        className="text-[12.5px] leading-snug break-words whitespace-pre-wrap text-[var(--ink)]"
+                        className="text-[12.5px] leading-snug break-words whitespace-pre-wrap text-foreground"
                       >
                         {note.content}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ink-faint)]">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
                         {age && <span>{age}</span>}
                         {age && source && <span aria-hidden="true">·</span>}
                         {source?.kind === "chat" &&
@@ -692,7 +692,7 @@ function MemoryGroup({
                               href={source.href}
                               onClick={(event) => event.stopPropagation()}
                               data-testid="memory-source-link"
-                              className="text-rigel hover:underline"
+                              className="text-primary hover:underline"
                             >
                               {source.label}
                             </Link>
@@ -715,7 +715,7 @@ function MemoryGroup({
                           event.stopPropagation()
                           onStartEdit(note)
                         }}
-                        className="grid size-6 place-items-center rounded-sm text-[var(--ink-faint)] hover:bg-[var(--fill-strong)] hover:text-[var(--ink)]"
+                        className="grid size-6 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
                         <PencilIcon className="size-3" />
                       </button>
@@ -728,7 +728,7 @@ function MemoryGroup({
                           event.stopPropagation()
                           onDelete(note)
                         }}
-                        className="grid size-6 place-items-center rounded-sm text-[var(--ink-faint)] hover:bg-[var(--fill-strong)] hover:text-destructive"
+                        className="grid size-6 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-destructive"
                       >
                         <Trash2Icon className="size-3" />
                       </button>
