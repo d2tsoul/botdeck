@@ -621,7 +621,7 @@ function ChatSession({
   onCreate: (action: CreateActionId) => void
 }) {
   const router = useRouter()
-  const { status } = useWorkspace()
+  const { nav, status } = useWorkspace()
   const { kind, members } = props
   const [addresseeId, setAddresseeId] = React.useState(members[0]?.id)
 
@@ -858,37 +858,15 @@ function ChatSession({
 
   const addressee = members.find((member) => member.id === addresseeId) ?? members[0]
   const targetAgentId = activeWorker ? activeWorker.agentId : addressee?.id
+  const liveAgent = targetAgentId
+    ? nav.agents.find((agent) => agent.id === targetAgentId)
+    : undefined
   const modelSpec = activeWorker
     ? `harness:${activeWorker.harness}`
-    : (addressee?.model ?? status.defaultModel)
-
-  // The composer's model and effort, remembered per bot
-  const choiceKey = targetAgentId ?? threadId
-  const [stored, setStored] = React.useState<{
-    key: string
-    model: string | null
-    effort: EffortLevel
-  } | null>(null)
-  React.useEffect(() => {
-    let model: string | null = null
-    let savedEffort: string | null = null
-    try {
-      model = localStorage.getItem(`ghost:model:${choiceKey}`)
-      savedEffort = localStorage.getItem(`ghost:effort:${choiceKey}`)
-    } catch {}
-    // Restoring from browser storage is exactly what effects are for
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setStored({
-      key: choiceKey,
-      model,
-      effort: isEffortLevel(savedEffort) ? savedEffort : DEFAULT_EFFORT,
-    })
-  }, [choiceKey])
-  const current = stored?.key === choiceKey ? stored : null
-  // A worker always runs on its own CLI
-  const selectedModel =
-    (activeWorker ? modelSpec : current?.model || modelSpec) || DEFAULT_COMPOSER_MODEL
-  const effort = current?.effort ?? DEFAULT_EFFORT
+    : (liveAgent?.model ?? addressee?.model ?? status.defaultModel)
+  const selectedModel = modelSpec || DEFAULT_COMPOSER_MODEL
+  const rawEffort = liveAgent?.effort ?? addressee?.effort
+  const effort: EffortLevel = isEffortLevel(rawEffort) ? rawEffort : DEFAULT_EFFORT
 
   // Which CLIs are installed, kept live so an install shows without a restart
   const [harnesses, setHarnesses] = React.useState<Record<HarnessId, boolean>>(
@@ -925,22 +903,6 @@ function ChatSession({
     if (!harness || harnesses[harness]) return false
     setInstallProposal({ harness, modelLabel: labelForModelSpec(spec) })
     return true
-  }
-
-  const handleModelChange = (spec: string) => {
-    setStored({ key: choiceKey, model: spec, effort })
-    try {
-      localStorage.setItem(`ghost:model:${choiceKey}`, spec)
-    } catch {}
-    if (!proposeInstallFor(spec)) setInstallProposal(null)
-    setSignInProposal(null)
-  }
-
-  const handleEffortChange = (next: EffortLevel) => {
-    setStored({ key: choiceKey, model: current?.model ?? null, effort: next })
-    try {
-      localStorage.setItem(`ghost:effort:${choiceKey}`, next)
-    } catch {}
   }
 
   const turnBody = {
@@ -1094,8 +1056,12 @@ function ChatSession({
 
   // A turn refused for a missing CLI offers the install instead of failing
   const errorHarness = missingHarnessOfError(error)
+  const activeInstallProposal =
+    installProposal && harnessOfModelSpec(selectedModel) === installProposal.harness
+      ? installProposal
+      : null
   const installCard =
-    installProposal ??
+    activeInstallProposal ??
     (errorHarness
       ? { harness: errorHarness, modelLabel: labelForModelSpec(selectedModel) }
       : null)
@@ -1256,12 +1222,6 @@ function ChatSession({
           addressee={kind === "squad" && !activeWorker ? addressee : undefined}
           onAddresseeChange={setAddresseeId}
           modelSpec={modelSpec}
-          selectedModel={selectedModel}
-          onModelChange={activeWorker ? undefined : handleModelChange}
-          effort={effort}
-          onEffortChange={handleEffortChange}
-          harnesses={harnesses}
-          providerOptions={status.providerOptions}
         />
         {call && (
           <VoiceCallBar

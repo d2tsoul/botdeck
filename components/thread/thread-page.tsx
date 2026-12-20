@@ -25,6 +25,7 @@ export function ThreadPage({
     role: agent.role,
     glyph: agent.glyph,
     model: agent.model,
+    effort: agent.effort,
     avatarUrl: agent.avatarUrl,
   }))
 

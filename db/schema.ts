@@ -27,6 +27,10 @@ const timestamp = () =>
 export const CLAUDE_PERMISSION_MODES = ["auto", "default", "acceptEdits"] as const
 export type ClaudePermissionMode = (typeof CLAUDE_PERMISSION_MODES)[number]
 
+// Effort levels a bot's CLI harness runs with (kept in sync with lib/harnesses/models.ts)
+export const AGENT_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
+export type AgentEffortLevel = (typeof AGENT_EFFORT_LEVELS)[number]
+
 export const agents = sqliteTable("agents", {
   id: id(),
   name: text().notNull(),
@@ -50,6 +54,8 @@ export const agents = sqliteTable("agents", {
   keepOnDesktop: integer({ mode: "boolean" }).notNull().default(false),
   // Claude Code permission mode (claude bots only)
   permissionMode: text({ enum: CLAUDE_PERMISSION_MODES }).notNull().default("auto"),
+  // Effort level for CLI harnesses (claude / agy)
+  effort: text({ enum: AGENT_EFFORT_LEVELS }).notNull().default("medium"),
   createdAt: timestamp(),
   updatedAt: timestamp(),
 })
@@ -624,6 +630,7 @@ export const agentInputSchema = createInsertSchema(agents, {
       .regex(/^\/api\/media\/(uploads|generated)\/[\w-]+\.\w+$/, "Upload an image first.")
       .nullish(),
   permissionMode: () => z.enum(CLAUDE_PERMISSION_MODES).optional(),
+  effort: () => z.enum(AGENT_EFFORT_LEVELS).optional(),
 }).omit({ id: true, workstationId: true, createdAt: true, updatedAt: true })
 
 export const squadInputSchema = createInsertSchema(squads, {

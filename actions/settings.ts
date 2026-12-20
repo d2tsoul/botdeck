@@ -50,6 +50,7 @@ const GHOST_STRING_KEYS = new Set([
   "xai_api_key",
   "spotify_client_id",
   "openrouter_api_key",
+  "google_api_key",
 ])
 
 function isGhostSettingKey(key: string): boolean {
@@ -121,6 +122,7 @@ export type GhostSettings = {
   }
   usage: {
     openRouterApiKey: SecretFieldView
+    googleApiKey: SecretFieldView
   }
 }
 
@@ -144,6 +146,8 @@ export async function getGhostSettings(): Promise<GhostSettings> {
   const xaiRaw = readRawSetting("xai_api_key")
   const openRouterRaw = readRawSetting("openrouter_api_key")
   const providerOpenRouter = describeSetting("provider.openrouter.apiKey")
+  const googleRaw = readRawSetting("google_api_key")
+  const providerGoogle = describeSetting("provider.google.apiKey")
 
   return {
     general: {
@@ -212,6 +216,9 @@ export async function getGhostSettings(): Promise<GhostSettings> {
       openRouterApiKey: openRouterRaw
         ? { set: true, masked: maskSecret(openRouterRaw) }
         : { set: providerOpenRouter.set, masked: providerOpenRouter.value },
+      googleApiKey: googleRaw
+        ? { set: true, masked: maskSecret(googleRaw) }
+        : { set: providerGoogle.set, masked: providerGoogle.value },
     },
   }
 }
@@ -232,6 +239,8 @@ export async function saveSettings(values: Record<string, string | null>) {
       writeRawSetting(key, trimmed)
       if (key === "openrouter_api_key") {
         setSetting("provider.openrouter.apiKey", trimmed)
+      } else if (key === "google_api_key") {
+        setSetting("provider.google.apiKey", trimmed)
       }
       continue
     }
@@ -278,6 +287,11 @@ export async function saveSettings(values: Record<string, string | null>) {
       throw new Error("Max steps must be a whole number.")
     }
     setSetting(key, value)
+    if (key === "provider.openrouter.apiKey") {
+      writeRawSetting("openrouter_api_key", value)
+    } else if (key === "provider.google.apiKey") {
+      writeRawSetting("google_api_key", value)
+    }
   }
   revalidatePath("/", "layout")
 }

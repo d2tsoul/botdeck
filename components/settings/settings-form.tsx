@@ -1272,17 +1272,87 @@ function UsageSection({
   savingKey: string | null
 }) {
   const { openPlansDialog } = useWorkspace()
-  const [apiKey, setApiKey] = React.useState("")
+  const [googleApiKey, setGoogleApiKey] = React.useState("")
+  const [openRouterApiKey, setOpenRouterApiKey] = React.useState("")
 
   return (
     <div className="flex flex-col gap-4">
-      <SettingsGroup title="OpenRouter">
+      <SettingsGroup title="Providers">
         <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[#F2F2F3]">
-              OpenRouter API key
+            <div className="flex flex-col">
+              <span className="text-[13px] font-medium text-[#F2F2F3]">
+                Google Gemini API key
+              </span>
+              <span className="text-[12px] text-[#9A9AA0]">
+                Used for direct Gemini API models. Falls back to
+                GOOGLE_GENERATIVE_AI_API_KEY or GEMINI_API_KEY.
+              </span>
+            </div>
+            <span className="shrink-0 text-[12px] text-[#9A9AA0]">
+              {ghost.usage.googleApiKey.set
+                ? `Saved (${ghost.usage.googleApiKey.masked})`
+                : "Not set"}
             </span>
-            <span className="text-[12px] text-[#9A9AA0]">
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Google Gemini API key"
+              value={googleApiKey}
+              onChange={(e) => setGoogleApiKey(e.target.value)}
+              placeholder={
+                ghost.usage.googleApiKey.masked
+                  ? `${ghost.usage.googleApiKey.masked} (leave empty to keep)`
+                  : "AIza..."
+              }
+              className={INPUT_CLASS}
+            />
+            <button
+              type="button"
+              className={ACTION_BTN}
+              disabled={!googleApiKey.trim() || savingKey === "google_api_key"}
+              onClick={async () => {
+                if (
+                  await onUpdate(
+                    { google_api_key: googleApiKey.trim() },
+                    "Google Gemini API key saved"
+                  )
+                ) {
+                  setGoogleApiKey("")
+                }
+              }}
+            >
+              Save
+            </button>
+            {ghost.usage.googleApiKey.set && (
+              <button
+                type="button"
+                className={ACTION_BTN}
+                disabled={savingKey === "google_api_key"}
+                onClick={() =>
+                  void onUpdate({ google_api_key: null }, "Google Gemini API key cleared")
+                }
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5 bg-[#1A1A1D] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col">
+              <span className="text-[13px] font-medium text-[#F2F2F3]">
+                OpenRouter API key
+              </span>
+              <span className="text-[12px] text-[#9A9AA0]">
+                Used for OpenRouter models. Falls back to OPENROUTER_API_KEY.
+              </span>
+            </div>
+            <span className="shrink-0 text-[12px] text-[#9A9AA0]">
               {ghost.usage.openRouterApiKey.set
                 ? `Saved (${ghost.usage.openRouterApiKey.masked})`
                 : "Not set"}
@@ -1294,8 +1364,8 @@ function UsageSection({
               autoComplete="off"
               spellCheck={false}
               aria-label="OpenRouter API key"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              value={openRouterApiKey}
+              onChange={(e) => setOpenRouterApiKey(e.target.value)}
               placeholder={
                 ghost.usage.openRouterApiKey.masked
                   ? `${ghost.usage.openRouterApiKey.masked} (leave empty to keep)`
@@ -1306,15 +1376,15 @@ function UsageSection({
             <button
               type="button"
               className={ACTION_BTN}
-              disabled={!apiKey.trim() || savingKey === "openrouter_api_key"}
+              disabled={!openRouterApiKey.trim() || savingKey === "openrouter_api_key"}
               onClick={async () => {
                 if (
                   await onUpdate(
-                    { openrouter_api_key: apiKey.trim() },
+                    { openrouter_api_key: openRouterApiKey.trim() },
                     "OpenRouter API key saved"
                   )
                 ) {
-                  setApiKey("")
+                  setOpenRouterApiKey("")
                 }
               }}
             >

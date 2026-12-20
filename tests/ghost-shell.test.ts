@@ -169,10 +169,17 @@ describe("New / Edit bot", () => {
     expect(canSubmitBot("x".repeat(41))).toBe(false)
   })
 
-  it("offers Claude and Gemini with their default models", () => {
-    expect(BOT_MODEL_OPTIONS.map((o) => o.label)).toEqual(["Claude", "Gemini"])
+  it("offers Claude CLI, Gemini CLI, Gemini API, and OpenRouter API with default models", () => {
+    expect(BOT_MODEL_OPTIONS.map((o) => o.label)).toEqual([
+      "Claude (CLI)",
+      "Gemini (CLI)",
+      "Gemini API",
+      "OpenRouter API",
+    ])
     expect(botModelSpec("claude")).toBe("harness:claude/claude-opus-5-5")
     expect(botModelSpec("agy")).toBe("harness:agy/gemini-4-neon-medium")
+    expect(botModelSpec("google")).toBe("google/gemini-2.5-flash")
+    expect(botModelSpec("openrouter")).toBe("openrouter/anthropic/claude-sonnet-4.5")
   })
 
   it("maps stored models to the picker", () => {
@@ -180,6 +187,8 @@ describe("New / Edit bot", () => {
     expect(botModelOf("harness:claude")).toBe("claude")
     expect(botModelOf("harness:agy")).toBe("agy")
     expect(botModelOf("harness:agy/gemini-3-pro")).toBe("agy")
+    expect(botModelOf("google/gemini-2.5-pro")).toBe("google")
+    expect(botModelOf("openrouter/anthropic/claude-sonnet-4.5")).toBe("openrouter")
     expect(botModelOf("openai/gpt-6-luna")).toBe("claude")
   })
 
@@ -246,13 +255,14 @@ describe("New / Edit bot", () => {
     expect(input.model).toBe("harness:agy/gemini-4-neon-medium")
   })
 
-  it("has no role field, templates, reroll or effort picker", () => {
+  it("has no role field, templates or reroll, and includes the effort picker", () => {
     const dialog = read("components/dialogs/agent-dialog.tsx")
     expect(dialog).toContain('placeholder="Name your bot"')
     expect(dialog).toContain("PNG or JPG")
     expect(dialog).toContain('"/api/uploads"')
     expect(dialog).not.toContain("Keep on your desktop")
-    expect(dialog).not.toMatch(/agentTemplates|Start from|reroll|Shuffle|effort/i)
+    expect(dialog).not.toMatch(/agentTemplates|Start from|reroll|Shuffle/i)
+    expect(dialog).toContain('aria-label="Effort"')
   })
 
   it("offers Auto (default), Ask and Accept edits permissions, never Bypass", () => {
@@ -629,12 +639,14 @@ describe("GHO-189 screen alignment", () => {
     expect(panel).not.toContain("New chat")
   })
 
-  it("offers Model, Voice and Permissions as matching Ghost dropdowns in the bot modal", () => {
+  it("offers Provider, Model, Effort, Voice and Permissions as matching Ghost dropdowns in the bot modal", () => {
     const dialog = read("components/dialogs/agent-dialog.tsx")
+    expect(dialog).toContain('aria-label="Provider"')
     expect(dialog).toContain('aria-label="Model"')
+    expect(dialog).toContain('aria-label="Effort"')
     expect(dialog).toContain('aria-label="Voice"')
     expect(dialog).toContain('aria-label="Permissions"')
-    expect(dialog.match(/className=\{DROPDOWN\}/g)).toHaveLength(3)
+    expect(dialog.match(/className=\{DROPDOWN\}/g)).toHaveLength(5)
   })
 
   it("only shows the panel re-open button in the thread header when the panel is closed", () => {

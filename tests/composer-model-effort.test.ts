@@ -29,10 +29,28 @@ vi.mock("@/db", () => ({
   DATA_DIR: "",
   DB_PATH: ":memory:",
 }))
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}))
 
 const { HarnessInstallCard, readableInstallError } =
   await import("@/components/ghost/harness-install-card")
-const { Composer, composerModelGroups } = await import("@/components/thread/composer")
+const { Composer } = await import("@/components/thread/composer")
+const {
+  BOT_MODEL_OPTIONS,
+  OPENROUTER_CUSTOM_VALUE,
+  botModelChoices,
+  botModelOf,
+  botModelSpec,
+  buildBotInput,
+  canSubmitBot,
+  initialBotModelSpec,
+  isValidBotModelSpec,
+  normalizeOpenRouterSpec,
+  supportsEffort,
+} = await import("@/components/dialogs/agent-dialog")
+const { createAgent, updateAgent } = await import("@/actions/agents")
 const { effortProviderOptions } = await import("@/lib/agent/runtime")
 const { POST } = await import("@/app/api/threads/[threadId]/turn/route")
 const { DEFAULT_EFFORT, HARNESS_INSTALL_INFO, isEffortLevel } =
@@ -78,48 +96,8 @@ describe("HarnessInstallCard", () => {
   })
 })
 
-describe("Composer model & effort selectors", () => {
-  it("renders the model and effort selectors inside the input box", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(Composer, {
-        placeholder: "Message Scout",
-        busy: false,
-        onSend: () => {},
-        onStop: () => {},
-        draftKey: "t1",
-        selectedModel: "harness:agy/gemini-4-neon-medium",
-        onModelChange: () => {},
-        effort: "high",
-        onEffortChange: () => {},
-        harnesses: { claude: true, agy: false },
-      })
-    )
-    expect(html).toContain('aria-label="Select model"')
-    expect(html).toContain("Gemini 4 Neon")
-    expect(html).toContain('aria-label="Select effort"')
-    expect(html).toContain("Effort: High")
-  })
-
-  it("shows Extra high on the effort chip for xhigh", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(Composer, {
-        placeholder: "Message Scout",
-        busy: false,
-        onSend: () => {},
-        onStop: () => {},
-        draftKey: "t1",
-        selectedModel: "harness:claude/claude-fable-5-2",
-        onModelChange: () => {},
-        effort: "xhigh",
-        onEffortChange: () => {},
-        harnesses: { claude: true, agy: true },
-      })
-    )
-    expect(html).toContain("Fable 5.2")
-    expect(html).toContain("Effort: Extra high")
-  })
-
-  it("hides the selectors when the caller doesn't handle them", () => {
+describe("Composer stays clean without model/effort pickers", () => {
+  it("renders no model or effort selector inside the chat input bar", () => {
     const html = renderToStaticMarkup(
       React.createElement(Composer, {
         placeholder: "Message Scout",
@@ -129,11 +107,12 @@ describe("Composer model & effort selectors", () => {
         draftKey: "t1",
       })
     )
-    expect(html).not.toContain("Select model")
-    expect(html).not.toContain("Select effort")
+    expect(html).not.toContain('aria-label="Select model"')
+    expect(html).not.toContain('aria-label="Select effort"')
+    expect(html).not.toContain("Effort:")
   })
 
-  it("keeps the toolbar order: Create → voice call → Dictate → Send", () => {
+  it("removes ModelSelect and EffortSelect from composer.tsx while keeping toolbar order", () => {
     const source = read("components/thread/composer.tsx")
     const order = [
       "<CreateMenu",
@@ -144,55 +123,223 @@ describe("Composer model & effort selectors", () => {
     const positions = order.map((needle) => source.indexOf(needle))
     expect(positions.every((index) => index >= 0)).toBe(true)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
-    expect(source).toContain('aria-label="Select model"')
-    expect(source).toContain('aria-label="Select effort"')
+    expect(source).not.toContain('aria-label="Select model"')
+    expect(source).not.toContain('aria-label="Select effort"')
+    expect(source).not.toContain("function ModelSelect")
+    expect(source).not.toContain("function EffortSelect")
   })
+})
 
-  it("opens the model and effort menus above the composer on a solid surface", () => {
-    const source = read("components/thread/composer.tsx")
-    for (const name of ["function ModelSelect", "function EffortSelect"]) {
-      const start = source.indexOf(name)
-      expect(start).toBeGreaterThanOrEqual(0)
-      const content =
-        source.slice(start).match(/<DropdownMenuContent[\s\S]*?>/)?.[0] ?? ""
-      expect(content).toContain('side="top"')
-      expect(content).toContain("sideOffset={8}")
-      expect(content).toContain("bg-[#1A1A1D]")
-      expect(content).toContain("border-[#2B2B2E]")
-    }
-  })
-
-  it("groups Claude Code, Antigravity and configured providers, flagging missing CLIs", () => {
-    const groups = composerModelGroups({ claude: false, agy: true }, [
-      { id: "openai", name: "OpenAI", configured: true, suggested: ["gpt-6-luna"] },
-      { id: "groq", name: "Groq", configured: false, suggested: ["llama"] },
+describe("AgentDialog model, effort & API provider picker", () => {
+  it("supports Claude CLI, Gemini CLI, Gemini API, and OpenRouter API", () => {
+    expect(BOT_MODEL_OPTIONS.map((o) => o.id)).toEqual([
+      "claude",
+      "agy",
+      "google",
+      "openrouter",
     ])
-    expect(groups.map((group) => group.label)).toEqual([
-      "Claude Code",
-      "Antigravity",
-      "Configured Providers",
+    expect(botModelSpec("claude")).toBe("harness:claude/claude-opus-5-5")
+    expect(botModelSpec("agy")).toBe("harness:agy/gemini-4-neon-medium")
+    expect(botModelSpec("google")).toBe("google/gemini-2.5-flash")
+    expect(botModelSpec("openrouter")).toBe("openrouter/anthropic/claude-sonnet-4.5")
+  })
+
+  it("maps stored model specs to the right provider", () => {
+    expect(botModelOf(null)).toBe("claude")
+    expect(botModelOf("harness:claude/claude-fable-5-2")).toBe("claude")
+    expect(botModelOf("harness:agy/gemini-4-neon-medium")).toBe("agy")
+    expect(botModelOf("google/gemini-2.5-pro")).toBe("google")
+    expect(botModelOf("openrouter/meta-llama/llama-4-maverick")).toBe("openrouter")
+  })
+
+  it("lists Claude CLI models starting with Claude Fable 5.2 and Gemini CLI models", () => {
+    const claude = botModelChoices("claude")
+    expect(claude[0].spec).toBe("harness:claude/claude-fable-5-2")
+    expect(claude.map((m) => m.spec)).toContain("harness:claude/claude-opus-5-5")
+
+    const agy = botModelChoices("agy")
+    expect(agy.map((m) => m.spec)).toEqual([
+      "harness:agy/gemini-4-neon-medium",
+      "harness:agy/gemini-4-carbon-medium",
+      "harness:agy/gemini-4-hydrogen-medium",
     ])
-    expect(groups[0].items.every((item) => item.install)).toBe(true)
-    expect(groups[1].items.some((item) => item.install)).toBe(false)
-    expect(groups[2].items.map((item) => item.spec)).toEqual(["openai/gpt-6-luna"])
-    expect(composerModelGroups()).toHaveLength(2)
   })
 
-  it("starts the Claude Code group with Claude Fable 5.2", () => {
-    const [claude] = composerModelGroups({ claude: true, agy: true })
-    expect(claude.label).toBe("Claude Code")
-    expect(claude.items[0].spec).toBe("harness:claude/claude-fable-5-2")
+  it("lists direct Gemini API models and OpenRouter presets from catalog.ts", () => {
+    const google = botModelChoices("google")
+    expect(google.map((m) => m.spec)).toEqual(
+      expect.arrayContaining(["google/gemini-2.5-flash", "google/gemini-2.5-pro"])
+    )
+
+    const openrouter = botModelChoices("openrouter")
+    expect(openrouter.length).toBeGreaterThan(0)
+    expect(openrouter.every((m) => m.spec.startsWith("openrouter/"))).toBe(true)
   })
 
-  it("keeps the model and effort pill classes unchanged", () => {
-    const source = read("components/thread/composer.tsx")
-    expect(source).toContain(
-      'const TOOLBAR_PILL =\n  "flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#222226] px-2.5 text-[12px] transition-colors hover:bg-[#272729]"'
+  it("normalizes and validates OpenRouter custom model IDs", () => {
+    expect(normalizeOpenRouterSpec("anthropic/claude-sonnet-4.5")).toBe(
+      "openrouter/anthropic/claude-sonnet-4.5"
     )
-    expect(source).toContain('className={cn(TOOLBAR_PILL, "max-w-48 text-[#F2F2F3]")}')
-    expect(source).toContain(
-      'className={cn(TOOLBAR_PILL, "text-[#9A9AA0] hover:text-[#F2F2F3]")}'
+    expect(normalizeOpenRouterSpec("openrouter/x-ai/grok-4")).toBe(
+      "openrouter/x-ai/grok-4"
     )
+    expect(normalizeOpenRouterSpec("   ")).toBe("")
+
+    expect(isValidBotModelSpec("openrouter/x-ai/grok-4")).toBe(true)
+    expect(isValidBotModelSpec("google/gemini-2.5-pro")).toBe(true)
+    expect(isValidBotModelSpec("harness:agy/gemini-4-neon-medium")).toBe(true)
+    expect(isValidBotModelSpec("")).toBe(false)
+    expect(isValidBotModelSpec("openrouter/")).toBe(false)
+    expect(isValidBotModelSpec("openrouter/bad model")).toBe(false)
+
+    expect(canSubmitBot("Nova", "openrouter/x-ai/grok-4")).toBe(true)
+    expect(canSubmitBot("Nova", "")).toBe(false)
+    expect(OPENROUTER_CUSTOM_VALUE).toBe("__custom__")
+  })
+
+  it("enables effort selection for Claude CLI and Gemini CLI only", () => {
+    expect(supportsEffort("claude")).toBe(true)
+    expect(supportsEffort("agy")).toBe(true)
+    expect(supportsEffort("google")).toBe(false)
+    expect(supportsEffort("openrouter")).toBe(false)
+  })
+
+  it("builds payloads for all four providers including effort and permissions", () => {
+    expect(
+      buildBotInput({
+        name: "Claude Bot",
+        model: "claude",
+        modelSpec: "harness:claude/claude-fable-5-2",
+        effort: "xhigh",
+        voice: "Female · English",
+        avatarUrl: null,
+        permissionMode: "acceptEdits",
+      })
+    ).toMatchObject({
+      model: "harness:claude/claude-fable-5-2",
+      effort: "xhigh",
+      permissionMode: "acceptEdits",
+    })
+
+    const agyInput = buildBotInput({
+      name: "Gemini CLI Bot",
+      model: "agy",
+      modelSpec: "harness:agy/gemini-4-hydrogen-medium",
+      effort: "high",
+      voice: "Female · English",
+      avatarUrl: null,
+      permissionMode: "default",
+    })
+    expect(agyInput).toMatchObject({
+      model: "harness:agy/gemini-4-hydrogen-medium",
+      effort: "high",
+    })
+    expect(agyInput).not.toHaveProperty("permissionMode")
+
+    const googleInput = buildBotInput({
+      name: "Gemini API Bot",
+      model: "google",
+      modelSpec: "google/gemini-2.5-pro",
+      voice: "Female · English",
+      avatarUrl: null,
+      permissionMode: "auto",
+    })
+    expect(googleInput).toMatchObject({
+      model: "google/gemini-2.5-pro",
+      effort: "medium",
+    })
+    expect(googleInput).not.toHaveProperty("permissionMode")
+
+    const openRouterInput = buildBotInput({
+      name: "OpenRouter Bot",
+      model: "openrouter",
+      modelSpec: "x-ai/grok-4",
+      voice: "Female · English",
+      avatarUrl: null,
+      permissionMode: "auto",
+    })
+    expect(openRouterInput).toMatchObject({
+      model: "openrouter/x-ai/grok-4",
+      effort: "medium",
+    })
+    expect(openRouterInput).not.toHaveProperty("permissionMode")
+  })
+
+  it("resolves initial model spec for existing agents cleanly", () => {
+    expect(initialBotModelSpec(undefined)).toBe("harness:claude/claude-opus-5-5")
+    expect(initialBotModelSpec({ model: "harness:claude" } as never)).toBe(
+      "harness:claude/claude-opus-5-5"
+    )
+    expect(initialBotModelSpec({ model: "harness:agy" } as never)).toBe(
+      "harness:agy/gemini-4-neon-medium"
+    )
+    expect(initialBotModelSpec({ model: "google/gemini-2.5-pro" } as never)).toBe(
+      "google/gemini-2.5-pro"
+    )
+    expect(
+      initialBotModelSpec({ model: "openrouter/meta-llama/llama-4-maverick" } as never)
+    ).toBe("openrouter/meta-llama/llama-4-maverick")
+  })
+
+  it("renders Provider, Model, Effort, Voice, Permissions and OpenRouter custom ID in Ghost Quiet palette", () => {
+    const source = read("components/dialogs/agent-dialog.tsx")
+    expect(source).toContain('aria-label="Provider"')
+    expect(source).toContain('aria-label="Model"')
+    expect(source).toContain('aria-label="Effort"')
+    expect(source).toContain('aria-label="Voice"')
+    expect(source).toContain('aria-label="Permissions"')
+    expect(source).toContain('aria-label="OpenRouter model ID"')
+    expect(source).toContain("bg-[#141416]")
+    expect(source).toContain("bg-[#1A1A1D]")
+    expect(source).toContain("bg-[#272729]")
+    expect(source).toContain("text-[#F2F2F3]")
+    expect(source).toContain("text-[#9A9AA0]")
+    expect(source).toContain("text-[#0E0E10]")
+  })
+
+  it("persists model and effort when creating and updating a bot in SQLite", async () => {
+    current.db = openTestDb()
+    const { agent: created } = await createAgent(
+      buildBotInput({
+        name: "Scout",
+        model: "agy",
+        modelSpec: "harness:agy/gemini-4-neon-medium",
+        effort: "xhigh",
+        voice: "Female · English",
+        avatarUrl: null,
+        permissionMode: "auto",
+      })
+    )
+    expect(created.model).toBe("harness:agy/gemini-4-neon-medium")
+    expect(created.effort).toBe("xhigh")
+
+    const updated = await updateAgent(
+      created.id,
+      buildBotInput({
+        name: "Scout",
+        model: "google",
+        modelSpec: "google/gemini-2.5-pro",
+        effort: "high",
+        voice: "Female · English",
+        avatarUrl: null,
+        permissionMode: "auto",
+      })
+    )
+    expect(updated.model).toBe("google/gemini-2.5-pro")
+    expect(updated.effort).toBe("high")
+
+    const openRouterUpdated = await updateAgent(
+      created.id,
+      buildBotInput({
+        name: "Scout",
+        model: "openrouter",
+        modelSpec: "anthropic/claude-sonnet-4.5",
+        voice: "Female · English",
+        avatarUrl: null,
+        permissionMode: "auto",
+      })
+    )
+    expect(openRouterUpdated.model).toBe("openrouter/anthropic/claude-sonnet-4.5")
   })
 })
 
@@ -323,15 +470,17 @@ describe("POST /api/threads/[threadId]/turn", () => {
 describe("ThreadView wiring", () => {
   const source = read("components/thread/thread-view.tsx")
 
-  it("sends the model and effort with each turn and remembers them per bot", () => {
+  it("sends the bot's model and effort with each turn without composer pickers", () => {
     expect(source).toContain("model: body?.model")
     expect(source).toContain("effort: body?.effort")
-    expect(source).toContain("`ghost:model:${choiceKey}`")
-    expect(source).toContain("`ghost:effort:${choiceKey}`")
+    expect(source).toContain("liveAgent?.model ?? addressee?.model")
+    expect(source).toContain("liveAgent?.effort ?? addressee?.effort")
+    expect(source).not.toContain("onModelChange=")
+    expect(source).not.toContain("onEffortChange=")
   })
 
-  it("restores a saved xhigh effort and falls back to medium for unknown values", () => {
-    expect(source).toContain("isEffortLevel(savedEffort) ? savedEffort : DEFAULT_EFFORT")
+  it("validates effort levels and falls back to medium for unknown values", () => {
+    expect(source).toContain("isEffortLevel(rawEffort) ? rawEffort : DEFAULT_EFFORT")
     expect(isEffortLevel("xhigh")).toBe(true)
     expect(isEffortLevel("extreme")).toBe(false)
     expect(DEFAULT_EFFORT).toBe("medium")

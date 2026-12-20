@@ -77,7 +77,11 @@ import {
 } from "@/lib/agent/handoff"
 import { createMessenger, createUsageMeter } from "@/lib/agent/message-bot"
 import { getMaxSteps } from "@/lib/config"
-import { HARNESS_INSTALL_INFO, type EffortLevel } from "@/lib/harnesses/models"
+import {
+  HARNESS_INSTALL_INFO,
+  isEffortLevel,
+  type EffortLevel,
+} from "@/lib/harnesses/models"
 import {
   clearHarnessAuthCache,
   harnessAuthStatus,
@@ -2294,6 +2298,8 @@ export async function startTurn({
     : `/a/${first.id}/${threadId}`
 
   const requestedModel = model?.trim() || null
+  const resolvedEffort: EffortLevel | null =
+    effort ?? (isEffortLevel(first.effort) ? first.effort : null)
   const ensureRunningDelivery = (): string | null => {
     if (deliveryId) return deliveryId
     try {
@@ -2306,7 +2312,7 @@ export async function startTurn({
           channel,
           href,
           requestedModel,
-          effort: effort ?? null,
+          effort: resolvedEffort,
           routine: routine?.name ?? null,
         },
       })
@@ -2321,7 +2327,7 @@ export async function startTurn({
   const next: Run["next"] = {
     agentId: first.id,
     model: requestedModel,
-    effort: effort ?? null,
+    effort: resolvedEffort,
   }
   // Only the agent answering first runs on the composer's pick
   const modelOf = (agent: Agent) =>
@@ -2429,7 +2435,7 @@ export async function startTurn({
         existingWarm.agentId === first.id &&
         existingWarm.agentSignature === agentWarmSignature(first) &&
         existingWarm.model === resolvedHarnessModel &&
-        existingWarm.effort === (effort ?? null) &&
+        existingWarm.effort === resolvedEffort &&
         existingWarm.permissionMode === (first.permissionMode ?? null) &&
         existingWarm.cwd === workerCwd &&
         sessionMatches
@@ -2496,7 +2502,7 @@ export async function startTurn({
         externalSessionId: sessionId,
         href,
         channel,
-        effort: effort ?? null,
+        effort: resolvedEffort,
         next,
         batch,
         routine,
@@ -2772,7 +2778,7 @@ export async function startTurn({
       messages: forProvider(firstSpec, initialMessages),
       tools,
       activeTools: toolsFor(first),
-      ...effortProviderOptions(firstSpec, effort),
+      ...effortProviderOptions(firstSpec, resolvedEffort),
       // The turn also ends when the agent needs the person: its screen,
       // a payment decision or a detail only they have
       stopWhen: [

@@ -364,6 +364,13 @@ describe("migration 0020_message_reactions", () => {
           active_at integer NOT NULL,
           created_at integer NOT NULL
         );
+        CREATE TABLE agents (
+          id text PRIMARY KEY NOT NULL,
+          name text NOT NULL,
+          role text NOT NULL,
+          created_at integer NOT NULL,
+          updated_at integer NOT NULL
+        );
       `)
       sqlite
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")

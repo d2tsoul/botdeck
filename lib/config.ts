@@ -10,6 +10,7 @@ import { providers, type ProviderId } from "@/lib/providers/catalog"
 
 type SettingDef = {
   env: string | null
+  envFallbacks?: readonly string[]
   secret?: boolean
   fallback?: string
   // Written by Xiryn itself, never through the Settings form
@@ -62,7 +63,10 @@ const integrationSettings = {
 
 const providerSettings = Object.fromEntries(
   providers.flatMap((p) => [
-    [`provider.${p.id}.apiKey`, { env: p.keyEnv, secret: true }],
+    [
+      `provider.${p.id}.apiKey`,
+      { env: p.keyEnv, envFallbacks: p.keyEnvFallbacks, secret: true },
+    ],
     [
       `provider.${p.id}.baseUrl`,
       { env: p.baseUrlEnv, fallback: p.defaultBaseUrl || undefined },
@@ -92,9 +96,15 @@ export function isSecretSetting(key: SettingKey) {
 }
 
 function envValue(key: SettingKey) {
-  const name = definitions[key].env
-  const value = name ? process.env[name]?.trim() : undefined
-  return value || undefined
+  const def = definitions[key]
+  const names = [def.env, ...(def.envFallbacks ?? [])].filter((name): name is string =>
+    Boolean(name)
+  )
+  for (const name of names) {
+    const value = process.env[name]?.trim()
+    if (value) return value
+  }
+  return undefined
 }
 
 function storedValue(key: SettingKey) {

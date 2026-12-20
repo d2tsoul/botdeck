@@ -18,6 +18,8 @@ export type ProviderMeta = {
   name: string
   // Where keys come from in .env; null when the provider takes none
   keyEnv: string | null
+  // Additional env var names checked when keyEnv is unset
+  keyEnvFallbacks?: string[]
   // Overrides the default endpoint, e.g. for a proxy or a local server
   baseUrlEnv: string
   defaultBaseUrl: string
@@ -62,11 +64,18 @@ export const providers: ProviderMeta[] = [
     id: "google",
     name: "Google Gemini",
     keyEnv: "GOOGLE_GENERATIVE_AI_API_KEY",
+    keyEnvFallbacks: ["GEMINI_API_KEY"],
     baseUrlEnv: "GOOGLE_BASE_URL",
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
     requiresKey: true,
     keysUrl: "https://aistudio.google.com/apikey",
-    suggested: [],
+    suggested: [
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash-lite",
+      "gemini-3-flash-preview",
+      "gemini-3.1-pro-preview",
+    ],
   },
   {
     id: "xai",
@@ -116,7 +125,13 @@ export const providers: ProviderMeta[] = [
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     requiresKey: true,
     keysUrl: "https://openrouter.ai/keys",
-    suggested: [],
+    suggested: [
+      "anthropic/claude-sonnet-4.5",
+      "openai/gpt-4o",
+      "google/gemini-2.5-flash",
+      "google/gemini-2.5-pro",
+      "deepseek/deepseek-r1",
+    ],
   },
   {
     id: "ollama",

@@ -153,6 +153,7 @@ export function getNavigation() {
       avatarUrl: agent.avatarUrl,
       keepOnDesktop: agent.keepOnDesktop,
       permissionMode: agent.permissionMode,
+      effort: agent.effort,
       // Each bot keeps one ongoing chat
       latestThreadId: ensureCanonicalAgentThread(agent.id).id,
       busy: busy.has(agent.id),

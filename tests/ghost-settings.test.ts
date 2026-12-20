@@ -46,6 +46,8 @@ vi.mock("@/actions/threads", () => ({
 }))
 
 const { getGhostSettings, saveSettings } = await import("@/actions/settings")
+const { getProviderCredentials, isProviderConfigured } =
+  await import("@/lib/providers/registry")
 const {
   CALL_LANGUAGE_OPTIONS,
   GHOST_LANGUAGES,
@@ -61,6 +63,8 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 // Keys a sourced .ghost/env.sh may export; isolated so results never depend on the shell
 const ISOLATED_ENV = [
   "OPENROUTER_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "GEMINI_API_KEY",
   "ELEVENLABS_API_KEY",
   "GROQ_API_KEY",
   "OPENAI_API_KEY",
@@ -142,10 +146,13 @@ describe("Ghost Settings structure & design rules", () => {
     expect(form).toContain("deleteMemory")
   })
 
-  it("wires Usage Manage plan button to openPlansDialog()", () => {
+  it("wires Usage Manage plan button to openPlansDialog() and lists Google Gemini & OpenRouter API keys", () => {
     expect(form).toContain("Manage plan")
     expect(form).toContain("openPlansDialog()")
+    expect(form).toContain("Google Gemini API key")
     expect(form).toContain("OpenRouter API key")
+    expect(form).toContain('aria-label="Google Gemini API key"')
+    expect(form).toContain("google_api_key")
   })
 
   it("uses Ghost 232px #141416 left nav, 680px right column, and zero blue accents", () => {
@@ -213,6 +220,7 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
       },
       usage: {
         openRouterApiKey: { set: false, masked: null },
+        googleApiKey: { set: false, masked: null },
       },
     })
   })
@@ -332,6 +340,48 @@ describe("Ghost Settings persistence (actions/settings.ts)", () => {
     await saveSettings({ openrouter_api_key: null })
     const cleared = await getGhostSettings()
     expect(cleared.usage.openRouterApiKey).toEqual({ set: false, masked: null })
+  })
+
+  it("persists Usage Google Gemini API key, masks it on read, and falls back to env vars", async () => {
+    expect(isProviderConfigured("google")).toBe(false)
+    expect(getProviderCredentials("google").apiKey).toBeUndefined()
+
+    // GEMINI_API_KEY fallback when GOOGLE_GENERATIVE_AI_API_KEY is unset
+    process.env.GEMINI_API_KEY = "AIzaSyGeminiEnvFallback1111"
+    expect(isProviderConfigured("google")).toBe(true)
+    expect(getProviderCredentials("google").apiKey).toBe("AIzaSyGeminiEnvFallback1111")
+    const fromGeminiEnv = await getGhostSettings()
+    expect(fromGeminiEnv.usage.googleApiKey).toEqual({
+      set: true,
+      masked: "AIz…1111",
+    })
+
+    // GOOGLE_GENERATIVE_AI_API_KEY takes precedence over GEMINI_API_KEY
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = "AIzaSyGoogleGenAiEnv2222"
+    expect(getProviderCredentials("google").apiKey).toBe("AIzaSyGoogleGenAiEnv2222")
+    const fromGoogleEnv = await getGhostSettings()
+    expect(fromGoogleEnv.usage.googleApiKey).toEqual({
+      set: true,
+      masked: "AIz…2222",
+    })
+
+    // Saved DB google_api_key takes precedence over env vars and is masked
+    const rawKey = "AIzaSySavedInSettings3333"
+    await saveSettings({ google_api_key: rawKey })
+    expect(getProviderCredentials("google").apiKey).toBe(rawKey)
+    const loaded = await getGhostSettings()
+    expect(loaded.usage.googleApiKey.set).toBe(true)
+    expect(loaded.usage.googleApiKey.masked).toBe("AIz…3333")
+    expect(loaded.usage.googleApiKey.masked).not.toContain(rawKey)
+
+    // Clearing google_api_key removes the DB key; with env cleared it is unset
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY
+    delete process.env.GEMINI_API_KEY
+    await saveSettings({ google_api_key: null })
+    const cleared = await getGhostSettings()
+    expect(cleared.usage.googleApiKey).toEqual({ set: false, masked: null })
+    expect(isProviderConfigured("google")).toBe(false)
+    expect(getProviderCredentials("google").apiKey).toBeUndefined()
   })
 
   it("rejects invalid toggle, enum, and unknown setting keys", async () => {

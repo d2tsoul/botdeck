@@ -75,6 +75,7 @@ export type AgentLite = {
   role: string
   glyph: string
   model: string | null
+  effort?: string | null
   avatarUrl?: string | null
 }
 

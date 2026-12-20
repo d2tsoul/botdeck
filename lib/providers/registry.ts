@@ -9,6 +9,10 @@ import { createXai } from "@ai-sdk/xai"
 import type { LanguageModel } from "ai"
 import { createOllama } from "ai-sdk-ollama"
 
+import { eq } from "drizzle-orm"
+
+import { db } from "@/db"
+import { settings } from "@/db/schema"
 import { getSetting, getSettingSource } from "@/lib/config"
 import { agentContext, OLLAMA_KEEP_ALIVE } from "@/lib/ollama"
 import {
@@ -23,9 +27,30 @@ export class ModelConfigError extends Error {
   name = "ModelConfigError"
 }
 
+const GHOST_PROVIDER_KEY_ALIASES: Partial<Record<ProviderId, string>> = {
+  google: "google_api_key",
+  openrouter: "openrouter_api_key",
+}
+
+function readRawProviderAlias(id: ProviderId): string | undefined {
+  const alias = GHOST_PROVIDER_KEY_ALIASES[id]
+  if (!alias) return undefined
+  const row = db.select().from(settings).where(eq(settings.key, alias)).get()
+  return row?.value?.trim() || undefined
+}
+
 export function getProviderCredentials(id: ProviderId) {
+  const storedAlias = readRawProviderAlias(id)
+  const apiKey =
+    storedAlias ||
+    getSetting(`provider.${id}.apiKey`) ||
+    (id === "google"
+      ? process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+        process.env.GEMINI_API_KEY?.trim() ||
+        undefined
+      : undefined)
   return {
-    apiKey: getSetting(`provider.${id}.apiKey`),
+    apiKey,
     baseUrl: getSetting(`provider.${id}.baseUrl`),
   }
 }
